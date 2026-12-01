@@ -248,9 +248,11 @@ function phoneHomePreferences(): PreferenceValues {
 async function renderPhoneHomeSidebar({
   providers,
   pullRequestsByEnv,
+  isCompactViewport = true,
 }: {
   providers: Partial<PluginProvidersState>;
   pullRequestsByEnv?: Record<string, ThreadListPullRequest>;
+  isCompactViewport?: boolean;
 }) {
   setPreferencesMirrorStorageForTest(null);
   const deferredPr = createDeferredPullRequestRpc(pullRequestsByEnv);
@@ -265,7 +267,7 @@ async function renderPhoneHomeSidebar({
       {
         activeThreadId: null,
         activeProjectId: null,
-        isCompactViewport: true,
+        isCompactViewport,
         experimental_isVisible: true,
         onNavigate: vi.fn(),
         searchQuery: "",
@@ -439,7 +441,7 @@ describe("phone home sidebar reserved geometry", () => {
         "[data-sidebar-thread-trailing-badges]",
       );
       expect(statusSlot).not.toBeNull();
-      expect(statusSlot?.classList.contains("max-md:w-21")).toBe(true);
+      expect(statusSlot?.classList.contains("max-md:w-16")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:justify-end")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:overflow-hidden")).toBe(
         true,
@@ -498,6 +500,19 @@ interface PhoneRowSnapshot {
   trailingWidth: number;
   prChip: PrChipSnapshot | null;
   statusIndicator: BoxSnapshot | null;
+  actions: ActionsSnapshot | null;
+  metadataText: string;
+  metadataOverflowing: boolean;
+}
+
+interface ActionsSnapshot {
+  mobileAttribute: string | null;
+  position: string;
+  restingOpacity: string;
+  restingPointerEvents: string;
+  focusedOpacity: string;
+  focusedPointerEvents: string;
+  focusedWidth: number;
 }
 
 interface PhoneSidebarSnapshot {
@@ -530,7 +545,34 @@ const measureSection = (section) => {
     const prLabelEl = prChipEl ? (prChipEl.firstElementChild || prChipEl) : null;
     const statusSlotEl = row.querySelector('[data-sidebar-status-slot]');
     const statusWrapperEl = statusSlotEl ? statusSlotEl.parentElement : null;
+    const actionsEl = row.querySelector('[data-sidebar-thread-trailing] .bb-sidebar-hover-actions');
+    let actions = null;
+    if (actionsEl) {
+      const resting = getComputedStyle(actionsEl);
+      const restingOpacity = resting.opacity;
+      const restingPointerEvents = resting.pointerEvents;
+      const focusable = actionsEl.querySelector('button');
+      focusable.focus();
+      const focused = getComputedStyle(actionsEl);
+      actions = {
+        mobileAttribute: actionsEl.getAttribute('data-sidebar-hover-actions-mobile'),
+        position: resting.position,
+        restingOpacity,
+        restingPointerEvents,
+        focusedOpacity: focused.opacity,
+        focusedPointerEvents: focused.pointerEvents,
+        focusedWidth: box(actionsEl).width,
+      };
+      focusable.blur();
+    }
+    const contextEl = row.querySelector('[data-sidebar-thread-context]');
+    const metadataOverflowing = contextEl
+      ? [contextEl, ...contextEl.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1)
+      : false;
     return {
+      actions,
+      metadataText: contextEl ? contextEl.textContent : '',
+      metadataOverflowing,
       row: box(row),
       leadingWidth: leading ? box(leading).width : 0,
       titleLeft: box(title).left,
@@ -580,6 +622,7 @@ async function measurePhoneSidebarSnapshots(
   snapshots: Record<string, string>,
   sidebarWidth: number,
   pointerMode: TestPointerMode = "coarse",
+  viewportWidth = 390,
 ): Promise<Record<string, PhoneSidebarSnapshot>> {
   const dir = await mkdtemp(join(tmpdir(), "bb-phone-cls-"));
   try {
@@ -621,7 +664,7 @@ ${sections}
       "--no-first-run",
       "--hide-scrollbars",
       BLINK_POINTER_SETTINGS[pointerMode],
-      "--window-size=390,844",
+      `--window-size=${viewportWidth},844`,
       "--virtual-time-budget=2000",
       "--dump-dom",
       `file://${page}`,
@@ -644,6 +687,80 @@ ${sections}
 describe.skipIf(
   pluginCss === null || (chromiumPath === null && !process.env.CI),
 )("phone home sidebar reserved geometry in Chromium 390x844", () => {
+  it.each([335, 390])(
+    "gives the title most of the row, hides row actions until focus, and keeps metadata whole at %spx drawer width",
+    async (sidebarWidth) => {
+      stubPointerMatchMedia("coarse");
+      const { slot, deferredPr } = await renderPhoneHomeSidebar({
+        providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+      });
+      await act(async () => {
+        realizeObservedWindowedItems();
+      });
+      await act(async () => {
+        realizeObservedWindowedItems();
+      });
+      await act(async () => {
+        deferredPr.resolveAll();
+      });
+      await waitFor(() => {
+        expect(
+          slot.container.querySelectorAll("[data-sidebar-thread-pull-request]"),
+        ).toHaveLength(2);
+      });
+
+      const measured = await measurePhoneSidebarSnapshots(
+        { phone: slot.container.innerHTML },
+        sidebarWidth,
+        "coarse",
+      );
+      const phone = measured.phone!;
+      for (const row of [phone.pallium!, phone.seahaven!]) {
+        expect(row.titleWidth / row.row.width).toBeGreaterThanOrEqual(0.6);
+        expect(row.actions).not.toBeNull();
+        expect(row.actions!.mobileAttribute).toBeNull();
+        expect(row.actions!.restingOpacity).toBe("0");
+        expect(row.actions!.restingPointerEvents).toBe("none");
+        expect(row.actions!.focusedOpacity).toBe("1");
+        expect(row.actions!.focusedPointerEvents).toBe("auto");
+        expect(row.actions!.focusedWidth).toBeGreaterThanOrEqual(44);
+        expect(row.metadataOverflowing).toBe(false);
+        expect(row.metadataText).not.toContain("…");
+        expect(row.metadataText).not.toMatch(/feat\/|fix\//);
+      }
+    },
+    40_000,
+  );
+
+  it("keeps desktop rows on the hover-reveal overlay with the mobile-always attribute", async () => {
+    stubPointerMatchMedia("fine");
+    const { slot } = await renderPhoneHomeSidebar({
+      providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+      isCompactViewport: false,
+    });
+    await act(async () => {
+      realizeObservedWindowedItems();
+    });
+    await act(async () => {
+      realizeObservedWindowedItems();
+    });
+    const measured = await measurePhoneSidebarSnapshots(
+      { desktop: slot.container.innerHTML },
+      360,
+      "fine",
+      1440,
+    );
+    const desktop = measured.desktop!;
+    for (const row of [desktop.pallium!, desktop.seahaven!]) {
+      expect(row.actions).not.toBeNull();
+      expect(row.actions!.mobileAttribute).toBe("always");
+      expect(row.actions!.position).toBe("absolute");
+      expect(row.actions!.restingOpacity).toBe("0");
+      expect(row.statusSlotWidth).not.toBe(64);
+      expect(row.statusSlotWidth).not.toBe(84);
+    }
+  }, 40_000);
+
   it.each([258, 320, 390])(
     "keeps row height, section position, icon slot, and status-slot width unchanged across late arrivals and wide PR chips at %spx sidebar width",
     async (sidebarWidth) => {
@@ -798,13 +915,13 @@ describe.skipIf(
         beforeLateData.pallium!.titleLeft,
       );
 
-      expect(beforeLateData.pallium!.statusSlotWidth).toBe(84);
-      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(84);
-      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(84);
-      expect(afterWidePr.pallium!.statusSlotWidth).toBe(84);
-      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(84);
+      expect(beforeLateData.pallium!.statusSlotWidth).toBe(64);
+      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(64);
+      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(64);
+      expect(afterWidePr.pallium!.statusSlotWidth).toBe(64);
+      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(64);
 
-      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(121);
+      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(64);
       expect(afterIconsAndPr.pallium!.trailingWidth).toBe(
         beforeLateData.pallium!.trailingWidth,
       );

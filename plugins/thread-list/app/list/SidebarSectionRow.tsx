@@ -17,6 +17,7 @@ import {
   COARSE_POINTER_ROW_ACTION_SIZE_CLASS,
 } from "@/components/ui/coarse-pointer-sizing";
 import { LIST_HOVER_TRANSITION } from "@/components/ui/motion";
+import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
 import {
   SIDEBAR_HOVER_ACTIONS_CLASS,
   SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
@@ -92,6 +93,7 @@ function SidebarSectionRowComponent({
   stickyLevel,
 }: SidebarSectionRowProps) {
   const [isActionsOpen, setIsActionsOpen] = useState(false);
+  const isCompactViewport = useIsCompactViewport();
   const collapsedSplitIndicator = useThreadGroupSplitIndicator(
     collapsedThreads,
     isCollapsed,
@@ -123,6 +125,7 @@ function SidebarSectionRowComponent({
     );
   const className = cn(
     SIDEBAR_HOVER_ACTIONS_ROW_CLASS,
+    "group/section-row",
     stickyLevel === undefined && "relative",
     SIDEBAR_ROW_BASE_CLASS,
     LIST_HOVER_TRANSITION,
@@ -214,11 +217,14 @@ function SidebarSectionRowComponent({
           <span
             data-sidebar-hover-actions-open={isActionsOpen ? "true" : undefined}
             data-sidebar-hover-actions-mobile={
-              SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
+              isCompactViewport
+                ? undefined
+                : SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
             }
             className={cn(
               SIDEBAR_HOVER_ACTIONS_CLASS,
               "relative z-10 inline-flex shrink-0 items-center",
+              "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:group-focus-within/section-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/section-row:opacity-100! max-md:pointer-coarse:group-active/section-row:pointer-events-auto! max-md:pointer-coarse:group-active/section-row:opacity-100!",
               SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
               isCollapsed && "[@media(hover:none)]:hidden",
             )}

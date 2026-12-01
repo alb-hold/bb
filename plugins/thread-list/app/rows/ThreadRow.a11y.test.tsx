@@ -696,12 +696,14 @@ describe("sidebar and drawer row accessibility", () => {
     expect(context?.classList.contains("max-md:flex-col")).toBe(false);
     expect(context?.classList.contains("max-md:items-stretch")).toBe(false);
     expect(context?.classList.contains("flex")).toBe(true);
-    expect(branch).not.toBeNull();
-    expect(branch?.textContent).toBe("bb/serves-p3-identical-prefix-thr_zzu7nae7rh");
-    expect(branch?.classList.contains("truncate")).toBe(true);
-    expect(branch?.classList.contains("min-w-0")).toBe(true);
-    expect(branch?.classList.contains("flex-1")).toBe(true);
-    expect(branch?.childElementCount).toBe(0);
-    expect(branch?.querySelector(".shrink-0")).toBeNull();
+    expect(branch).toBeNull();
+    expect(context?.textContent).not.toContain(
+      "bb/serves-p3-identical-prefix-thr_zzu7nae7rh",
+    );
+    expect(
+      slot.container
+        .querySelector("a[data-sidebar-thread-id]")
+        ?.getAttribute("aria-label"),
+    ).toContain("bb/serves-p3-identical-prefix-thr_zzu7nae7rh");
   });
 });

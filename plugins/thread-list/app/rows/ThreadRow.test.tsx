@@ -1509,13 +1509,11 @@ describe("ThreadRow", () => {
       expect(
         menu.closest(".bb-sidebar-hover-actions")?.classList,
       ).not.toContain("absolute");
-      if (isCompactViewport) {
-        expect(
-          menu
-            .closest("[data-sidebar-hover-actions-mobile]")
-            ?.getAttribute("data-sidebar-hover-actions-mobile"),
-        ).toBe("always");
-      }
+      expect(
+        menu
+          .closest(".bb-sidebar-hover-actions")
+          ?.getAttribute("data-sidebar-hover-actions-mobile"),
+      ).toBe(isCompactViewport ? null : "always");
     },
   );
 
