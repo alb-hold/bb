@@ -344,6 +344,81 @@ describe("ended native terminal transcript rendering", () => {
     expect(lines.join("")).toContain(longLine);
   });
 
+  it("keeps an ended alternate-screen frame at its PTY width on a 390px phone without the stale spinner", async () => {
+    let activeTerminal: Terminal | null = null;
+    const open = Terminal.prototype.open;
+    vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
+      this: Terminal,
+      element: HTMLElement,
+    ) {
+      activeTerminal = this;
+      open.call(this, element);
+    });
+    stubViewportLayout({
+      viewportWidth: 390,
+      containerWidth: 390,
+      containerHeight: 520,
+      cellWidth: 7.8,
+      fittedCols: 46,
+      fittedRows: 28,
+      touch: true,
+      getTerminal: () => activeTerminal,
+    });
+    const wide = `FRAME-${"w".repeat(100)}-END`;
+    testState.output.mockResolvedValue({
+      chunks: [
+        {
+          seq: 0,
+          dataBase64: btoa(
+            `\x1b]7791;bb-grid;135;41\x07\x1b[?1049h\x1b[2J\x1b[H${wide}\r\nGerminating\u2026 (esc to interrupt)\r\n`,
+          ),
+        },
+      ],
+      nextSeq: 1,
+    });
+
+    const view = render(
+      <MemoryRouter>
+        <AppCommandProvider>
+          <ThreadTerminalView
+            autoFocus={false}
+            isPanelOpen
+            retainNativeOutput
+            session={makeTerminalSession({
+              status: "exited",
+              exitCode: 0,
+              cols: 135,
+              rows: 41,
+            })}
+          />
+        </AppCommandProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      const host = view.container.querySelector<HTMLElement>(
+        "[data-terminal-renderer]",
+      );
+      expect(host?.style.opacity).toBe("");
+      expect(host?.dataset.renderGridCols).toBe("135");
+    });
+
+    await act(async () => {
+      await new Promise<void>((resolve) => activeTerminal!.write("", resolve));
+    });
+
+    expect(activeTerminal!.cols).toBe(135);
+    const buffer = activeTerminal!.buffer.active;
+    const lines = Array.from(
+      { length: buffer.length },
+      (_, index) => buffer.getLine(index)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(wide);
+    const text = lines.join("\n");
+    expect(text).not.toContain("Germinating");
+    expect(text).toContain("Terminal exited with code 0");
+  });
+
   it("keeps read-only controls enabled and renders no typing-key rows on an ended terminal at 390px phone width", async () => {
     let activeTerminal: Terminal | null = null;
     const open = Terminal.prototype.open;

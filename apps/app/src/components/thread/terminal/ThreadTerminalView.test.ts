@@ -3187,6 +3187,47 @@ describe("exited native retained output", () => {
     },
   );
 
+  it("drops the stale interrupt spinner from a retained alternate frame at its PTY width and reports it", async () => {
+    const terminal = new Terminal({ cols: 160, rows: 24 });
+    const wide = `FINAL-ANSWER-${"w".repeat(120)}-END`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n`,
+    );
+    const kept = await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    expect(kept).toBe(true);
+    expect(terminal.cols).toBe(160);
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(wide);
+    const text = lines.join("\n");
+    expect(text).not.toContain("Germinating");
+    expect(text).not.toContain("esc to interrupt");
+    expect(text).toContain("Terminal exited with code 0");
+    terminal.dispose();
+  });
+
+  it("reports no retained alternate frame for plain output", async () => {
+    const terminal = new Terminal({ cols: 80, rows: 24 });
+    const kept = await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: new TextEncoder().encode("plain\r\n") }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    expect(kept).toBe(false);
+    terminal.dispose();
+  });
+
   it("preserves primary scrollback and the last alternate frame when exiting inside the alternate buffer", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const bytes = new TextEncoder().encode(
