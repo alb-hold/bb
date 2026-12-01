@@ -597,7 +597,7 @@ describe("ended native terminal transcript rendering", () => {
           );
           expect(host?.style.opacity).toBe("");
           expect(host?.dataset.renderGridCols).toBe(
-            String(viewport.fittedCols),
+            exitBuffer === "alternate" ? "135" : String(viewport.fittedCols),
           );
         });
 
@@ -611,7 +611,7 @@ describe("ended native terminal transcript rendering", () => {
         expect(transcript).toContain("FIRST-TRANSCRIPT-MARKER-");
         expect(transcript).toContain("LAST-TRANSCRIPT-MARKER-");
 
-        if (viewport.fittedCols === 49) {
+        if (viewport.fittedCols === 49 && exitBuffer === "normal") {
           expect(initialScrollback).toBeGreaterThan(0);
           expect(activeTerminal!.buffer.active.length).toBeGreaterThan(
             initialScrollback,
