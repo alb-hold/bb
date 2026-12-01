@@ -933,6 +933,15 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
+const STALE_INTERRUPT_HINT = /\b(?:esc|ctrl\+c) to interrupt\b/i;
+
+function dropStaleInterruptLines(frame: string): string {
+  return frame
+    .split("\r\n")
+    .filter((line) => !STALE_INTERRUPT_HINT.test(line))
+    .join("\r\n");
+}
+
 export async function writeRetainedTerminalOutput({
   retainNativeOutput = false,
   chunks,
@@ -951,7 +960,8 @@ export async function writeRetainedTerminalOutput({
   pipeline?: ReturnType<typeof createTerminalOutputPipeline>;
   onOutputStart?: (sequence: number) => void;
   onOutputParsed?: (sequence: number) => void;
-}): Promise<void> {
+}): Promise<boolean> {
+  let keptAlternateFrame = false;
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
       { length: buffer.length },
@@ -993,8 +1003,9 @@ export async function writeRetainedTerminalOutput({
   });
   alternateExit?.dispose();
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
+    keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
-    const frame = readBuffer(terminal.buffer.alternate);
+    const frame = dropStaleInterruptLines(readBuffer(terminal.buffer.alternate));
     const combinedLines =
       terminal.buffer.normal.length + terminal.buffer.alternate.length + 4;
     const currentScrollback =
@@ -1012,14 +1023,19 @@ export async function writeRetainedTerminalOutput({
         : `${frame}\r\n`;
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
+    keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>
-      terminal.write(`${alternateFrame}\r\n${primaryFrame}\r\n`, resolve),
+      terminal.write(
+        `${dropStaleInterruptLines(alternateFrame)}\r\n${primaryFrame}\r\n`,
+        resolve,
+      ),
     );
   }
   writeTerminalSessionStatusNotice({ lastNotice, session, terminal });
   await new Promise<void>((resolve) => terminal.write("", resolve));
+  return keptAlternateFrame;
 }
 
 export function prepareRetainedTerminalReflow(
@@ -1984,6 +2000,7 @@ export function ThreadTerminalView({
       replayRevealGeneration: 0,
       retainedOutputGrid: null as TerminalGridSize | null,
       retainedOutputHorizontalScroll: false,
+      retainedOutputKeepsPtyWidth: false,
       latestPtyGrid: {
         cols: sessionRef.current.cols,
         rows: sessionRef.current.rows,
@@ -2999,7 +3016,10 @@ export function ThreadTerminalView({
               );
             if (retainNativeOutput && sessionStatusRef.current === "exited") {
               if (lifecycle.retainedOutputReplayed) {
-                if (prepareRetainedTerminalReflow(activeTerminal, fitted)) {
+                if (
+                  !lifecycle.retainedOutputKeepsPtyWidth &&
+                  prepareRetainedTerminalReflow(activeTerminal, fitted)
+                ) {
                   lifecycle.retainedOutputHorizontalScroll = false;
                   setRetainedOutputHorizontalScroll(false);
                   lifecycle.retainedOutputGrid = {
@@ -3985,7 +4005,7 @@ export function ThreadTerminalView({
                 lifecycle.latestPtyGrid.rows,
               );
             }
-            await writeRetainedTerminalOutput({
+            lifecycle.retainedOutputKeepsPtyWidth = await writeRetainedTerminalOutput({
               chunks: output.chunks.map((chunk) => ({
                 seq: chunk.seq,
                 data: decodeBase64Bytes(chunk.dataBase64),
