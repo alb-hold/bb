@@ -64,7 +64,11 @@ import {
   sidebarShowRowMetadataAtom,
   THREAD_ROW_METADATA_EXPERIMENT,
 } from "../preferences/atoms.js";
-import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
+import {
+  getDuplicateTitleThreadIds,
+  SidebarDuplicateTitleThreadIdsContext,
+  SidebarProjectNamesContext,
+} from "../model/use-sidebar-data.js";
 import {
   StickyRowStateReportProvider,
   type StickyRowStateReporter,
@@ -199,6 +203,9 @@ function ThreadRowHarness({
       <SidebarProjectNamesContext.Provider
         value={new Map(projects.map((project) => [project.id, project.name]))}
       >
+      <SidebarDuplicateTitleThreadIdsContext.Provider
+        value={getDuplicateTitleThreadIds([thread, ...siblings])}
+      >
         <SidebarProvidersContext.Provider value={providers}>
           <TooltipProvider>
             <SidebarDraftPresenceSync />
@@ -241,6 +248,7 @@ function ThreadRowHarness({
             </ThreadRowNavigationProvider>
           </TooltipProvider>
         </SidebarProvidersContext.Provider>
+      </SidebarDuplicateTitleThreadIdsContext.Provider>
       </SidebarProjectNamesContext.Provider>
     </SidebarRowMetadataExperiment>
   );
@@ -762,9 +770,11 @@ describe("ThreadRow", () => {
         const link = screen.getByRole("link", {
           name: `Open Investigate timeout · Atlas · bb/serves-p3-identical-prefix-thr_${branch}`,
         });
-        expect(
-          screen.queryByTitle(`bb/serves-p3-identical-prefix-thr_${branch}`),
-        ).toBeNull();
+        const context = screen.getByTitle(`bb/serves-p3-identical-prefix-thr_${branch}`);
+        expect(context.classList.contains("truncate")).toBe(true);
+        expect(context.childElementCount).toBe(0);
+        expect(context.querySelector(".shrink-0")).toBeNull();
+        expect(context.textContent).toBe(context.title);
         expect(link.getAttribute("href")).toBe(`/threads/thr_${branch}`);
       }
     },

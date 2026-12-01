@@ -732,7 +732,7 @@ describe.skipIf(
     40_000,
   );
 
-  it("keeps desktop rows on the hover-reveal overlay with the mobile-always attribute", async () => {
+  it("keeps 1440px fine-pointer rows on the md:static hover-reveal actions with the mobile-always attribute", async () => {
     stubPointerMatchMedia("fine");
     const { slot } = await renderPhoneHomeSidebar({
       providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
@@ -754,6 +754,7 @@ describe.skipIf(
     for (const row of [desktop.pallium!, desktop.seahaven!]) {
       expect(row.actions).not.toBeNull();
       expect(row.actions!.mobileAttribute).toBe("always");
+      expect(row.actions!.position).toBe("static");
       expect(row.actions!.restingOpacity).toBe("0");
       expect(row.statusSlotWidth).not.toBe(72);
       expect(row.statusSlotWidth).not.toBe(84);

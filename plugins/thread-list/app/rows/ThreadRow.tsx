@@ -81,7 +81,10 @@ import { observeSharedResize } from "@/lib/shared-resize-observer";
 import { useThreadListPullRequest } from "./pull-request-query.js";
 import { useThreadsHaveDraft } from "../list/sidebarDraftPresence.js";
 import { useAutomationWokeAt } from "../model/automation-woke.js";
-import { useSidebarProjectName } from "../model/use-sidebar-data.js";
+import {
+  useHasDuplicateTitle,
+  useSidebarProjectName,
+} from "../model/use-sidebar-data.js";
 import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
@@ -628,6 +631,18 @@ function useThreadSplitMiniMap(
   }, [layout, threadId]);
 }
 
+function PhoneBranchLabel({ branch }: { branch: string }) {
+  return (
+    <span
+      data-sidebar-thread-phone-context=""
+      title={branch}
+      className="block min-w-0 flex-1 truncate md:hidden"
+    >
+      {branch}
+    </span>
+  );
+}
+
 function ThreadRowComponent({
   thread,
   crossProjectId,
@@ -834,6 +849,8 @@ function ThreadRowComponent({
   const phoneBranch = isCompactViewport
     ? (thread.environment?.branchName ?? null)
     : null;
+  const hasDuplicateTitle = useHasDuplicateTitle(thread.id);
+  const visiblePhoneBranch = hasDuplicateTitle ? phoneBranch : null;
   const linkIdentity = isCompactViewport
     ? [labelTitle, projectName, phoneBranch].filter(Boolean).join(" · ")
     : labelTitle;
@@ -1140,6 +1157,8 @@ function ThreadRowComponent({
                   data-sidebar-thread-context=""
                   className={cn(
                     "flex min-w-0 items-center gap-1 truncate text-xs font-normal leading-4 [&_span]:leading-4 [&_time]:leading-4 text-muted-foreground md:text-sm md:leading-4 md:[&_span]:leading-4 md:[&_time]:leading-4 md:text-sidebar-metadata-foreground [&_time]:text-xs md:[&_time]:text-sm [&_time]:text-inherit max-md:[&_[data-thread-row-project]]:shrink",
+                    visiblePhoneBranch !== null &&
+                      "max-md:[&>[data-thread-context-metadata]]:flex-initial max-md:[&>[data-thread-context-metadata]]:max-w-[55%]",
                     thread.experimental_nativeTerminal &&
                       "[&>[role=img]]:text-foreground [&>[role=img]_svg]:stroke-[2]",
                   )}
@@ -1148,6 +1167,14 @@ function ThreadRowComponent({
                     project={showProjectName ? projectName ?? null : null}
                     age={<InfoRowTime timestamp={thread.updatedAt} />}
                   />
+                  {visiblePhoneBranch !== null ? (
+                    <>
+                      <span aria-hidden="true" className="shrink-0 md:hidden">
+                        {"·"}
+                      </span>
+                      <PhoneBranchLabel branch={visiblePhoneBranch} />
+                    </>
+                  ) : null}
                 </span>
               </span>
             )}

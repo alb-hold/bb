@@ -202,6 +202,32 @@ export const SidebarProjectNamesContext = createContext<
   ReadonlyMap<string, string>
 >(new Map());
 
+const NO_DUPLICATE_TITLE_THREAD_IDS: ReadonlySet<string> = new Set();
+
+export const SidebarDuplicateTitleThreadIdsContext = createContext<
+  ReadonlySet<string>
+>(NO_DUPLICATE_TITLE_THREAD_IDS);
+
+export function getDuplicateTitleThreadIds(
+  threads: readonly Pick<PluginSidebarThread, "id" | "displayTitle">[],
+): ReadonlySet<string> {
+  const idsByTitle = new Map<string, string[]>();
+  for (const thread of threads) {
+    const bucket = idsByTitle.get(thread.displayTitle);
+    if (bucket === undefined) idsByTitle.set(thread.displayTitle, [thread.id]);
+    else bucket.push(thread.id);
+  }
+  const duplicates = new Set<string>();
+  for (const ids of idsByTitle.values()) {
+    if (ids.length > 1) for (const id of ids) duplicates.add(id);
+  }
+  return duplicates.size === 0 ? NO_DUPLICATE_TITLE_THREAD_IDS : duplicates;
+}
+
+export function useHasDuplicateTitle(threadId: string): boolean {
+  return useContext(SidebarDuplicateTitleThreadIdsContext).has(threadId);
+}
+
 export function useSidebarProjectName(
   projectId: string | null,
 ): string | undefined {
