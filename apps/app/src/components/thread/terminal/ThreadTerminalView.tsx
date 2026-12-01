@@ -1024,11 +1024,12 @@ export async function writeRetainedTerminalOutput({
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
     keptAlternateFrame = true;
+    const exitedFrame = dropStaleInterruptLines(alternateFrame);
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>
       terminal.write(
-        `${dropStaleInterruptLines(alternateFrame)}\r\n${primaryFrame}\r\n`,
+        `${exitedFrame}\r\n${primaryFrame}\r\n`,
         resolve,
       ),
     );
