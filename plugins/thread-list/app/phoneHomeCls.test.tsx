@@ -13,6 +13,9 @@ import type {
   PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
+import { withChromiumTouchPage } from "./chromiumTouchHarness.js";
+import { SidebarSectionRow } from "./list/SidebarSectionRow.js";
 import {
   makePluginProject,
   makeSidebarEnvironment,
@@ -1013,4 +1016,213 @@ describe.skipIf(
     },
     40_000,
   );
+});
+
+const TOUCH_PAGE_SCRIPT = `
+window.__clicks = [];
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  const link = target.closest("a[href]");
+  window.__clicks.push({
+    tag: target.tagName,
+    label: target.closest("[aria-label]")?.getAttribute("aria-label") ?? null,
+    inActions: target.closest(".bb-sidebar-hover-actions") !== null,
+    link: link !== null,
+    toggle: target.closest("[aria-hidden='true'][tabindex='-1']") !== null,
+  });
+  if (link !== null) event.preventDefault();
+}, true);
+`;
+
+interface TouchClick {
+  tag: string;
+  label: string | null;
+  inActions: boolean;
+  link: boolean;
+  toggle: boolean;
+}
+
+async function buildTouchPageHtml(html: string): Promise<string> {
+  const themeCss = await readFile(
+    join(process.cwd(), "../../apps/app/src/components/ui/theme.css"),
+    "utf8",
+  );
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+@layer theme, base, components, utilities;
+:root{--bb-sidebar-row-height:1.75rem;--bb-sidebar-row-height-coarse:2.5rem;--sidebar:#fafafa;--sidebar-accent:#e4e4e7;--timeline-accent:#2563eb}
+*,::before,::after{box-sizing:border-box}
+body{margin:0}
+[data-thread-status-glyph]{display:inline-block;width:16px;height:16px}
+${pluginCss ?? ""}
+${themeCss}
+</style></head><body><div data-bb-plugin-root style="width:335px">${withHostThreadTitleMarkup(html)}</div></body></html>`;
+}
+
+const CENTER_OF = (selector: string) => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+})()`;
+
+async function renderRealizedPhoneHomeHtml(): Promise<string> {
+  stubPointerMatchMedia("coarse");
+  const { slot, deferredPr } = await renderPhoneHomeSidebar({
+    providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+  });
+  await act(async () => {
+    realizeObservedWindowedItems();
+  });
+  await act(async () => {
+    realizeObservedWindowedItems();
+  });
+  await act(async () => {
+    deferredPr.resolveAll();
+  });
+  await waitFor(() => {
+    expect(
+      slot.container.querySelectorAll("[data-sidebar-thread-pull-request]"),
+    ).toHaveLength(2);
+  });
+  return slot.container.innerHTML;
+}
+
+async function renderPhoneSectionRowHtml(): Promise<string> {
+  stubPointerMatchMedia("coarse");
+  const slot = await act(async () =>
+    renderSlot(
+      {
+        component: (props: Parameters<typeof SidebarSectionRow>[0]) => (
+          <CompactViewportOverrideProvider isCompactViewport>
+            <SidebarSectionRow {...props} />
+          </CompactViewportOverrideProvider>
+        ),
+      },
+      {
+        name: "Nested work",
+        label: "Nested work",
+        sectionId: "section_nested",
+        depth: 1,
+        collapsedThreads: [],
+        isCollapsed: false,
+        onToggleCollapsed: vi.fn(),
+        onCreateThread: vi.fn(),
+        onRename: vi.fn(),
+        onRemove: vi.fn(),
+      },
+      { sidebarRowStatuses: {} },
+    ),
+  );
+  return slot.container.innerHTML;
+}
+
+describe.skipIf(
+  pluginCss === null || (chromiumPath === null && !process.env.CI),
+)("phone drawer row actions with real touch and keyboard input in Chromium 390px", () => {
+  it("lands a real touch tap on the thread-row actions trigger instead of the row link, and keeps keyboard access", async () => {
+    const html = await buildTouchPageHtml(await renderRealizedPhoneHomeHtml());
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.coarse,
+        windowWidth: 390,
+      },
+      async (page) => {
+        await page.evaluate<void>(TOUCH_PAGE_SCRIPT);
+        const rowSelector =
+          '[data-sidebar-thread-id="thr_pallium"]';
+        const triggerSelector =
+          '[data-sidebar-rename-row]:has([data-sidebar-thread-id="thr_pallium"]) [data-thread-actions-trigger]';
+        const point = await page.evaluate<{ x: number; y: number }>(
+          CENTER_OF(triggerSelector),
+        );
+        await page.tap(point.x, point.y);
+        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(taps).toHaveLength(1);
+        expect(taps[0]?.inActions).toBe(true);
+        expect(taps[0]?.link).toBe(false);
+        expect(taps[0]?.label).toBe("Thread actions");
+
+        await page.evaluate<void>(
+          `window.__clicks.length = 0; document.querySelector(${JSON.stringify(rowSelector)}).focus();`,
+        );
+        let reached = false;
+        for (let presses = 0; presses < 8 && !reached; presses++) {
+          await page.key("Tab");
+          reached = await page.evaluate<boolean>(
+            'document.activeElement?.matches("[data-thread-actions-trigger]") === true',
+          );
+        }
+        expect(reached).toBe(true);
+        expect(
+          await page.evaluate<string>(
+            'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+          ),
+        ).toBe("1");
+        await page.key("Enter");
+        await page.key(" ");
+        const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(keyed).toHaveLength(2);
+        for (const click of keyed) {
+          expect(click.label).toBe("Thread actions");
+          expect(click.link).toBe(false);
+        }
+      },
+    );
+  }, 60_000);
+
+  it("lands real touch taps on the section-row + and … controls instead of the row toggle, and keeps keyboard access", async () => {
+    const html = await buildTouchPageHtml(await renderPhoneSectionRowHtml());
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.coarse,
+        windowWidth: 390,
+      },
+      async (page) => {
+        await page.evaluate<void>(TOUCH_PAGE_SCRIPT);
+        const controls = await page.evaluate<
+          { label: string; x: number; y: number }[]
+        >(`[...document.querySelectorAll(".bb-sidebar-hover-actions button")].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { label: el.getAttribute("aria-label") ?? el.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })`);
+        expect(controls.length).toBeGreaterThanOrEqual(2);
+        for (const control of controls) {
+          await page.tap(control.x, control.y);
+        }
+        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(taps).toHaveLength(controls.length);
+        for (const click of taps) {
+          expect(click.inActions).toBe(true);
+          expect(click.toggle).toBe(false);
+        }
+
+        await page.evaluate<void>(
+          'window.__clicks.length = 0; document.querySelector("button[aria-label^=\'Collapse\']").focus();',
+        );
+        let reached = false;
+        for (let presses = 0; presses < 8 && !reached; presses++) {
+          await page.key("Tab");
+          reached = await page.evaluate<boolean>(
+            'document.activeElement?.closest(".bb-sidebar-hover-actions") !== null && document.activeElement?.closest(".bb-sidebar-hover-actions") !== undefined',
+          );
+        }
+        expect(reached).toBe(true);
+        expect(
+          await page.evaluate<string>(
+            'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+          ),
+        ).toBe("1");
+        await page.key("Enter");
+        await page.key(" ");
+        const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(keyed).toHaveLength(2);
+        for (const click of keyed) {
+          expect(click.inActions).toBe(true);
+        }
+      },
+    );
+  }, 60_000);
 });
