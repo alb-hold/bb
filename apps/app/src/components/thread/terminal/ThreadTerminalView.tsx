@@ -933,12 +933,13 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
-const STALE_INTERRUPT_HINT = /\b(?:esc|ctrl\+c) to interrupt\b/i;
+const STALE_SPINNER_LINE =
+  /(?:(?:…|\.\.\.)\s*\((?:[^()]*[·•]\s*)?|\(\d+\s*[smh]\b[^()]*[·•]\s*)(?:esc|ctrl\+c) to interrupt\)\s*$/i;
 
 function dropStaleInterruptLines(frame: string): string {
   return frame
     .split("\r\n")
-    .filter((line) => !STALE_INTERRUPT_HINT.test(line))
+    .filter((line) => !STALE_SPINNER_LINE.test(line))
     .join("\r\n");
 }
 

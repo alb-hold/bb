@@ -3215,6 +3215,35 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it("keeps legitimate final output that mentions the interrupt hint and still drops the spinner", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const middle =
+      "Tip: hold esc to interrupt long builds, ctrl+c to interrupt tests";
+    const prose =
+      'Docs say "esc to interrupt" cancels the run (press esc to interrupt)';
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nlast real line\r\n✻ Germinating… (12s · esc to interrupt)\r\n• Working (3s • ctrl+c to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain(middle);
+    expect(text).toContain(prose);
+    expect(text).toContain("last real line");
+    expect(text).not.toContain("Germinating");
+    expect(text).not.toContain("Working (3s");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
