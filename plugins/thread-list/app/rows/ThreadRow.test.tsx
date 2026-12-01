@@ -762,11 +762,9 @@ describe("ThreadRow", () => {
         const link = screen.getByRole("link", {
           name: `Open Investigate timeout · Atlas · bb/serves-p3-identical-prefix-thr_${branch}`,
         });
-        const context = screen.getByTitle(`bb/serves-p3-identical-prefix-thr_${branch}`);
-        expect(context.classList.contains("truncate")).toBe(true);
-        expect(context.childElementCount).toBe(0);
-        expect(context.querySelector(".shrink-0")).toBeNull();
-        expect(context.textContent).toBe(context.title);
+        expect(
+          screen.queryByTitle(`bb/serves-p3-identical-prefix-thr_${branch}`),
+        ).toBeNull();
         expect(link.getAttribute("href")).toBe(`/threads/thr_${branch}`);
       }
     },

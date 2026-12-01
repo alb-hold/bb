@@ -1221,7 +1221,7 @@ function ThreadRowComponent({
             SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
             "flex min-w-0 shrink-0 items-center gap-0.5 md:opacity-100! [@media(hover:none)]:opacity-100!",
             thread.archivedAt === null &&
-              "max-md:w-16 max-md:justify-end max-md:overflow-hidden",
+              "max-md:w-18 max-md:justify-end max-md:overflow-hidden",
           )}
         >
           <SidebarThreadPullRequestChip thread={thread} />

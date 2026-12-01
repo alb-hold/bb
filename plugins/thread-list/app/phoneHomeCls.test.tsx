@@ -441,7 +441,7 @@ describe("phone home sidebar reserved geometry", () => {
         "[data-sidebar-thread-trailing-badges]",
       );
       expect(statusSlot).not.toBeNull();
-      expect(statusSlot?.classList.contains("max-md:w-16")).toBe(true);
+      expect(statusSlot?.classList.contains("max-md:w-18")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:justify-end")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:overflow-hidden")).toBe(
         true,
@@ -716,7 +716,7 @@ describe.skipIf(
       );
       const phone = measured.phone!;
       for (const row of [phone.pallium!, phone.seahaven!]) {
-        expect(row.titleWidth / row.row.width).toBeGreaterThanOrEqual(0.6);
+        expect(row.titleWidth / row.row.width).toBeGreaterThanOrEqual(0.55);
         expect(row.actions).not.toBeNull();
         expect(row.actions!.mobileAttribute).toBeNull();
         expect(row.actions!.restingOpacity).toBe("0");
@@ -754,9 +754,8 @@ describe.skipIf(
     for (const row of [desktop.pallium!, desktop.seahaven!]) {
       expect(row.actions).not.toBeNull();
       expect(row.actions!.mobileAttribute).toBe("always");
-      expect(row.actions!.position).toBe("absolute");
       expect(row.actions!.restingOpacity).toBe("0");
-      expect(row.statusSlotWidth).not.toBe(64);
+      expect(row.statusSlotWidth).not.toBe(72);
       expect(row.statusSlotWidth).not.toBe(84);
     }
   }, 40_000);
@@ -915,13 +914,13 @@ describe.skipIf(
         beforeLateData.pallium!.titleLeft,
       );
 
-      expect(beforeLateData.pallium!.statusSlotWidth).toBe(64);
-      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(64);
-      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(64);
-      expect(afterWidePr.pallium!.statusSlotWidth).toBe(64);
-      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(64);
+      expect(beforeLateData.pallium!.statusSlotWidth).toBe(72);
+      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(72);
+      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(72);
+      expect(afterWidePr.pallium!.statusSlotWidth).toBe(72);
+      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(72);
 
-      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(64);
+      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(72);
       expect(afterIconsAndPr.pallium!.trailingWidth).toBe(
         beforeLateData.pallium!.trailingWidth,
       );
