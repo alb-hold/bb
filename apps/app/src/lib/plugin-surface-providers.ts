@@ -26,6 +26,29 @@ const surfaceProviderCache = createLastKnownCache({
   schema: z.object({ pluginId: z.string().min(1).nullable() }),
 });
 
+const HOME_ROUTE_KEY = "home";
+const MAX_REMEMBERED_ROUTE_CONTRIBUTORS = 4;
+
+const routeContributorCache = createLastKnownCache({
+  prefix: "bb.plugin-route-contributors",
+  version: "1",
+  schema: z.object({
+    pluginIds: z
+      .array(z.string().min(1))
+      .max(MAX_REMEMBERED_ROUTE_CONTRIBUTORS),
+  }),
+});
+
+function routeContributorKey(pathname: string): string | null {
+  return pathname === "/" ? routeContributorCache.key(HOME_ROUTE_KEY) : null;
+}
+
+function rememberedRouteContributorIds(pathname: string): string[] {
+  const key = routeContributorKey(pathname);
+  if (key === null) return [];
+  return routeContributorCache.read(key)?.pluginIds ?? [];
+}
+
 export function expectedSurfaceProviderId(
   surface: PluginSurface,
 ): string | null {
@@ -49,8 +72,29 @@ export function frontendPriorityPluginIds(pathname: string): string[] {
     ...new Set([
       ...(routePluginId === null ? [] : [routePluginId]),
       ...expectedSurfaceProviderIds(),
+      ...rememberedRouteContributorIds(pathname),
     ]),
   ];
+}
+
+export function useRememberHomeContributors(
+  pluginIds: readonly string[],
+): void {
+  const bootComplete = usePluginFrontendBootComplete();
+  const joined = pluginIds.join("\n");
+  useEffect(() => {
+    if (joined === "" && !bootComplete) return;
+    const key = routeContributorKey("/");
+    if (key === null) return;
+    const next = [...new Set(joined === "" ? [] : joined.split("\n"))].slice(
+      0,
+      MAX_REMEMBERED_ROUTE_CONTRIBUTORS,
+    );
+    const current = routeContributorCache.read(key)?.pluginIds ?? [];
+    if (current.join("\n") !== next.join("\n")) {
+      routeContributorCache.write(key, { pluginIds: next });
+    }
+  }, [bootComplete, joined]);
 }
 
 export function useRememberSurfaceProvider(
