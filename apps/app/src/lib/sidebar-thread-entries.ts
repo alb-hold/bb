@@ -7,6 +7,7 @@ import {
 import {
   hashKey,
   notifyManager,
+  replaceEqualDeep,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -230,6 +231,18 @@ const storesByQueryClient = new WeakMap<
   SidebarThreadEntriesStore
 >();
 
+function hasSameSidebarNavigation(
+  left: SidebarBootstrapResponse | null | undefined,
+  right: SidebarBootstrapResponse,
+): boolean {
+  return (
+    left === right ||
+    (left !== null &&
+      left !== undefined &&
+      replaceEqualDeep(left, right) === left)
+  );
+}
+
 export function sidebarThreadEntriesStoreFor(
   queryClient: QueryClient,
 ): SidebarThreadEntriesStore {
@@ -250,13 +263,18 @@ export function SidebarThreadEntriesProvider({
 }) {
   const queryClient = useQueryClient();
   useEffect(() => {
+    if (navigation === undefined) return;
+    const cachedBootstrap = readCachedSidebarBootstrap();
+    const cachedNavigation = queryClient.getQueryData<SidebarBootstrapResponse>(
+      sidebarNavigationQueryKey(),
+    );
     if (
-      navigation !== undefined &&
-      navigation !== readCachedSidebarBootstrap() &&
-      navigation !== queryClient.getQueryData(sidebarNavigationQueryKey())
+      hasSameSidebarNavigation(cachedBootstrap, navigation) ||
+      hasSameSidebarNavigation(cachedNavigation, navigation)
     ) {
-      writeSidebarNavigation(queryClient, navigation);
+      return;
     }
+    writeSidebarNavigation(queryClient, navigation);
   }, [navigation, queryClient]);
   return children;
 }
