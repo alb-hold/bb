@@ -274,6 +274,7 @@ describe("spawnLoggedProcess", () => {
       expect(child.writerProcess.exitCode).toBe(0);
     } finally {
       if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+      await child.writerExit;
       rmSync(releaseDir, { recursive: true, force: true });
       rmSync(completionDir, { recursive: true, force: true });
     }
@@ -284,7 +285,7 @@ describe("spawnLoggedProcess", () => {
     const releaseDir = scratchDir();
     const releasePath = join(releaseDir, "release");
     const enteredPath = join(logDir, "finalization-entered");
-    spawnLoggedProcess({
+    const child = spawnLoggedProcess({
       command: process.execPath,
       args: ["-e", "process.stdout.write('failure cleanup\\n')"],
       env: process.env,
@@ -302,19 +303,22 @@ describe("spawnLoggedProcess", () => {
         throw new Error("forced");
       } finally {
         if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+        await child.writerExit;
+        rmSync(releaseDir, { recursive: true, force: true });
       }
     };
     await expect(run()).rejects.toThrow("forced");
 
     const cleanup = cleanupScratch();
-    await expect(
-      Promise.race([
-        cleanup.then(() => "cleaned"),
-        new Promise<"timeout">((resolvePromise) =>
-          setTimeout(() => resolvePromise("timeout"), 5_000),
-        ),
-      ]),
-    ).resolves.toBe("cleaned");
+    let raceTimer: ReturnType<typeof setTimeout> | undefined;
+    const cleanupRace = await Promise.race([
+      cleanup.then(() => "cleaned" as const),
+      new Promise<"timeout">((resolvePromise) => {
+        raceTimer = setTimeout(() => resolvePromise("timeout"), 5_000);
+      }),
+    ]);
+    if (raceTimer !== undefined) clearTimeout(raceTimer);
+    expect(cleanupRace).toBe("cleaned");
     expect(existsSync(logDir)).toBe(false);
     expect(existsSync(releaseDir)).toBe(false);
   });
