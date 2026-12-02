@@ -370,7 +370,7 @@ describe("ended native terminal transcript rendering", () => {
         {
           seq: 0,
           dataBase64: btoa(
-            `\x1b]7791;bb-grid;135;41\x07\x1b[?1049h\x1b[2J\x1b[H${wide}\r\nGerminating... (esc to interrupt)\r\n`,
+            `\x1b]7791;bb-grid;135;41\x07\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u273b Germinating... (esc to interrupt)\r\n`,
           ),
         },
       ],

@@ -934,13 +934,13 @@ function writeTerminalSessionStatusNotice({
 }
 
 const STALE_SPINNER_LINE =
-  /(?:(?:…|\.\.\.)\s*\((?:[^()]*[·•]\s*)?|\(\d+\s*[smh]\b[^()]*[·•]\s*)(?:esc|ctrl\+c) to interrupt\)\s*$/i;
+  /^\s*[·✢✳✶✻✽*]\s+\S.*\((?:[^()]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt\)\s*$/i;
 
 function dropStaleInterruptLines(frame: string): string {
   const lines = frame.split("\r\n");
   let last = lines.length - 1;
-  while (last >= 0 && lines[last]?.trim() === "") last -= 1;
-  if (last < 0 || !STALE_SPINNER_LINE.test(lines[last] ?? "")) return frame;
+  while (last >= 0 && !STALE_SPINNER_LINE.test(lines[last] ?? "")) last -= 1;
+  if (last < 0) return frame;
   return lines.filter((_, index) => index !== last).join("\r\n");
 }
 

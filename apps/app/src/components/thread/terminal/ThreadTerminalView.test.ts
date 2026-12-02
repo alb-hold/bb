@@ -3222,7 +3222,7 @@ describe("exited native retained output", () => {
     const prose =
       'Docs say "esc to interrupt" cancels the run (press esc to interrupt)';
     const bytes = new TextEncoder().encode(
-      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nBuild completed (3s • ctrl+c to interrupt)\r\nlast real line\r\n✻ Germinating… (12s · esc to interrupt)\r\n`,
+      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nlast real line\r\nBuild completed (3s • ctrl+c to interrupt)\r\n`,
     );
     await writeRetainedTerminalOutput({
       chunks: [{ seq: 1, data: bytes }],
@@ -3239,8 +3239,31 @@ describe("exited native retained output", () => {
     expect(text).toContain(middle);
     expect(text).toContain(prose);
     expect(text).toContain("last real line");
-    expect(text).not.toContain("Germinating");
     expect(text).toContain("Build completed (3s • ctrl+c to interrupt)");
+    terminal.dispose();
+  });
+
+  it("drops only the glyph-prefixed trailing spinner and keeps a similar legitimate line before it", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const legit = "Build completed (3s • ctrl+c to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nreal output\r\n\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n\r\n\u2500\u2500\u2500\r\n> \r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain(legit);
+    expect(text).toContain("real output");
+    expect(text).not.toContain("Germinating");
     terminal.dispose();
   });
 
