@@ -27,7 +27,6 @@ import type { LoggedChildProcess } from "../src/logged-process.js";
 
 const scratchDirs: string[] = [];
 const scratchWriters: LoggedChildProcess[] = [];
-const requiredWriterCompletions: string[] = [];
 
 function spawnLoggedProcess(args: Parameters<typeof spawnLoggedProcessUntracked>[0]): LoggedChildProcess {
   const child = spawnLoggedProcessUntracked(args);
@@ -35,15 +34,14 @@ function spawnLoggedProcess(args: Parameters<typeof spawnLoggedProcessUntracked>
   return child;
 }
 
-afterEach(async () => {
+async function cleanupScratch(): Promise<void> {
   await Promise.all(scratchWriters.splice(0).map((child) => child.writerExit));
-  for (const path of requiredWriterCompletions.splice(0)) {
-    expect(existsSync(path)).toBe(true);
-  }
   for (const dir of scratchDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}
+
+afterEach(cleanupScratch);
 
 function scratchDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "bb-logged-process-"));
@@ -247,10 +245,13 @@ function identityFromActivePath(activePath: string): {
 describe("spawnLoggedProcess", () => {
   it("waits for stdio finalization before scratch cleanup", async () => {
     const logDir = scratchDir();
+    const completionDir = scratchDir();
+    const releaseDir = scratchDir();
     const enteredPath = join(logDir, "finalization-entered");
-    const completionPath = join(logDir, "writer-finished");
-    const releasePath = join(tmpdir(), `bb-writer-release-${process.pid}-${Date.now()}`);
-    requiredWriterCompletions.push(completionPath);
+    const completionPath = join(completionDir, "writer-finished");
+    scratchDirs.splice(scratchDirs.indexOf(completionDir), 1);
+    const releasePath = join(releaseDir, "release");
+    scratchDirs.splice(scratchDirs.indexOf(releaseDir), 1);
     const child = spawnLoggedProcess({
       command: process.execPath,
       args: ["-e", "process.stdout.write('finalize race\\n')"],
@@ -265,7 +266,13 @@ describe("spawnLoggedProcess", () => {
     });
     expect(await waitForExit(child)).toBe(0);
     await expect.poll(() => existsSync(enteredPath)).toBe(true);
-    setTimeout(() => writeFileSync(releasePath, "release"), 200);
+    const cleanup = cleanupScratch();
+    writeFileSync(releasePath, "release");
+    await cleanup;
+    expect(existsSync(completionPath)).toBe(true);
+    expect(child.writerProcess.exitCode).toBe(0);
+    rmSync(releaseDir, { recursive: true, force: true });
+    rmSync(completionDir, { recursive: true, force: true });
   });
 
   it.skipIf(process.platform === "win32")(
