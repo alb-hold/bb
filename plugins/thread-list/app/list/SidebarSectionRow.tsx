@@ -224,7 +224,7 @@ function SidebarSectionRowComponent({
             className={cn(
               SIDEBAR_HOVER_ACTIONS_CLASS,
               "relative z-10 inline-flex shrink-0 items-center",
-              "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:pointer-events-auto! max-md:pointer-coarse:group-focus-within/section-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/section-row:opacity-100! max-md:pointer-coarse:group-active/section-row:pointer-events-auto! max-md:pointer-coarse:group-active/section-row:opacity-100!",
+              "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:group-focus-within/section-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/section-row:opacity-100! max-md:pointer-coarse:group-active/section-row:pointer-events-auto! max-md:pointer-coarse:group-active/section-row:opacity-100!",
               SIDEBAR_HOVER_ACTIONS_GAP_CLASS,
               isCollapsed && "[@media(hover:none)]:hidden",
             )}

@@ -14,6 +14,7 @@ import type {
 } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { withChromiumTouchPage } from "./chromiumTouchHarness.js";
 import { SidebarSectionRow } from "./list/SidebarSectionRow.js";
 import {
@@ -1093,7 +1094,9 @@ async function renderPhoneSectionRowHtml(): Promise<string> {
       {
         component: (props: Parameters<typeof SidebarSectionRow>[0]) => (
           <CompactViewportOverrideProvider isCompactViewport>
-            <SidebarSectionRow {...props} />
+            <TooltipProvider>
+              <SidebarSectionRow {...props} />
+            </TooltipProvider>
           </CompactViewportOverrideProvider>
         ),
       },

@@ -265,7 +265,7 @@ const HOVER_CAPABLE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:inset-y-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
 
 const PHONE_ROW_ACTIONS_REVEAL_CLASS =
-  "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:z-30 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:pointer-events-auto! max-md:pointer-coarse:group-focus-within/thread-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/thread-row:opacity-100! max-md:pointer-coarse:group-active/thread-row:pointer-events-auto! max-md:pointer-coarse:group-active/thread-row:opacity-100!";
+  "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:z-30 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:group-focus-within/thread-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/thread-row:opacity-100! max-md:pointer-coarse:group-active/thread-row:pointer-events-auto! max-md:pointer-coarse:group-active/thread-row:opacity-100!";
 
 const ROW_STATE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:top-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
