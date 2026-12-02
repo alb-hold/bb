@@ -264,15 +264,59 @@ describe("spawnLoggedProcess", () => {
         completionPath,
       },
     });
-    expect(await waitForExit(child)).toBe(0);
-    await expect.poll(() => existsSync(enteredPath)).toBe(true);
+    try {
+      expect(await waitForExit(child)).toBe(0);
+      await expect.poll(() => existsSync(enteredPath)).toBe(true);
+      const cleanup = cleanupScratch();
+      writeFileSync(releasePath, "release");
+      await cleanup;
+      expect(existsSync(completionPath)).toBe(true);
+      expect(child.writerProcess.exitCode).toBe(0);
+    } finally {
+      if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+      rmSync(releaseDir, { recursive: true, force: true });
+      rmSync(completionDir, { recursive: true, force: true });
+    }
+  });
+
+  it("releases a held writer when a barrier assertion fails", async () => {
+    const logDir = scratchDir();
+    const releaseDir = scratchDir();
+    const releasePath = join(releaseDir, "release");
+    const enteredPath = join(logDir, "finalization-entered");
+    spawnLoggedProcess({
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('failure cleanup\\n')"],
+      env: process.env,
+      logDir,
+      logName: "server",
+      testWriterBarrier: {
+        finalizationEnteredPath: enteredPath,
+        finalizationReleasePath: releasePath,
+      },
+    });
+
+    const run = async () => {
+      try {
+        await expect.poll(() => existsSync(enteredPath)).toBe(true);
+        throw new Error("forced");
+      } finally {
+        if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+      }
+    };
+    await expect(run()).rejects.toThrow("forced");
+
     const cleanup = cleanupScratch();
-    writeFileSync(releasePath, "release");
-    await cleanup;
-    expect(existsSync(completionPath)).toBe(true);
-    expect(child.writerProcess.exitCode).toBe(0);
-    rmSync(releaseDir, { recursive: true, force: true });
-    rmSync(completionDir, { recursive: true, force: true });
+    await expect(
+      Promise.race([
+        cleanup.then(() => "cleaned"),
+        new Promise<"timeout">((resolvePromise) =>
+          setTimeout(() => resolvePromise("timeout"), 5_000),
+        ),
+      ]),
+    ).resolves.toBe("cleaned");
+    expect(existsSync(logDir)).toBe(false);
+    expect(existsSync(releaseDir)).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")(
