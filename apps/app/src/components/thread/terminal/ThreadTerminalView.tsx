@@ -937,10 +937,11 @@ const STALE_SPINNER_LINE =
   /(?:(?:…|\.\.\.)\s*\((?:[^()]*[·•]\s*)?|\(\d+\s*[smh]\b[^()]*[·•]\s*)(?:esc|ctrl\+c) to interrupt\)\s*$/i;
 
 function dropStaleInterruptLines(frame: string): string {
-  return frame
-    .split("\r\n")
-    .filter((line) => !STALE_SPINNER_LINE.test(line))
-    .join("\r\n");
+  const lines = frame.split("\r\n");
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last]?.trim() === "") last -= 1;
+  if (last < 0 || !STALE_SPINNER_LINE.test(lines[last] ?? "")) return frame;
+  return lines.filter((_, index) => index !== last).join("\r\n");
 }
 
 export async function writeRetainedTerminalOutput({

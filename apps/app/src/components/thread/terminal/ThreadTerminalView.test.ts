@@ -3222,7 +3222,7 @@ describe("exited native retained output", () => {
     const prose =
       'Docs say "esc to interrupt" cancels the run (press esc to interrupt)';
     const bytes = new TextEncoder().encode(
-      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nlast real line\r\n✻ Germinating… (12s · esc to interrupt)\r\n• Working (3s • ctrl+c to interrupt)\r\n`,
+      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nBuild completed (3s • ctrl+c to interrupt)\r\nlast real line\r\n✻ Germinating… (12s · esc to interrupt)\r\n`,
     );
     await writeRetainedTerminalOutput({
       chunks: [{ seq: 1, data: bytes }],
@@ -3240,7 +3240,7 @@ describe("exited native retained output", () => {
     expect(text).toContain(prose);
     expect(text).toContain("last real line");
     expect(text).not.toContain("Germinating");
-    expect(text).not.toContain("Working (3s");
+    expect(text).toContain("Build completed (3s • ctrl+c to interrupt)");
     terminal.dispose();
   });
 
