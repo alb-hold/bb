@@ -1239,6 +1239,7 @@ describe.skipIf(
           ]);
           for (const click of keyed) {
             expect(click.inActions).toBe(true);
+            expect(click.toggle).toBe(false);
           }
         }
       },
