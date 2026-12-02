@@ -35,14 +35,14 @@ function spawnLoggedProcess(args: Parameters<typeof spawnLoggedProcessUntracked>
   return child;
 }
 
-afterEach(() => {
-  for (const dir of scratchDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
+afterEach(async () => {
+  await Promise.all(scratchWriters.splice(0).map((child) => child.writerExit));
   for (const path of requiredWriterCompletions.splice(0)) {
     expect(existsSync(path)).toBe(true);
   }
-  scratchWriters.splice(0);
+  for (const dir of scratchDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function scratchDir(): string {
