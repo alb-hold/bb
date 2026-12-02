@@ -139,6 +139,10 @@ export function holdSplitPreloads(): () => void {
 }
 
 function drainPreloadQueue() {
+  if (typeof document === "undefined") {
+    drainScheduled = false;
+    return;
+  }
   if (pendingCriticalLoads > 0 || preloadHolds > 0) {
     drainScheduled = false;
     return;
