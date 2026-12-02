@@ -937,6 +937,9 @@ const SPINNER_STATUS_SOURCE =
   String.raw`[·✢✳✶✻✽*]\s+(\S[^()\r\n]*?)\s*\(((?:[^()\r\n]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt)\)`;
 const SPINNER_LINE = new RegExp(`^\\s*${SPINNER_STATUS_SOURCE}\\s*$`, "i");
 
+const SPINNER_ROW_MOVE = /[\n\v\f]|\u001b\[[0-9;?]*[ABEFHfd]|\u001b[DEM]/;
+const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
+
 function spinnerStatusKey(label: string, counter: string): string {
   return `${label}\u0000${counter}`;
 }
@@ -962,7 +965,7 @@ function findRedrawnSpinnerStatuses(
     const before = previous.get(label);
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
-      if (!gap.includes("\n") && (gap.includes("\r") || gap.includes("\u001b[")))
+      if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
         redrawn.add(spinnerStatusKey(label, counter));
     }
     previous.set(label, {
