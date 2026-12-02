@@ -933,15 +933,43 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
-const STALE_SPINNER_LINE =
-  /^\s*[·✢✳✶✻✽*]\s+\S.*\((?:[^()]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt\)\s*$/i;
+const SPINNER_STATUS_SOURCE =
+  String.raw`[·✢✳✶✻✽*]\s+(\S[^()\r\n]*?)\s*\(((?:[^()\r\n]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt)\)`;
+const SPINNER_LINE = new RegExp(`^\\s*${SPINNER_STATUS_SOURCE}\\s*$`, "i");
 
-function dropStaleInterruptLines(frame: string): string {
-  const lines = frame.split("\r\n");
-  let last = lines.length - 1;
-  while (last >= 0 && !STALE_SPINNER_LINE.test(lines[last] ?? "")) last -= 1;
-  if (last < 0) return frame;
-  return lines.filter((_, index) => index !== last).join("\r\n");
+function findRedrawnSpinnerLabels(
+  chunks: readonly { data: Uint8Array }[],
+): Set<string> {
+  const decoder = new TextDecoder();
+  let stream = "";
+  for (const chunk of chunks)
+    stream += decoder.decode(chunk.data, { stream: true });
+  stream += decoder.decode();
+  const statuses = new Map<string, Set<string>>();
+  for (const match of stream.matchAll(
+    new RegExp(SPINNER_STATUS_SOURCE, "gi"),
+  )) {
+    const label = match[1] ?? "";
+    const seen = statuses.get(label) ?? new Set<string>();
+    seen.add(match[2] ?? "");
+    statuses.set(label, seen);
+  }
+  const redrawn = new Set<string>();
+  for (const [label, seen] of statuses) if (seen.size >= 2) redrawn.add(label);
+  return redrawn;
+}
+
+function dropStaleInterruptLines(
+  frame: string,
+  redrawnLabels: ReadonlySet<string>,
+): string {
+  return frame
+    .split("\r\n")
+    .filter((line) => {
+      const label = SPINNER_LINE.exec(line)?.[1];
+      return label === undefined || !redrawnLabels.has(label);
+    })
+    .join("\r\n");
 }
 
 export async function writeRetainedTerminalOutput({
@@ -964,6 +992,9 @@ export async function writeRetainedTerminalOutput({
   onOutputParsed?: (sequence: number) => void;
 }): Promise<boolean> {
   let keptAlternateFrame = false;
+  const redrawnSpinnerLabels = retainNativeOutput
+    ? findRedrawnSpinnerLabels(chunks)
+    : new Set<string>();
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
       { length: buffer.length },
@@ -1007,7 +1038,10 @@ export async function writeRetainedTerminalOutput({
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
     keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
-    const frame = dropStaleInterruptLines(readBuffer(terminal.buffer.alternate));
+    const frame = dropStaleInterruptLines(
+      readBuffer(terminal.buffer.alternate),
+      redrawnSpinnerLabels,
+    );
     const combinedLines =
       terminal.buffer.normal.length + terminal.buffer.alternate.length + 4;
     const currentScrollback =
@@ -1026,7 +1060,7 @@ export async function writeRetainedTerminalOutput({
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
     keptAlternateFrame = true;
-    const exitedFrame = dropStaleInterruptLines(alternateFrame);
+    const exitedFrame = dropStaleInterruptLines(alternateFrame, redrawnSpinnerLabels);
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>

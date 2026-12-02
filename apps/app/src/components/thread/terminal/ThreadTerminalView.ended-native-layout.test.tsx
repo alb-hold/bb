@@ -372,7 +372,7 @@ describe("ended native terminal transcript rendering", () => {
           dataBase64: btoa(
             String.fromCharCode(
               ...new TextEncoder().encode(
-                `\x1b]7791;bb-grid;135;41\x07\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u273b Germinating... (esc to interrupt)\r\n`,
+                `\x1b]7791;bb-grid;135;41\x07\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u2736 Germinating... (1s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating... (2s \u00b7 esc to interrupt)\r\n`,
               ),
             ),
           ),

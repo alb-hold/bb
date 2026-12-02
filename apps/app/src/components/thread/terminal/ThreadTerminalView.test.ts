@@ -3191,7 +3191,7 @@ describe("exited native retained output", () => {
     const terminal = new Terminal({ cols: 160, rows: 24 });
     const wide = `FINAL-ANSWER-${"w".repeat(120)}-END`;
     const bytes = new TextEncoder().encode(
-      `\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n`,
+      `\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u2736 Germinating\u2026 (11s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n`,
     );
     const kept = await writeRetainedTerminalOutput({
       chunks: [{ seq: 1, data: bytes }],
@@ -3247,7 +3247,7 @@ describe("exited native retained output", () => {
     const terminal = new Terminal({ cols: 120, rows: 24 });
     const legit = "Build completed (3s • ctrl+c to interrupt)";
     const bytes = new TextEncoder().encode(
-      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nreal output\r\n\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n\r\n\u2500\u2500\u2500\r\n> \r\n`,
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nreal output\r\n\u2736 Germinating\u2026 (11s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n\r\n\u2500\u2500\u2500\r\n> \r\n`,
     );
     await writeRetainedTerminalOutput({
       chunks: [{ seq: 1, data: bytes }],
@@ -3264,6 +3264,28 @@ describe("exited native retained output", () => {
     expect(text).toContain(legit);
     expect(text).toContain("real output");
     expect(text).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps a glyph-prefixed line printed once as output even though it has the spinner shape", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const collision = "✻ Build completed (3s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${collision}\r\nmore output\r\n${collision}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === collision)).toHaveLength(2);
     terminal.dispose();
   });
 
