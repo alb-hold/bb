@@ -1059,6 +1059,11 @@ ${themeCss}
 </style></head><body><div data-bb-plugin-root style="width:335px">${withHostThreadTitleMarkup(html)}</div></body></html>`;
 }
 
+const SECTION_CONTROL_LABELS = [
+  "New thread in Nested work section",
+  "Nested work section actions",
+];
+
 const CENTER_OF = (selector: string) => `(() => {
   const el = document.querySelector(${JSON.stringify(selector)});
   const r = el.getBoundingClientRect();
@@ -1191,39 +1196,50 @@ describe.skipIf(
           const r = el.getBoundingClientRect();
           return { label: el.getAttribute("aria-label") ?? el.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })`);
-        expect(controls.length).toBeGreaterThanOrEqual(2);
+        expect(controls.map((control) => control.label)).toEqual(
+          SECTION_CONTROL_LABELS,
+        );
+        expect(controls[0]?.x).not.toBe(controls[1]?.x);
         for (const control of controls) {
           await page.tap(control.x, control.y);
         }
         const taps = await page.evaluate<TouchClick[]>("window.__clicks");
-        expect(taps).toHaveLength(controls.length);
+        expect(taps.map((click) => click.label)).toEqual(
+          SECTION_CONTROL_LABELS,
+        );
         for (const click of taps) {
           expect(click.inActions).toBe(true);
           expect(click.toggle).toBe(false);
         }
 
         await page.evaluate<void>(
-          'window.__clicks.length = 0; document.querySelector("button[aria-label^=\'Collapse\']").focus();',
+          'document.querySelector("button[aria-label^=\'Collapse\']").focus();',
         );
-        let reached = false;
-        for (let presses = 0; presses < 8 && !reached; presses++) {
-          await page.key("Tab");
-          reached = await page.evaluate<boolean>(
-            'document.activeElement?.closest(".bb-sidebar-hover-actions") !== null && document.activeElement?.closest(".bb-sidebar-hover-actions") !== undefined',
-          );
-        }
-        expect(reached).toBe(true);
-        expect(
-          await page.evaluate<string>(
-            'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
-          ),
-        ).toBe("1");
-        await page.key("Enter");
-        await page.key(" ");
-        const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
-        expect(keyed).toHaveLength(2);
-        for (const click of keyed) {
-          expect(click.inActions).toBe(true);
+        for (const expectedLabel of SECTION_CONTROL_LABELS) {
+          await page.evaluate<void>("window.__clicks.length = 0");
+          let reached = false;
+          for (let presses = 0; presses < 8 && !reached; presses++) {
+            await page.key("Tab");
+            reached = await page.evaluate<boolean>(
+              `document.activeElement?.getAttribute("aria-label") === ${JSON.stringify(expectedLabel)}`,
+            );
+          }
+          expect(reached).toBe(true);
+          expect(
+            await page.evaluate<string>(
+              'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+            ),
+          ).toBe("1");
+          await page.key("Enter");
+          await page.key(" ");
+          const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+          expect(keyed.map((click) => click.label)).toEqual([
+            expectedLabel,
+            expectedLabel,
+          ]);
+          for (const click of keyed) {
+            expect(click.inActions).toBe(true);
+          }
         }
       },
     );
