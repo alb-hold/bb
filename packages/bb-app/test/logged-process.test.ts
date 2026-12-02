@@ -41,6 +41,16 @@ async function cleanupScratch(): Promise<void> {
   }
 }
 
+async function releaseThenRemove(
+  child: Pick<LoggedChildProcess, "writerExit">,
+  releasePath: string,
+  dirs: string[],
+): Promise<void> {
+  if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+  await child.writerExit;
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
+
 afterEach(cleanupScratch);
 
 function scratchDir(): string {
@@ -243,6 +253,23 @@ function identityFromActivePath(activePath: string): {
 }
 
 describe("spawnLoggedProcess", () => {
+  it("keeps the release sentinel until the writer exit promise settles", async () => {
+    const releaseDir = mkdtempSync(join(tmpdir(), "bb-release-order-"));
+    const releasePath = join(releaseDir, "release");
+    let observedRelease = false;
+    const writerExit = new Promise<void>((resolvePromise) => {
+      setTimeout(() => {
+        observedRelease = existsSync(releasePath);
+        resolvePromise();
+      }, 20);
+    });
+
+    await releaseThenRemove({ writerExit }, releasePath, [releaseDir]);
+
+    expect(observedRelease).toBe(true);
+    expect(existsSync(releaseDir)).toBe(false);
+  });
+
   it("waits for stdio finalization before scratch cleanup", async () => {
     const logDir = scratchDir();
     const completionDir = scratchDir();
@@ -273,10 +300,7 @@ describe("spawnLoggedProcess", () => {
       expect(existsSync(completionPath)).toBe(true);
       expect(child.writerProcess.exitCode).toBe(0);
     } finally {
-      if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
-      await child.writerExit;
-      rmSync(releaseDir, { recursive: true, force: true });
-      rmSync(completionDir, { recursive: true, force: true });
+      await releaseThenRemove(child, releasePath, [releaseDir, completionDir]);
     }
   });
 
@@ -302,9 +326,7 @@ describe("spawnLoggedProcess", () => {
         await expect.poll(() => existsSync(enteredPath)).toBe(true);
         throw new Error("forced");
       } finally {
-        if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
-        await child.writerExit;
-        rmSync(releaseDir, { recursive: true, force: true });
+        await releaseThenRemove(child, releasePath, [releaseDir]);
       }
     };
     await expect(run()).rejects.toThrow("forced");
