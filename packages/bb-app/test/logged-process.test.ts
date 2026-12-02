@@ -22,14 +22,27 @@ import { tmpdir } from "node:os";
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnLoggedProcess } from "../src/logged-process.js";
+import { spawnLoggedProcess as spawnLoggedProcessUntracked } from "../src/logged-process.js";
+import type { LoggedChildProcess } from "../src/logged-process.js";
 
 const scratchDirs: string[] = [];
+const scratchWriters: LoggedChildProcess[] = [];
+const requiredWriterCompletions: string[] = [];
+
+function spawnLoggedProcess(args: Parameters<typeof spawnLoggedProcessUntracked>[0]): LoggedChildProcess {
+  const child = spawnLoggedProcessUntracked(args);
+  scratchWriters.push(child);
+  return child;
+}
 
 afterEach(() => {
   for (const dir of scratchDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
+  for (const path of requiredWriterCompletions.splice(0)) {
+    expect(existsSync(path)).toBe(true);
+  }
+  scratchWriters.splice(0);
 });
 
 function scratchDir(): string {
@@ -232,6 +245,29 @@ function identityFromActivePath(activePath: string): {
 }
 
 describe("spawnLoggedProcess", () => {
+  it("waits for stdio finalization before scratch cleanup", async () => {
+    const logDir = scratchDir();
+    const enteredPath = join(logDir, "finalization-entered");
+    const completionPath = join(logDir, "writer-finished");
+    const releasePath = join(tmpdir(), `bb-writer-release-${process.pid}-${Date.now()}`);
+    requiredWriterCompletions.push(completionPath);
+    const child = spawnLoggedProcess({
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('finalize race\\n')"],
+      env: process.env,
+      logDir,
+      logName: "server",
+      testWriterBarrier: {
+        finalizationEnteredPath: enteredPath,
+        finalizationReleasePath: releasePath,
+        completionPath,
+      },
+    });
+    expect(await waitForExit(child)).toBe(0);
+    await expect.poll(() => existsSync(enteredPath)).toBe(true);
+    setTimeout(() => writeFileSync(releasePath, "release"), 200);
+  });
+
   it.skipIf(process.platform === "win32")(
     "keeps a live segment when its endpoint directory has unsafe permissions",
     async () => {
