@@ -3289,6 +3289,31 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it("keeps newline-separated lines that share a spinner label and removes only the in-place redraw", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const first = "✻ Compiling… (3s · esc to interrupt)";
+    const second = "✻ Compiling… (9s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${first}\r\nbetween\r\n${second}\r\nmid\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(first);
+    expect(lines).toContain(second);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({

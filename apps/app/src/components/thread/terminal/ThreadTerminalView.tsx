@@ -937,7 +937,11 @@ const SPINNER_STATUS_SOURCE =
   String.raw`[·✢✳✶✻✽*]\s+(\S[^()\r\n]*?)\s*\(((?:[^()\r\n]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt)\)`;
 const SPINNER_LINE = new RegExp(`^\\s*${SPINNER_STATUS_SOURCE}\\s*$`, "i");
 
-function findRedrawnSpinnerLabels(
+function spinnerStatusKey(label: string, counter: string): string {
+  return `${label}\u0000${counter}`;
+}
+
+function findRedrawnSpinnerStatuses(
   chunks: readonly { data: Uint8Array }[],
 ): Set<string> {
   const decoder = new TextDecoder();
@@ -945,29 +949,42 @@ function findRedrawnSpinnerLabels(
   for (const chunk of chunks)
     stream += decoder.decode(chunk.data, { stream: true });
   stream += decoder.decode();
-  const statuses = new Map<string, Set<string>>();
+  const redrawn = new Set<string>();
+  const previous = new Map<
+    string,
+    { end: number; counter: string }
+  >();
   for (const match of stream.matchAll(
     new RegExp(SPINNER_STATUS_SOURCE, "gi"),
   )) {
     const label = match[1] ?? "";
-    const seen = statuses.get(label) ?? new Set<string>();
-    seen.add(match[2] ?? "");
-    statuses.set(label, seen);
+    const counter = match[2] ?? "";
+    const before = previous.get(label);
+    if (before !== undefined && before.counter !== counter) {
+      const gap = stream.slice(before.end, match.index);
+      if (!gap.includes("\n") && (gap.includes("\r") || gap.includes("\u001b[")))
+        redrawn.add(spinnerStatusKey(label, counter));
+    }
+    previous.set(label, {
+      end: match.index + match[0].length,
+      counter,
+    });
   }
-  const redrawn = new Set<string>();
-  for (const [label, seen] of statuses) if (seen.size >= 2) redrawn.add(label);
   return redrawn;
 }
 
 function dropStaleInterruptLines(
   frame: string,
-  redrawnLabels: ReadonlySet<string>,
+  redrawnStatuses: ReadonlySet<string>,
 ): string {
   return frame
     .split("\r\n")
     .filter((line) => {
-      const label = SPINNER_LINE.exec(line)?.[1];
-      return label === undefined || !redrawnLabels.has(label);
+      const match = SPINNER_LINE.exec(line);
+      return (
+        match === null ||
+        !redrawnStatuses.has(spinnerStatusKey(match[1] ?? "", match[2] ?? ""))
+      );
     })
     .join("\r\n");
 }
@@ -992,8 +1009,8 @@ export async function writeRetainedTerminalOutput({
   onOutputParsed?: (sequence: number) => void;
 }): Promise<boolean> {
   let keptAlternateFrame = false;
-  const redrawnSpinnerLabels = retainNativeOutput
-    ? findRedrawnSpinnerLabels(chunks)
+  const redrawnSpinnerStatuses = retainNativeOutput
+    ? findRedrawnSpinnerStatuses(chunks)
     : new Set<string>();
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
@@ -1040,7 +1057,7 @@ export async function writeRetainedTerminalOutput({
     const primaryFrame = readBuffer(terminal.buffer.normal);
     const frame = dropStaleInterruptLines(
       readBuffer(terminal.buffer.alternate),
-      redrawnSpinnerLabels,
+      redrawnSpinnerStatuses,
     );
     const combinedLines =
       terminal.buffer.normal.length + terminal.buffer.alternate.length + 4;
@@ -1060,7 +1077,7 @@ export async function writeRetainedTerminalOutput({
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
     keptAlternateFrame = true;
-    const exitedFrame = dropStaleInterruptLines(alternateFrame, redrawnSpinnerLabels);
+    const exitedFrame = dropStaleInterruptLines(alternateFrame, redrawnSpinnerStatuses);
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>
