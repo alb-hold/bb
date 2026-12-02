@@ -14960,6 +14960,7 @@ describe("Account Pool credential scoping", () => {
         onStartupSweep: (sweep) => {
           entered = true;
           startupSweep = sweep;
+          throw new Error("Observer failure must not interrupt startup");
         },
       }),
     );

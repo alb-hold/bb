@@ -1495,7 +1495,9 @@ export function createAccountPoolPlugin(
     bb.background.service("hub", {
       start: async (signal) => {
         const startupSweep = sweepThreadCredentialsOnce(signal);
-        options.onStartupSweep?.(startupSweep);
+        try {
+          options.onStartupSweep?.(startupSweep);
+        } catch {}
         const startupComplete = await startupSweep;
         await Promise.all([
           hub.start(signal),
