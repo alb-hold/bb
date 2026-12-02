@@ -172,7 +172,17 @@ export async function withChromiumTouchPage<T>(
       },
     });
   } finally {
+    const exited = new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) resolve();
+      else child.once("exit", () => resolve());
+    });
     child.kill("SIGKILL");
-    await rm(dir, { recursive: true, force: true });
+    await exited;
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   }
 }
