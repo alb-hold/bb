@@ -1103,7 +1103,7 @@ async function renderPhoneSectionRowHtml(): Promise<string> {
       {
         name: "Nested work",
         label: "Nested work",
-        sectionId: "section_nested",
+        sectionId: "section:nested",
         depth: 1,
         collapsedThreads: [],
         isCollapsed: false,
