@@ -2804,8 +2804,50 @@ export class TerminalSessionLifecycle {
 
   private flushAllRetainedOutputForTimer(): void {
     const started = (this.options.retainedOutputTimerClock ?? Date.now)();
+    const terminalSessionIds = [...this.pendingRetainedOutput.keys()];
+    if (
+      !this.terminalOutputWritesStopped &&
+      terminalSessionIds.some((id) => !this.activeTerminalReplays.has(id))
+    ) {
+      const pendingBeforePass = new Map(this.pendingRetainedOutput);
+      try {
+        this.options.db.$client
+          .transaction(() =>
+            this.flushRetainedOutputTimerPass(terminalSessionIds, started),
+          )
+          .immediate();
+      } catch (error) {
+        this.pendingRetainedOutput.clear();
+        for (const [terminalSessionId, batches] of pendingBeforePass) {
+          this.pendingRetainedOutput.set(terminalSessionId, batches);
+        }
+        this.options.logger.warn(
+          { error, terminalIds: terminalSessionIds },
+          "Failed to retain terminal output",
+        );
+      }
+    }
+    if (
+      [...this.pendingRetainedOutput.keys()].some(
+        (id) => !this.activeTerminalReplays.has(id),
+      )
+    ) {
+      if (!this.retainedOutputContinuationScheduled) {
+        this.retainedOutputContinuationScheduled = true;
+        (this.options.retainedOutputTimerScheduler ?? setImmediate)(() => {
+          this.retainedOutputContinuationScheduled = false;
+          this.flushAllRetainedOutputForTimer();
+        });
+      }
+    }
+  }
+
+  private flushRetainedOutputTimerPass(
+    terminalSessionIds: string[],
+    started: number,
+  ): void {
     let appended = false;
-    for (const terminalSessionId of [...this.pendingRetainedOutput.keys()]) {
+    for (const terminalSessionId of terminalSessionIds) {
       if (
         appended &&
         (this.options.retainedOutputTimerClock ?? Date.now)() - started >=
@@ -2826,19 +2868,6 @@ export class TerminalSessionLifecycle {
         );
       }
       appended = true;
-    }
-    if (
-      [...this.pendingRetainedOutput.keys()].some(
-        (id) => !this.activeTerminalReplays.has(id),
-      )
-    ) {
-      if (!this.retainedOutputContinuationScheduled) {
-        this.retainedOutputContinuationScheduled = true;
-        (this.options.retainedOutputTimerScheduler ?? setImmediate)(() => {
-          this.retainedOutputContinuationScheduled = false;
-          this.flushAllRetainedOutputForTimer();
-        });
-      }
     }
   }
 

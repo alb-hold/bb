@@ -4,10 +4,14 @@ import {
 } from "@/lib/plugin-slots";
 import { useRouteState } from "@/hooks/useRouteState";
 import { getPluginHomepageSectionAnchor } from "@/lib/plugin-homepage-section";
+import { useRememberHomeContributors } from "@/lib/plugin-surface-providers";
 import { PluginSlotMount } from "./PluginSlotMount";
 
 export function PluginHomepageSections() {
   const homepageSections = usePluginSlotKind("homepageSections");
+  useRememberHomeContributors(
+    homepageSections.map((section) => section.pluginId),
+  );
   if (homepageSections.length === 0) return null;
   return <PluginHomepageSectionList sections={homepageSections} />;
 }

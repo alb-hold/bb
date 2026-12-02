@@ -9,6 +9,8 @@ import {
 import {
   expectedSurfaceProviderId,
   expectedSurfaceProviderIds,
+  frontendPriorityPluginIds,
+  useRememberHomeContributors,
   useRememberSurfaceProvider,
   type PluginSurface,
 } from "./plugin-surface-providers";
@@ -117,5 +119,29 @@ describe("expectedSurfaceProviderIds", () => {
       { pluginId: "thread-list" },
       { pluginId: "navigation" },
     ]);
+  });
+});
+
+describe("home route contributors", () => {
+  it("prioritises remembered home contributors on / only, bounded", () => {
+    expect(frontendPriorityPluginIds("/")).not.toContain("fleet");
+    const view = renderHook(() =>
+      useRememberHomeContributors(["fleet", "fleet", "a", "b", "c", "d", "e"]),
+    );
+    const ids = frontendPriorityPluginIds("/");
+    expect(ids).toContain("fleet");
+    expect(ids).not.toContain("e");
+    expect(frontendPriorityPluginIds("/projects/p/threads/t")).not.toContain(
+      "fleet",
+    );
+    view.unmount();
+  });
+
+  it("forgets contributors once boot completes with none", () => {
+    renderHook(() => useRememberHomeContributors(["fleet"])).unmount();
+    markPluginFrontendBootStarted();
+    renderHook(() => useRememberHomeContributors([]));
+    act(() => markPluginFrontendsSettled());
+    expect(frontendPriorityPluginIds("/")).not.toContain("fleet");
   });
 });
