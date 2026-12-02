@@ -264,16 +264,10 @@ export function SidebarThreadEntriesProvider({
   const queryClient = useQueryClient();
   useEffect(() => {
     if (navigation === undefined) return;
-    const cachedBootstrap = readCachedSidebarBootstrap();
     const cachedNavigation = queryClient.getQueryData<SidebarBootstrapResponse>(
       sidebarNavigationQueryKey(),
     );
-    if (
-      hasSameSidebarNavigation(cachedBootstrap, navigation) ||
-      hasSameSidebarNavigation(cachedNavigation, navigation)
-    ) {
-      return;
-    }
+    if (hasSameSidebarNavigation(cachedNavigation, navigation)) return;
     writeSidebarNavigation(queryClient, navigation);
   }, [navigation, queryClient]);
   return children;
