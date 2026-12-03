@@ -305,8 +305,14 @@ afterEach(() => {
 const TEARDOWN_CONFLICT_TEST_CUTOFF_MS = 50;
 const TEARDOWN_SETTLE_WAIT_MS = 30_000;
 const CLEANUP_CLI_CALL_COUNT = 4;
+const CLEANUP_TEST_HEADROOM_MS = 20_000;
+const CLEANUP_CLI_RETRY_BACKOFF_MS = 0;
 const CLEANUP_TEST_TIMEOUT_MS =
-  CLEANUP_CLI_CALL_COUNT * TEARDOWN_SETTLE_WAIT_MS + 20_000;
+  CLEANUP_CLI_CALL_COUNT * TEARDOWN_SETTLE_WAIT_MS + CLEANUP_TEST_HEADROOM_MS;
+const CLEANUP_PRODUCTION_TEST_TIMEOUT_MS =
+  CLEANUP_CLI_CALL_COUNT *
+    (CLEANUP_SETTLE_TIMEOUT_MS + CLEANUP_CLI_RETRY_BACKOFF_MS) +
+  CLEANUP_TEST_HEADROOM_MS;
 const RETIREMENT_TEST_TIMEOUT_MS = 60_000;
 const CLEANUP_RETRY_CALL_COUNT = 3;
 const CLEANUP_RETRY_HEADROOM_MS = 20_000;
@@ -1887,161 +1893,185 @@ describe("core environment orchestration", () => {
       expect(getEnvironment(harness.db, id)?.teardownStatus).toBe("removed");
     }));
 
-  it(
-    "reports an unpublished worktree base through the cleanup CLI",
-    async () => {
-      const harness = await startTestServer({
-        cleanupSettleTimeoutMs: TEARDOWN_SETTLE_WAIT_MS,
+  const runUnpublishedCleanupCli = async (
+    cleanupSettleTimeoutMs: number,
+    logAttempts: boolean,
+  ) => {
+    const harness = await startTestServer({
+      cleanupSettleTimeoutMs,
+    });
+    const root = await mkdtemp(join(tmpdir(), "bb-cleanup-"));
+    const path = join(root, "worktree");
+    const source = join(root, "source");
+    const run = promisify(execFile);
+    try {
+      await run("git", ["init", source]);
+      await run("git", [
+        "-C",
+        source,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "unpublished",
+      ]);
+      await run("git", [
+        "-C",
+        source,
+        "worktree",
+        "add",
+        "-b",
+        "fixture",
+        path,
+      ]);
+      const { stdout: sha } = await run("git", [
+        "-C",
+        path,
+        "rev-parse",
+        "HEAD",
+      ]);
+      const preservation = await vi.importActual<{
+        identifyWorktree(args: {
+          path: string;
+          rootPath: string;
+        }): Promise<
+          | { status: "identified"; identity: unknown }
+          | { status: "missing" | "preserve" }
+        >;
+        findPreservationReasons(
+          identity: unknown,
+          signal: undefined,
+        ): Promise<string[]>;
+      }>(
+        "../../../../../plugins/environment-git-worktree/host/worktree-preservation.ts",
+      );
+      const fixture = setup(harness, {
+        create: async () => ({ status: "created", path, ownsPath: true }),
+        remove: async () => {
+          const identity = await preservation.identifyWorktree({
+            path,
+            rootPath: root,
+          });
+          if (identity.status === "missing") return { status: "removed" };
+          if (identity.status !== "identified")
+            throw new Error(identity.status);
+          const reasons = await preservation.findPreservationReasons(
+            identity.identity,
+            undefined,
+          );
+          if (reasons.length)
+            return { status: "retained", message: reasons.join("\n") };
+          await run("git", ["-C", source, "worktree", "remove", path]);
+          return { status: "removed" };
+        },
       });
-      const root = await mkdtemp(join(tmpdir(), "bb-cleanup-"));
-      const path = join(root, "worktree");
-      const source = join(root, "source");
-      const run = promisify(execFile);
-      try {
-        await run("git", ["init", source]);
-        await run("git", [
-          "-C",
-          source,
-          "-c",
-          "user.name=Test",
-          "-c",
-          "user.email=test@example.com",
-          "-c",
-          "commit.gpgsign=false",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "unpublished",
-        ]);
-        await run("git", [
-          "-C",
-          source,
-          "worktree",
-          "add",
-          "-b",
-          "fixture",
-          path,
-        ]);
-        const { stdout: sha } = await run("git", [
-          "-C",
-          path,
-          "rev-parse",
-          "HEAD",
-        ]);
-        const preservation = await vi.importActual<{
-          identifyWorktree(args: {
-            path: string;
-            rootPath: string;
-          }): Promise<
-            | { status: "identified"; identity: unknown }
-            | { status: "missing" | "preserve" }
-          >;
-          findPreservationReasons(
-            identity: unknown,
-            signal: undefined,
-          ): Promise<string[]>;
-        }>(
-          "../../../../../plugins/environment-git-worktree/host/worktree-preservation.ts",
-        );
-        const fixture = setup(harness, {
-          create: async () => ({ status: "created", path, ownsPath: true }),
-          remove: async () => {
-            const identity = await preservation.identifyWorktree({
-              path,
-              rootPath: root,
-            });
-            if (identity.status === "missing") return { status: "removed" };
-            if (identity.status !== "identified")
-              throw new Error(identity.status);
-            const reasons = await preservation.findPreservationReasons(
-              identity.identity,
-              undefined,
-            );
-            if (reasons.length)
-              return { status: "retained", message: reasons.join("\n") };
-            await run("git", ["-C", source, "worktree", "remove", path]);
-            return { status: "removed" };
-          },
-        });
-        fixture.ask();
-        await fixture.settled();
-        const id = fixture.attach();
-        registerHostRpcResponder(harness, {
-          hostId: fixture.host.id,
-          sessionId: fixture.session.id,
-          handle: async ({ command }) => {
-            if (command.type === "environment.hook.cancel")
-              return { ok: true, result: { status: "terminated" } };
-            if (command.type === "environment.inspect_cleanup")
-              return {
-                ok: true,
-                result: {
-                  supported: true,
-                  active: false,
-                  pids: [],
-                  unreadablePids: [],
-                },
-              };
-            throw new Error(`Unexpected RPC: ${command.type}`);
-          },
-        });
-        const cleanup = (...flags: string[]) =>
-          new Promise<{
-            code: number | string;
-            stdout: string;
-          }>((resolve) => {
-            execFile(
-              process.execPath,
-              [
-                "--conditions=source",
-                "--import",
-                "tsx",
-                "../cli/src/index.ts",
-                "environment",
-                "cleanup",
-                id,
-                ...flags,
-                "--json",
-              ],
-              {
-                cwd: import.meta.dirname + "/../../..",
-                env: {
-                  ...process.env,
-                  BB_DATA_DIR: root,
-                  BB_SERVER_URL: harness.baseUrl,
-                },
+      fixture.ask();
+      await fixture.settled();
+      const id = fixture.attach();
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle: async ({ command }) => {
+          if (command.type === "environment.hook.cancel")
+            return { ok: true, result: { status: "terminated" } };
+          if (command.type === "environment.inspect_cleanup")
+            return {
+              ok: true,
+              result: {
+                supported: true,
+                active: false,
+                pids: [],
+                unreadablePids: [],
               },
-              (error, stdout) => resolve({ code: error?.code ?? 0, stdout }),
-            );
-          });
-        for (const flags of [[], ["--recover"]]) {
-          const result = await cleanup(...flags);
-          expect(result.code).toBe(1);
-          expect(JSON.parse(result.stdout)).toMatchObject({
-            ok: false,
-            error: {
-              code: "teardown_failed",
-              message: expect.stringContaining(
-                `its base commit ${sha.trim()} is not reachable from any remote-tracking branch`,
-              ),
+            };
+          throw new Error(`Unexpected RPC: ${command.type}`);
+        },
+      });
+      const cleanup = (...flags: string[]) =>
+        new Promise<{
+          code: number | string;
+          stdout: string;
+        }>((resolve) => {
+          execFile(
+            process.execPath,
+            [
+              "--conditions=source",
+              "--import",
+              "tsx",
+              "../cli/src/index.ts",
+              "environment",
+              "cleanup",
+              id,
+              ...flags,
+              "--json",
+            ],
+            {
+              cwd: import.meta.dirname + "/../../..",
+              env: {
+                ...process.env,
+                BB_DATA_DIR: root,
+                BB_SERVER_URL: harness.baseUrl,
+              },
             },
-          });
-        }
-        await run("git", ["-C", source, "worktree", "remove", path]);
-        for (const flags of [["--recover"], []]) {
-          const success = await cleanup(...flags);
-          expect(success.code, success.stdout).toBe(0);
-          expect(JSON.parse(success.stdout)).toEqual({ ok: true });
-          expect(getEnvironment(harness.db, id)?.teardownStatus).toBe(
-            "removed",
+            (error, stdout) => resolve({ code: error?.code ?? 0, stdout }),
+          );
+        });
+      let attempt = 0;
+      for (const flags of [[], ["--recover"]]) {
+        const result = await cleanup(...flags);
+        attempt += 1;
+        if (logAttempts) {
+          const code = JSON.parse(result.stdout).error?.code ?? "ok";
+          process.stdout.write(
+            `CLI_ATTEMPT n=${attempt} outcome=${code} exit=${result.code}\n`,
           );
         }
-      } finally {
-        await harness.close();
-        await rm(root, { recursive: true, force: true });
+        expect(result.code).toBe(1);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          ok: false,
+          error: {
+            code: "teardown_failed",
+            message: expect.stringContaining(
+              `its base commit ${sha.trim()} is not reachable from any remote-tracking branch`,
+            ),
+          },
+        });
       }
-    },
+      await run("git", ["-C", source, "worktree", "remove", path]);
+      for (const flags of [["--recover"], []]) {
+        const success = await cleanup(...flags);
+        attempt += 1;
+        if (logAttempts) {
+          const result = JSON.parse(success.stdout);
+          process.stdout.write(
+            `CLI_ATTEMPT n=${attempt} outcome=${result.ok ? "ok" : result.error?.code} exit=${success.code}\n`,
+          );
+        }
+        expect(success.code, success.stdout).toBe(0);
+        expect(JSON.parse(success.stdout)).toEqual({ ok: true });
+        expect(getEnvironment(harness.db, id)?.teardownStatus).toBe("removed");
+      }
+    } finally {
+      await harness.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+
+  it(
+    "reports an unpublished worktree base through the cleanup CLI",
+    async () => runUnpublishedCleanupCli(TEARDOWN_SETTLE_WAIT_MS, false),
     CLEANUP_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "reports an unpublished worktree base through the cleanup CLI at the production cutoff",
+    async () => runUnpublishedCleanupCli(CLEANUP_SETTLE_TIMEOUT_MS, true),
+    CLEANUP_PRODUCTION_TEST_TIMEOUT_MS,
   );
 
   it("rejects cleanup of an unmanaged checkout", async () =>
