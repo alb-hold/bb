@@ -1,4 +1,5 @@
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
+import { CLEANUP_SETTLE_TIMEOUT_MS } from "./constants.js";
 import {
   AUTO_UPDATE_CHECK_MS,
   createScheduledAppUpdateService,
@@ -610,7 +611,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     tunnelIngress,
   } = createApp(
     {
-      cleanupSettleTimeoutMs: 5_000,
+      cleanupSettleTimeoutMs: CLEANUP_SETTLE_TIMEOUT_MS,
       appUpdate,
       appVersion,
       bbAppManagedConfig,
