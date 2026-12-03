@@ -24,6 +24,25 @@ const originalTmpdir = process.env.TMPDIR;
 const systemTmpdir = "/var/tmp";
 const noServerWorkspaces = { protectedPaths: [] };
 
+async function assertNoGitAncestor(directory: string): Promise<void> {
+  for (
+    let ancestor = directory;
+    ;
+    ancestor = path.dirname(ancestor)
+  ) {
+    try {
+      await fs.lstat(path.join(ancestor, ".git"));
+      throw new Error(`Temporary test root has a .git ancestor: ${ancestor}`);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(".git ancestor"))
+        throw error;
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+        throw error;
+    }
+    if (ancestor === path.dirname(ancestor)) break;
+  }
+}
+
 function context(
   overrides: Partial<TemporaryRemovalContext> & { workspaces?: string[] } = {},
 ): TemporaryRemovalContext {
@@ -38,6 +57,7 @@ function context(
 }
 
 async function makeRoot(): Promise<string> {
+  await assertNoGitAncestor(await fs.realpath(os.tmpdir()));
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "bb-temporary-removal-")),
   );
@@ -49,6 +69,7 @@ async function usePrivateTmpdir(): Promise<string> {
   const temporaryRoot = await fs.realpath(
     await fs.mkdtemp(path.join(systemTmpdir, "bb-temporary-removal-tmp-")),
   );
+  await assertNoGitAncestor(temporaryRoot);
   process.env.TMPDIR = temporaryRoot;
   roots.push(temporaryRoot);
   return temporaryRoot;
@@ -130,6 +151,19 @@ afterEach(async () => {
 describe.skipIf(process.platform !== "linux")(
   "removing temporary directories while an unrelated process cannot be inspected",
   () => {
+    it("checks the temporary root ancestor chain", async () => {
+      const probe = process.env.TEMPREMOVAL_GIT_GUARD_PROBE;
+      if (probe === undefined) return;
+      const expectedGitAncestor = process.env.TEMPREMOVAL_GIT_GUARD_EXPECT_GIT;
+      if (expectedGitAncestor === undefined) {
+        await expect(assertNoGitAncestor(await fs.realpath(probe))).resolves.toBeUndefined();
+      } else {
+        await expect(assertNoGitAncestor(await fs.realpath(probe))).rejects.toThrow(
+          `Temporary test root has a .git ancestor: ${expectedGitAncestor}`,
+        );
+      }
+    });
+
     it("removes a temporary directory when the only doubt is an unreadable process", async () => {
       await usePrivateTmpdir();
       const root = await makeRoot();
