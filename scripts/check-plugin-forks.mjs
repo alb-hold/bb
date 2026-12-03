@@ -296,7 +296,10 @@ async function checkPlugin(pluginDir, workDir, sdkTarball, log) {
     { cwd: target },
   );
   await step(log, "typecheck", "npm", ["run", "typecheck"], { cwd: target });
-  await step(log, "test", "npm", ["test"], { cwd: target });
+  const testWorkers = Math.max(1, Math.floor(availableParallelism() / concurrency));
+  await step(log, "test", "npm", ["test", "--", `--maxWorkers=${testWorkers}`], {
+    cwd: target,
+  });
   await step(
     log,
     "bb plugin build",

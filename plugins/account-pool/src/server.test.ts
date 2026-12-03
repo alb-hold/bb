@@ -14945,6 +14945,10 @@ describe("Account Pool credential scoping", () => {
       release = resolve;
     });
     let entered = 0;
+    let resolveEntered: () => void = () => undefined;
+    const sweepEntered = new Promise<void>((resolve) => {
+      resolveEntered = resolve;
+    });
     const host = await fixture.host.harness.lifecycle.reload(
       createAccountPoolPlugin({
         threadSweepLookupTimeoutMs: 100,
@@ -14963,6 +14967,7 @@ describe("Account Pool credential scoping", () => {
     );
     host.harness.sdk.stub("threads.get", async ({ threadId }) => {
       entered += 1;
+      resolveEntered();
       await gate;
       return makeThreadResponse({
         id: threadId,
@@ -14982,7 +14987,8 @@ describe("Account Pool credential scoping", () => {
         clock.restore();
       }
     });
-    await waitForSweep(() => expect(entered).toBeGreaterThan(0));
+    await sweepEntered;
+    expect(entered).toBeGreaterThan(0);
     const before = statusSchema.parse(
       await host.harness.behavior.callRpc("status.get", null),
     );
