@@ -3370,7 +3370,8 @@ describe("exited native retained output", () => {
 
   it("keeps a legitimate row whose text equals a redrawn status and removes only the redrawn row", async () => {
     const terminal = new Terminal({ cols: 120, rows: 24 });
-    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
     const bytes = new TextEncoder().encode(
       `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nmiddle\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${legit}\r\n`,
     );
@@ -3393,7 +3394,8 @@ describe("exited native retained output", () => {
 
   it("removes only the row the in-place redraw targeted, not an identical legitimate row preceded by an erase", async () => {
     const terminal = new Terminal({ cols: 120, rows: 24 });
-    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
     const bytes = new TextEncoder().encode(
       `\x1b[?1049h\x1b[2J\x1b[H\x1b[K${legit}\r\nmiddle\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\r\n`,
     );
@@ -3411,6 +3413,48 @@ describe("exited native retained output", () => {
     );
     expect(lines.filter((line) => line === legit)).toHaveLength(1);
     expect(lines).toContain("middle");
+    terminal.dispose();
+  });
+
+  it("maps redraw cut offsets in bytes so malformed UTF-8 before a redraw cannot move the drop to the next row", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
+    const encoder = new TextEncoder();
+    const parts = [
+      encoder.encode("\x1b[?1049h\x1b[2J\x1b[H"),
+      Uint8Array.of(0xff, 0xe2, 0x82),
+      encoder.encode(
+        ` junk\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${status}\r\n${legit}\r\n`,
+      ),
+    ];
+    const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      data.set(part, offset);
+      offset += part.length;
+    }
+    const split = parts[0].length + 2;
+    const seqs: number[] = [];
+    await writeRetainedTerminalOutput({
+      chunks: [
+        { seq: 1, data: data.subarray(0, split) },
+        { seq: 2, data: data.subarray(split) },
+      ],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+      onOutputParsed: (sequence) => seqs.push(sequence),
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(legit);
+    expect(lines).not.toContain(status);
+    expect(seqs).toEqual([1, 2]);
     terminal.dispose();
   });
 

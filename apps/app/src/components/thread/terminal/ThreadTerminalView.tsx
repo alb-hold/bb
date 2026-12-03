@@ -947,20 +947,39 @@ function spinnerStatusKey(label: string, counter: string): string {
 
 type SpinnerRedrawEvent = { key: string; endByte: number };
 
+const SPINNER_GLYPHS = "·✢✳✶✻✽*";
+
+const utf8AsLatin1 = (text: string): string =>
+  String.fromCharCode(...new TextEncoder().encode(text));
+
+const SPINNER_BYTE_STATUS = new RegExp(
+  `(?:${[...SPINNER_GLYPHS].map((glyph) => (glyph === "*" ? "\\*" : utf8AsLatin1(glyph))).join("|")})[ \\t]+(\\S[^()\\r\\n]*?)[ \\t]*\\(((?:[^()\\r\\n]*(?:${utf8AsLatin1("·")}|${utf8AsLatin1("•")})[ \\t]*)?(?:[eE][sS][cC]|[cC][tT][rR][lL]\\+[cC]) [tT][oO] [iI][nN][tT][eE][rR][rR][uU][pP][tT])\\)`,
+  "g",
+);
+
+function latin1ToText(latin1: string): string {
+  return new TextDecoder().decode(
+    Uint8Array.from(latin1, (char) => char.charCodeAt(0)),
+  );
+}
+
+function bytesToLatin1(chunks: readonly { data: Uint8Array }[]): string {
+  const parts: string[] = [];
+  for (const { data } of chunks)
+    for (let start = 0; start < data.length; start += 0x4000)
+      parts.push(
+        String.fromCharCode(...data.subarray(start, start + 0x4000)),
+      );
+  return parts.join("");
+}
+
 function findSpinnerRedrawEvents(
   chunks: readonly { data: Uint8Array }[],
 ): SpinnerRedrawEvent[] {
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let stream = "";
-  for (const chunk of chunks)
-    stream += decoder.decode(chunk.data, { stream: true });
-  stream += decoder.decode();
-  const redrawnEnds: { key: string; end: number }[] = [];
+  const stream = bytesToLatin1(chunks);
+  const events: SpinnerRedrawEvent[] = [];
   const previous = new Map<string, { end: number; counter: string }>();
-  for (const match of stream.matchAll(
-    new RegExp(SPINNER_STATUS_SOURCE, "gi"),
-  )) {
+  for (const match of stream.matchAll(SPINNER_BYTE_STATUS)) {
     const label = match[1] ?? "";
     const counter = match[2] ?? "";
     const end = match.index + match[0].length;
@@ -968,17 +987,15 @@ function findSpinnerRedrawEvents(
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
       if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
-        redrawnEnds.push({ key: spinnerStatusKey(label, counter), end });
+        events.push({
+          key: spinnerStatusKey(
+            latin1ToText(label),
+            latin1ToText(counter),
+          ),
+          endByte: end,
+        });
     }
     previous.set(label, { end, counter });
-  }
-  const events: SpinnerRedrawEvent[] = [];
-  let charIndex = 0;
-  let byteOffset = 0;
-  for (const { key, end } of redrawnEnds) {
-    byteOffset += encoder.encode(stream.slice(charIndex, end)).length;
-    charIndex = end;
-    events.push({ key, endByte: byteOffset });
   }
   return events;
 }
