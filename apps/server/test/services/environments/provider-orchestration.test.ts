@@ -1782,6 +1782,42 @@ describe("core environment orchestration", () => {
       },
     ));
 
+  it("joins a running teardown across cleanup retries", async () =>
+    withTestHarness(async (harness) => {
+      const CLEANUP_SETTLE_TIMEOUT_MS = 5_000;
+      const CLEANUP_CALL_COUNT = 3;
+      const CLEANUP_RETRY_HEADROOM_MS = 5_000;
+      vi.useRealTimers();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const remove = vi.fn(async () => {
+        await gate;
+        return { status: "removed" as const };
+      });
+      const fixture = setup(harness, { remove });
+      fixture.ask();
+      await fixture.settled();
+      const id = fixture.attach();
+      const timeout = CLEANUP_SETTLE_TIMEOUT_MS * CLEANUP_CALL_COUNT + CLEANUP_RETRY_HEADROOM_MS;
+      try {
+        for (let attempt = 0; attempt < CLEANUP_CALL_COUNT; attempt++) {
+          const response = await harness.app.request(`/api/v1/environments/${id}/cleanup`, { method: "POST" });
+          expect(response.status).toBe(409);
+          expect(await response.json()).toMatchObject({
+            code: "teardown_running",
+            message: "Cleanup is still running. Check the environment for the final outcome.",
+          });
+        }
+      } finally {
+        release();
+      }
+      await vi.waitFor(() => {
+        expect(getEnvironment(harness.db, id)?.teardownStatus).toBe("removed");
+      }, { timeout });
+      expect(getEnvironment(harness.db, id)?.teardownAttempt).toBe(1);
+      expect(remove).toHaveBeenCalledOnce();
+    }), 30_000);
+
   it("reports a thrown provider lookup and retries after backoff", async () =>
     withTestHarness(async (harness) => {
       vi.useFakeTimers({ toFake: ["Date"] });
