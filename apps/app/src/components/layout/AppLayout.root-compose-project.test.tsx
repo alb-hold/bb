@@ -208,10 +208,13 @@ describe("AppLayout root compose project preference", () => {
     cleanup();
     window.localStorage.clear();
     commandHandlers.clear();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
   });
 
   it("uses the opened thread project for the new-thread command", async () => {
+    let wallClock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (wallClock += 101));
     window.localStorage.setItem(
       ROOT_COMPOSE_PROJECT_ID_STORAGE_KEY,
       "proj_last_run",

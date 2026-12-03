@@ -23,7 +23,10 @@ import {
   resetSidebarBootstrapCacheForTest,
   writeCachedSidebarBootstrap,
 } from "./sidebar-bootstrap-cache";
-import { useSidebarThreadEntry } from "./sidebar-thread-entries";
+import {
+  SidebarThreadEntriesProvider,
+  useSidebarThreadEntry,
+} from "./sidebar-thread-entries";
 
 afterEach(() => {
   cleanup();
@@ -167,5 +170,25 @@ describe("sidebar thread entries", () => {
     );
     render(<Entry threadId="thr_cached" />, { wrapper });
     expect(screen.getByTestId("thr_cached").textContent).toBe("Cached");
+  });
+
+  it("does not seed the query cache from a matching bootstrap snapshot", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const data = navigation([
+      makeThreadListEntry({ id: "thr_bootstrap", title: "Bootstrap" }),
+    ]);
+    writeCachedSidebarBootstrap(data);
+    expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
+
+    render(
+      <SidebarThreadEntriesProvider navigation={data}>
+        <div />
+      </SidebarThreadEntriesProvider>,
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined(),
+    );
   });
 });
