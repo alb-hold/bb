@@ -449,7 +449,10 @@ it("requests the idle Home sidebar once when realtime connects during warm repla
     function HomeNavigation() {
       const navigation = useSidebarNavigation();
       return createElement(SidebarThreadEntriesProvider, {
-        navigation: navigation.data,
+        navigation:
+          navigation.data === undefined
+            ? undefined
+            : structuredClone(navigation.data),
         children: null,
       });
     }

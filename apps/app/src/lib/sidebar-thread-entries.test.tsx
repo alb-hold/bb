@@ -7,9 +7,15 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import type { ThreadListEntry } from "@bb/domain";
+import { sdk } from "@/lib/sdk";
+import { lookupCachedThread, resolveThread } from "@/lib/cached-thread";
+import {
+  findSidebarNavigationThreadPlaceholder,
+  getCachedSidebarNavigationThreads,
+} from "@/hooks/cache-owners/query-cache";
 import {
   archivedThreadsListQueryKey,
   sidebarNavigationQueryKey,
@@ -30,6 +36,7 @@ import {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   resetSidebarBootstrapCacheForTest();
 });
 
@@ -181,7 +188,7 @@ describe("sidebar thread entries", () => {
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
 
     render(
-      <SidebarThreadEntriesProvider navigation={data}>
+      <SidebarThreadEntriesProvider navigation={structuredClone(data)}>
         <div />
       </SidebarThreadEntriesProvider>,
       { wrapper },
@@ -189,6 +196,57 @@ describe("sidebar thread entries", () => {
 
     await waitFor(() =>
       expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined(),
+    );
+  });
+
+  it("keeps bootstrap consumers available until the first navigation read", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    const id = "thr_bootstrap_consumer";
+    const bootstrapThread = makeThreadListEntry({ id, title: "Bootstrap" });
+    const bootstrap = navigation([bootstrapThread]);
+    writeCachedSidebarBootstrap(bootstrap);
+    const providerNavigation = structuredClone(bootstrap);
+    const getThread = vi
+      .spyOn(sdk.threads, "get")
+      .mockResolvedValue({} as never);
+
+    expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
+    expect(
+      findSidebarNavigationThreadPlaceholder(queryClient, id),
+    ).toEqual(bootstrapThread);
+    expect(lookupCachedThread(queryClient, id)).toBeNull();
+    expect(getCachedSidebarNavigationThreads(queryClient)).toEqual([]);
+    await expect(resolveThread(queryClient, id)).resolves.toEqual({});
+    expect(getThread).toHaveBeenCalledTimes(1);
+    expect(getThread).toHaveBeenCalledWith({ threadId: id });
+
+    render(
+      <SidebarThreadEntriesProvider navigation={providerNavigation}>
+        <Entry threadId={id} />
+      </SidebarThreadEntriesProvider>,
+      { wrapper },
+    );
+    expect(screen.getByTestId(id).textContent).toBe("Bootstrap");
+
+    const serverSnapshot = navigation([
+      makeThreadListEntry({ id, title: "Server" }),
+      makeThreadListEntry({ id: "thr_server_2", title: "Server two" }),
+      makeThreadListEntry({ id: "thr_server_3", title: "Server three" }),
+    ]);
+    await act(async () => {
+      queryClient.setQueryData(sidebarNavigationQueryKey(), serverSnapshot);
+    });
+
+    expect(getCachedSidebarNavigationThreads(queryClient)).toEqual(
+      serverSnapshot.projects.flatMap((project) => project.threads),
+    );
+    expect(lookupCachedThread(queryClient, id)?.title).toBe("Server");
+    await expect(resolveThread(queryClient, id)).resolves.toMatchObject({
+      title: "Server",
+    });
+    expect(getThread).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getByTestId(id).textContent).toBe("Server"),
     );
   });
 });
