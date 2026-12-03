@@ -21,6 +21,7 @@ import {
 const roots: string[] = [];
 const processes: ChildProcess[] = [];
 const originalTmpdir = process.env.TMPDIR;
+const systemTmpdir = "/var/tmp";
 const noServerWorkspaces = { protectedPaths: [] };
 
 function context(
@@ -42,6 +43,15 @@ async function makeRoot(): Promise<string> {
   );
   roots.push(root);
   return root;
+}
+
+async function usePrivateTmpdir(): Promise<string> {
+  const temporaryRoot = await fs.realpath(
+    await fs.mkdtemp(path.join(systemTmpdir, "bb-temporary-removal-tmp-")),
+  );
+  process.env.TMPDIR = temporaryRoot;
+  roots.push(temporaryRoot);
+  return temporaryRoot;
 }
 
 async function startIdle(cwd: string): Promise<number> {
@@ -121,6 +131,7 @@ describe.skipIf(process.platform !== "linux")(
   "removing temporary directories while an unrelated process cannot be inspected",
   () => {
     it("removes a temporary directory when the only doubt is an unreadable process", async () => {
+      await usePrivateTmpdir();
       const root = await makeRoot();
       const target = await bundle(root, "fleet-evidence-stamp");
       const neighbor = await bundle(root, "neighbor");
@@ -307,6 +318,7 @@ describe.skipIf(process.platform !== "linux")(
     });
 
     it("still refuses a temporary directory that a readable process is using", async () => {
+      await usePrivateTmpdir();
       const root = await makeRoot();
       const target = await bundle(root, "fleet-evidence-held");
       const neighbor = await bundle(root, "neighbor");
