@@ -3187,6 +3187,560 @@ describe("exited native retained output", () => {
     },
   );
 
+  it("drops the stale interrupt spinner from a retained alternate frame at its PTY width and reports it", async () => {
+    const terminal = new Terminal({ cols: 160, rows: 24 });
+    const wide = `FINAL-ANSWER-${"w".repeat(120)}-END`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${wide}\r\n\u2736 Germinating\u2026 (11s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n`,
+    );
+    const kept = await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    expect(kept).toBe(true);
+    expect(terminal.cols).toBe(160);
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(wide);
+    const text = lines.join("\n");
+    expect(text).not.toContain("Germinating");
+    expect(text).not.toContain("esc to interrupt");
+    expect(text).toContain("Terminal exited with code 0");
+    terminal.dispose();
+  });
+
+  it("keeps legitimate final output that mentions the interrupt hint and still drops the spinner", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const middle =
+      "Tip: hold esc to interrupt long builds, ctrl+c to interrupt tests";
+    const prose =
+      'Docs say "esc to interrupt" cancels the run (press esc to interrupt)';
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${middle}\r\n${prose}\r\nlast real line\r\nBuild completed (3s • ctrl+c to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain(middle);
+    expect(text).toContain(prose);
+    expect(text).toContain("last real line");
+    expect(text).toContain("Build completed (3s • ctrl+c to interrupt)");
+    terminal.dispose();
+  });
+
+  it("drops only the glyph-prefixed trailing spinner and keeps a similar legitimate line before it", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const legit = "Build completed (3s • ctrl+c to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nreal output\r\n\u2736 Germinating\u2026 (11s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating\u2026 (12s \u00b7 esc to interrupt)\r\n\r\n\u2500\u2500\u2500\r\n> \r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain(legit);
+    expect(text).toContain("real output");
+    expect(text).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps a glyph-prefixed line printed once as output even though it has the spinner shape", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const collision = "✻ Build completed (3s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${collision}\r\nmore output\r\n${collision}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === collision)).toHaveLength(2);
+    terminal.dispose();
+  });
+
+  it("keeps newline-separated lines that share a spinner label and removes only the in-place redraw", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const first = "✻ Compiling… (3s · esc to interrupt)";
+    const second = "✻ Compiling… (9s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${first}\r\nbetween\r\n${second}\r\nmid\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(first);
+    expect(lines).toContain(second);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps same-label spinners on cursor-addressed rows and removes only the CR and erase-line redraw", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const rowA = "\u273b Linking\u2026 (3s \u00b7 esc to interrupt)";
+    const rowB = "\u273b Linking\u2026 (9s \u00b7 esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${rowA}\x1b[1B\x1b[1G${rowB}\r\n\r\n\u2736 Germinating\u2026 (4s \u00b7 esc to interrupt)\r\x1b[2K\u273b Germinating\u2026 (5s \u00b7 esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.some((line) => line.trim() === rowA)).toBe(true);
+    expect(lines.some((line) => line.trim() === rowB)).toBe(true);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it.each([
+    ["CSI 1e", "\x1b[1e\x1b[G"],
+    ["CSI 1d", "\x1b[2d\x1b[G"],
+    ["CSI 1E", "\x1b[1E"],
+  ])("keeps same-label spinners separated by %s row movement and removes the CR and erase-line redraw", async (_name, move) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const rowA = "✻ Archiving… (3s · esc to interrupt)";
+    const rowB = "✻ Archiving… (9s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${rowA}${move}${rowB}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.some((line) => line.trim() === rowA)).toBe(true);
+    expect(lines.some((line) => line.trim() === rowB)).toBe(true);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps a legitimate row whose text equals a redrawn status and removes only the redrawn row", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nmiddle\r\n  ✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${legit}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === legit)).toHaveLength(1);
+    expect(lines).toContain("middle");
+    terminal.dispose();
+  });
+
+  it("removes only the row the in-place redraw targeted, not an identical legitimate row preceded by an erase", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H\x1b[K${legit}\r\nmiddle\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === legit)).toHaveLength(1);
+    expect(lines).toContain("middle");
+    terminal.dispose();
+  });
+
+  it("maps redraw cut offsets in bytes so malformed UTF-8 before a redraw cannot move the drop to the next row", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const status = "✻ Indexing… (4s · esc to interrupt)";
+    const legit = `  ${status}`;
+    const encoder = new TextEncoder();
+    const parts = [
+      encoder.encode("\x1b[?1049h\x1b[2J\x1b[H"),
+      Uint8Array.of(0xff, 0xe2, 0x82),
+      encoder.encode(
+        ` junk\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${status}\r\n${legit}\r\n`,
+      ),
+    ];
+    const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      data.set(part, offset);
+      offset += part.length;
+    }
+    const split = parts[0].length + 2;
+    const seqs: number[] = [];
+    await writeRetainedTerminalOutput({
+      chunks: [
+        { seq: 1, data: data.subarray(0, split) },
+        { seq: 2, data: data.subarray(split) },
+      ],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+      onOutputParsed: (sequence) => seqs.push(sequence),
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(legit);
+    expect(lines).not.toContain(status);
+    expect(seqs).toEqual([1, 2]);
+    terminal.dispose();
+  });
+
+  it.each([
+    ["1049l then 1049h", "\x1b[?1049l\x1b[?1049h"],
+    ["1047l then 1047h", "\x1b[?1047l\x1b[?1047h"],
+    ["47l then 47h", "\x1b[?47l\x1b[?47h"],
+    ["RIS", "\x1bc\x1b[?1049h"],
+    ["CSI 2J", "\x1b[2J"],
+    ["CSI 3J", "\x1b[3J"],
+    ["CUP", "\x1b[5;1H"],
+  ])("keeps the new screen's same-label spinner after %s while a genuine redraw is still removed", async (_name, boundary) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const second = "✻ Tasks… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Tasks… (3s · esc to interrupt)\r${boundary}${second}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.some((line) => line.trim() === second)).toBe(true);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps legitimate output written to a row after a redraw marked it, across home-and-erase reuse and a scroll, while a separate redraw is removed", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 6 });
+    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\x1b[H\x1b[2K${legit}\r\nA\r\nB\r\nC\r\nD\r\nE\r\n${legit}\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === legit).length).toBeGreaterThanOrEqual(1);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps a legitimate status written to a marked row after home and erase", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\x1b[H\x1b[2K${legit}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(legit);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it.each([
+    ["a legitimate prefix before the spinner", "PREFIX ", "", "PREFIX "],
+    ["legitimate text to the right written after a cursor move", "", "\x1b[3CRIGHT", "RIGHT"],
+    ["a wide-character status", "", "", ""],
+  ])("removes only the cells the redraw wrote with %s", async (name, prefix, suffix, expected) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const label = name.startsWith("a wide") ? "日本語 Indexing" : "Indexing";
+    const first = `✶ ${label}… (3s · esc to interrupt)`;
+    const second = `✻ ${label}… (4s · esc to interrupt)`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${prefix}${first}\r${prefix}${second}${suffix}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).not.toContain("Indexing");
+    if (expected) expect(text).toContain(expected);
+    terminal.dispose();
+  });
+
+  it("keeps a sentinel in a cell skipped by CSI C inside two matching redraws, and keeps that spinner", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H\x1b[7C#\x1b[H✶ Index\x1b[1Cing… (3s · esc to interrupt)\r✻ Index\x1b[1Cing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("#");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
+  it("keeps a redraw whose label contains a tab", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ In\tdex… (3s · esc to interrupt)\r✻ In\tdex… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
+  it("still removes an SGR-coloured redraw", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H\x1b[31m✶ Indexing… (3s · esc to interrupt)\x1b[0m\r\x1b[31m✻ Indexing… (4s \x1b[1m· esc to interrupt)\x1b[0m\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).not.toContain("Indexing");
+    terminal.dispose();
+  });
+
+  it.each([
+    ["8-bit CSI \u009b1C", "\u009b1C"],
+    ["NEL \u0085", "\u0085"],
+  ])("keeps the sentinel and the status when a C1 control (%s) sits inside the matched status", async (_name, c1) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H\x1b[7C#\x1b[H✶ Index${c1}ing… (3s · esc to interrupt)\r✻ Index${c1}ing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("#");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
+  it("still removes a plain glyph redraw whose UTF-8 bytes include 0x80-0x9f", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).not.toContain("Indexing");
+    terminal.dispose();
+  });
+
+  it.each([
+    ["CSI G to a different column", "\x1b[20G", false],
+    ["CR plus CSI nC to a different column", "\r\x1b[20C", false],
+    ["CR to the same column", "\r", true],
+    ["CSI 1G to the same column", "\x1b[1G", true],
+  ])("handles same-label statuses reached by %s by measured start column", async (_name, move, redrawn) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)${move}✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    if (redrawn) expect(text).not.toContain("Indexing");
+    else {
+      expect(text).toContain("(3s");
+      expect(text).toContain("(4s");
+    }
+    terminal.dispose();
+  });
+
+  it.each([
+    ["ESC CSI", "\x1b[?1049l\x1b[?1049h"],
+    ["8-bit CSI", "\u009b?1049l\u009b?1049h"],
+  ])("keeps a same-label, same-position status on a replaced alternate buffer (%s switch)", async (_name, switchBuffers) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r${switchBuffers}✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
+  it("reports no retained alternate frame for plain output", async () => {
+    const terminal = new Terminal({ cols: 80, rows: 24 });
+    const kept = await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: new TextEncoder().encode("plain\r\n") }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    expect(kept).toBe(false);
+    terminal.dispose();
+  });
+
   it("preserves primary scrollback and the last alternate frame when exiting inside the alternate buffer", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const bytes = new TextEncoder().encode(

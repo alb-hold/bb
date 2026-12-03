@@ -933,6 +933,82 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
+const SPINNER_ROW_MOVE = new RegExp(
+  [
+    String.raw`[\n\v\f]`,
+    String.raw`\u001b\[[0-9;?]*[ABEFHJLMSTdefrsu]`,
+    String.raw`\u001b\[\?(?:[0-9;]*;)?(?:1049|1047|47)(?:;[0-9;]*)?[hl]`,
+    String.raw`\u001b[cDEM78]`,
+  ].join("|"),
+);
+const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
+
+type SpinnerStatusMatch = {
+  label: string;
+  startByte: number;
+  endByte: number;
+  span: string;
+  redrawCandidate: boolean;
+};
+
+const SPINNER_SGR = /\u001b\[[0-9;:]*m/g;
+
+function spanWrittenOnlyByStatus(span: string): boolean {
+  const text = new TextDecoder().decode(
+    Uint8Array.from(span, (char) => char.charCodeAt(0)),
+  );
+  return !/[\u0000-\u001f\u007f-\u009f]/.test(text.replace(SPINNER_SGR, ""));
+}
+
+const SPINNER_GLYPHS = "·✢✳✶✻✽*";
+
+const utf8AsLatin1 = (text: string): string =>
+  String.fromCharCode(...new TextEncoder().encode(text));
+
+const SPINNER_BYTE_STATUS = new RegExp(
+  `(?:${[...SPINNER_GLYPHS].map((glyph) => (glyph === "*" ? "\\*" : utf8AsLatin1(glyph))).join("|")})[ \\t]+(\\S[^()\\r\\n]*?)[ \\t]*\\(((?:[^()\\r\\n]*(?:${utf8AsLatin1("·")}|${utf8AsLatin1("•")})[ \\t]*)?(?:[eE][sS][cC]|[cC][tT][rR][lL]\\+[cC]) [tT][oO] [iI][nN][tT][eE][rR][rR][uU][pP][tT])\\)`,
+  "g",
+);
+
+function bytesToLatin1(chunks: readonly { data: Uint8Array }[]): string {
+  const parts: string[] = [];
+  for (const { data } of chunks)
+    for (let start = 0; start < data.length; start += 0x4000)
+      parts.push(
+        String.fromCharCode(...data.subarray(start, start + 0x4000)),
+      );
+  return parts.join("");
+}
+
+function findSpinnerStatuses(
+  chunks: readonly { data: Uint8Array }[],
+): SpinnerStatusMatch[] {
+  const stream = bytesToLatin1(chunks);
+  const events: SpinnerStatusMatch[] = [];
+  const previous = new Map<string, { end: number; counter: string }>();
+  for (const match of stream.matchAll(SPINNER_BYTE_STATUS)) {
+    const label = match[1] ?? "";
+    const counter = match[2] ?? "";
+    const end = match.index + match[0].length;
+    const before = previous.get(label);
+    let redrawCandidate = false;
+    if (before !== undefined && before.counter !== counter) {
+      const gap = stream.slice(before.end, match.index);
+      redrawCandidate =
+        !SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap);
+    }
+    events.push({
+      label,
+      startByte: match.index,
+      endByte: end,
+      span: match[0],
+      redrawCandidate,
+    });
+    previous.set(label, { end, counter });
+  }
+  return events;
+}
+
 export async function writeRetainedTerminalOutput({
   retainNativeOutput = false,
   chunks,
@@ -951,7 +1027,74 @@ export async function writeRetainedTerminalOutput({
   pipeline?: ReturnType<typeof createTerminalOutputPipeline>;
   onOutputStart?: (sequence: number) => void;
   onOutputParsed?: (sequence: number) => void;
-}): Promise<void> {
+}): Promise<boolean> {
+  let keptAlternateFrame = false;
+  type StatusCut = { offset: number; edge: "start" | "end"; label: string };
+  const cutsByChunk = new Map<number, StatusCut[]>();
+  if (retainNativeOutput) {
+    let chunkStart = 0;
+    let chunkIndex = 0;
+    for (const status of findSpinnerStatuses(chunks)) {
+      const edges: (readonly ["start" | "end", number])[] = [
+        ["start", status.startByte],
+      ];
+      if (status.redrawCandidate && spanWrittenOnlyByStatus(status.span))
+        edges.push(["end", status.endByte]);
+      for (const [edge, byte] of edges) {
+        while (
+          chunkIndex < chunks.length - 1 &&
+          byte > chunkStart + (chunks[chunkIndex]?.data.length ?? 0)
+        ) {
+          chunkStart += chunks[chunkIndex]?.data.length ?? 0;
+          chunkIndex += 1;
+        }
+        const cuts = cutsByChunk.get(chunkIndex) ?? [];
+        cuts.push({ offset: byte - chunkStart, edge, label: status.label });
+        cutsByChunk.set(chunkIndex, cuts);
+      }
+    }
+  }
+  type StatusPosition = { x: number; y: number };
+  const lastStartByLabel = new Map<string, StatusPosition>();
+  let statusStart: StatusPosition | null = null;
+  const bufferSwitch = retainNativeOutput
+    ? terminal.buffer.onBufferChange(() => {
+        lastStartByLabel.clear();
+        statusStart = null;
+      })
+    : null;
+  const startsWhereThePreviousStatusStarted = (
+    label: string,
+  ): StatusPosition | null => {
+    const active = terminal.buffer.active;
+    if (active.type !== "alternate") return null;
+    const position = { x: active.cursorX, y: active.cursorY };
+    const previous = lastStartByLabel.get(label);
+    lastStartByLabel.set(label, position);
+    return previous !== undefined &&
+      previous.x === position.x &&
+      previous.y === position.y
+      ? position
+      : null;
+  };
+  const eraseRedrawnStatus = (): Uint8Array | null => {
+    const start = statusStart;
+    statusStart = null;
+    const active = terminal.buffer.active;
+    if (
+      start === null ||
+      active.type !== "alternate" ||
+      terminal.modes.originMode ||
+      active.cursorY !== start.y ||
+      active.cursorX <= start.x ||
+      active.cursorX >= terminal.cols
+    )
+      return null;
+    const row = start.y + 1;
+    return new TextEncoder().encode(
+      `\u001b[${row};${start.x + 1}H\u001b[${active.cursorX - start.x}X\u001b[${row};${active.cursorX + 1}H`,
+    );
+  };
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
       { length: buffer.length },
@@ -974,6 +1117,11 @@ export async function writeRetainedTerminalOutput({
         },
       )
     : null;
+  const writeData = (data: Uint8Array, done: () => void) => {
+    if (data.length === 0) done();
+    else if (pipeline) pipeline.push(data, done);
+    else terminal.write(data, done);
+  };
   await new Promise<void>((resolve) => {
     const writeChunk = (index: number) => {
       const chunk = chunks[index];
@@ -982,17 +1130,36 @@ export async function writeRetainedTerminalOutput({
         return;
       }
       onOutputStart?.(chunk.seq);
-      const onParsed = () => {
-        onOutputParsed?.(chunk.seq);
-        writeChunk(index + 1);
+      const cuts = cutsByChunk.get(index) ?? [];
+      const writeFrom = (from: number, cutIndex: number) => {
+        const cut = cuts[cutIndex];
+        if (cut === undefined) {
+          writeData(chunk.data.subarray(from), () => {
+            onOutputParsed?.(chunk.seq);
+            writeChunk(index + 1);
+          });
+          return;
+        }
+        writeData(chunk.data.subarray(from, cut.offset), () => {
+          const next = () => writeFrom(cut.offset, cutIndex + 1);
+          if (cut.edge === "start") {
+            statusStart = startsWhereThePreviousStatusStarted(cut.label);
+            next();
+            return;
+          }
+          const erase = eraseRedrawnStatus();
+          if (erase) writeData(erase, next);
+          else next();
+        });
       };
-      if (pipeline) pipeline.push(chunk.data, onParsed);
-      else terminal.write(chunk.data, onParsed);
+      writeFrom(0, 0);
     };
     writeChunk(0);
   });
   alternateExit?.dispose();
+  bufferSwitch?.dispose();
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
+    keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
     const frame = readBuffer(terminal.buffer.alternate);
     const combinedLines =
@@ -1012,14 +1179,20 @@ export async function writeRetainedTerminalOutput({
         : `${frame}\r\n`;
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
+    keptAlternateFrame = true;
+    const exitedFrame = alternateFrame;
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>
-      terminal.write(`${alternateFrame}\r\n${primaryFrame}\r\n`, resolve),
+      terminal.write(
+        `${exitedFrame}\r\n${primaryFrame}\r\n`,
+        resolve,
+      ),
     );
   }
   writeTerminalSessionStatusNotice({ lastNotice, session, terminal });
   await new Promise<void>((resolve) => terminal.write("", resolve));
+  return keptAlternateFrame;
 }
 
 export function prepareRetainedTerminalReflow(
@@ -1984,6 +2157,7 @@ export function ThreadTerminalView({
       replayRevealGeneration: 0,
       retainedOutputGrid: null as TerminalGridSize | null,
       retainedOutputHorizontalScroll: false,
+      retainedOutputKeepsPtyWidth: false,
       latestPtyGrid: {
         cols: sessionRef.current.cols,
         rows: sessionRef.current.rows,
@@ -2999,7 +3173,10 @@ export function ThreadTerminalView({
               );
             if (retainNativeOutput && sessionStatusRef.current === "exited") {
               if (lifecycle.retainedOutputReplayed) {
-                if (prepareRetainedTerminalReflow(activeTerminal, fitted)) {
+                if (
+                  !lifecycle.retainedOutputKeepsPtyWidth &&
+                  prepareRetainedTerminalReflow(activeTerminal, fitted)
+                ) {
                   lifecycle.retainedOutputHorizontalScroll = false;
                   setRetainedOutputHorizontalScroll(false);
                   lifecycle.retainedOutputGrid = {
@@ -3985,7 +4162,7 @@ export function ThreadTerminalView({
                 lifecycle.latestPtyGrid.rows,
               );
             }
-            await writeRetainedTerminalOutput({
+            lifecycle.retainedOutputKeepsPtyWidth = await writeRetainedTerminalOutput({
               chunks: output.chunks.map((chunk) => ({
                 seq: chunk.seq,
                 data: decodeBase64Bytes(chunk.dataBase64),
