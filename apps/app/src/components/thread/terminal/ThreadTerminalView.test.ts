@@ -3535,6 +3535,35 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it.each([
+    ["a legitimate prefix before the spinner", "PREFIX ", "", "PREFIX "],
+    ["legitimate text to the right written after a cursor move", "", "\x1b[3CRIGHT", "RIGHT"],
+    ["a wide-character status", "", "", ""],
+  ])("removes only the cells the redraw wrote with %s", async (name, prefix, suffix, expected) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const label = name.startsWith("a wide") ? "日本語 Indexing" : "Indexing";
+    const first = `✶ ${label}… (3s · esc to interrupt)`;
+    const second = `✻ ${label}… (4s · esc to interrupt)`;
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${prefix}${first}\r${prefix}${second}${suffix}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).not.toContain("Indexing");
+    if (expected) expect(text).toContain(expected);
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({

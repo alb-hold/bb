@@ -943,7 +943,7 @@ const SPINNER_ROW_MOVE = new RegExp(
 );
 const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
 
-type SpinnerRedrawEvent = { endByte: number };
+type SpinnerRedrawEvent = { startByte: number; endByte: number };
 
 const SPINNER_GLYPHS = "·✢✳✶✻✽*";
 
@@ -979,7 +979,7 @@ function findSpinnerRedrawEvents(
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
       if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
-        events.push({ endByte: end });
+        events.push({ startByte: match.index, endByte: end });
     }
     previous.set(label, { end, counter });
   }
@@ -1006,29 +1006,46 @@ export async function writeRetainedTerminalOutput({
   onOutputParsed?: (sequence: number) => void;
 }): Promise<boolean> {
   let keptAlternateFrame = false;
-  const cutsByChunk = new Map<number, number[]>();
+  type StatusCut = { offset: number; edge: "start" | "end" };
+  const cutsByChunk = new Map<number, StatusCut[]>();
   if (retainNativeOutput) {
     let chunkStart = 0;
     let chunkIndex = 0;
     for (const event of findSpinnerRedrawEvents(chunks)) {
-      while (
-        chunkIndex < chunks.length - 1 &&
-        event.endByte > chunkStart + (chunks[chunkIndex]?.data.length ?? 0)
-      ) {
-        chunkStart += chunks[chunkIndex]?.data.length ?? 0;
-        chunkIndex += 1;
+      for (const [edge, byte] of [
+        ["start", event.startByte],
+        ["end", event.endByte],
+      ] as const) {
+        while (
+          chunkIndex < chunks.length - 1 &&
+          byte > chunkStart + (chunks[chunkIndex]?.data.length ?? 0)
+        ) {
+          chunkStart += chunks[chunkIndex]?.data.length ?? 0;
+          chunkIndex += 1;
+        }
+        const cuts = cutsByChunk.get(chunkIndex) ?? [];
+        cuts.push({ offset: byte - chunkStart, edge });
+        cutsByChunk.set(chunkIndex, cuts);
       }
-      const cuts = cutsByChunk.get(chunkIndex) ?? [];
-      cuts.push(event.endByte - chunkStart);
-      cutsByChunk.set(chunkIndex, cuts);
     }
   }
-  const eraseRedrawnStatusRow = (): Uint8Array | null => {
+  let statusStart: { x: number; y: number } | null = null;
+  const eraseRedrawnStatus = (): Uint8Array | null => {
+    const start = statusStart;
+    statusStart = null;
     const active = terminal.buffer.active;
-    if (active.type !== "alternate" || terminal.modes.originMode) return null;
-    const row = active.cursorY + 1;
+    if (
+      start === null ||
+      active.type !== "alternate" ||
+      terminal.modes.originMode ||
+      active.cursorY !== start.y ||
+      active.cursorX <= start.x ||
+      active.cursorX >= terminal.cols
+    )
+      return null;
+    const row = start.y + 1;
     return new TextEncoder().encode(
-      `\u001b[${row};1H\u001b[2K\u001b[${row};${active.cursorX + 1}H`,
+      `\u001b[${row};${start.x + 1}H\u001b[${active.cursorX - start.x}X\u001b[${row};${active.cursorX + 1}H`,
     );
   };
   const readBuffer = (buffer = terminal.buffer.active) => {
@@ -1076,9 +1093,18 @@ export async function writeRetainedTerminalOutput({
           });
           return;
         }
-        writeData(chunk.data.subarray(from, cut), () => {
-          const erase = eraseRedrawnStatusRow();
-          const next = () => writeFrom(cut, cutIndex + 1);
+        writeData(chunk.data.subarray(from, cut.offset), () => {
+          const next = () => writeFrom(cut.offset, cutIndex + 1);
+          if (cut.edge === "start") {
+            const active = terminal.buffer.active;
+            statusStart =
+              active.type === "alternate"
+                ? { x: active.cursorX, y: active.cursorY }
+                : null;
+            next();
+            return;
+          }
+          const erase = eraseRedrawnStatus();
           if (erase) writeData(erase, next);
           else next();
         });
