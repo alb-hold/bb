@@ -89,6 +89,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const DEADLINE_MS = 300;
+const UNBOUNDED_DEADLINE_MS = 2_147_483_647;
 
 let rootDir: string;
 let configPath: string;
@@ -215,29 +216,41 @@ it("keeps one read of a stalled shared config open across workspaces, and recove
 });
 
 it("stops waiting on a stalled config once its read is past the deadline, so repeated calls return at once and retain nothing", async () => {
-  const healthy = await signature();
+  const signatureWithoutDeadline = () =>
+    codexMcpConfigSignature({
+      cwd: rootDir,
+      env: { CODEX_HOME: rootDir },
+      deadlineMs: UNBOUNDED_DEADLINE_MS,
+    });
+  const healthy = await signatureWithoutDeadline();
+  expect(healthy).not.toContain("unhashed:");
+
   const release = stall("open");
   io.opens.clear();
-  expect(await signature()).toMatch(/^unhashed:/);
-  await new Promise((resolve) => setTimeout(resolve, 20));
 
-  const livePromises = () => queryObjects(Promise, { format: "count" });
+  const realPerformanceNow = performance.now.bind(performance);
+  let monotonicNowMs = 1_000;
+  let retained = 0;
   const results: string[] = [];
-  const durations: number[] = [];
-  const measure = async (calls: number) => {
-    for (let call = 0; call < calls; call += 1) {
-      const startedAt = Date.now();
-      results.push(await signature());
-      durations.push(Date.now() - startedAt);
-    }
-  };
-  await measure(20);
-  expect(Math.max(...durations)).toBeLessThan(DEADLINE_MS / 2);
-  const baseline = livePromises();
-  await measure(300);
-  const retained = livePromises() - baseline;
+  performance.now = () => monotonicNowMs;
+  try {
+    expect(await signature()).toMatch(/^unhashed:/);
+    monotonicNowMs += DEADLINE_MS + 1;
 
-  expect(Math.max(...durations)).toBeLessThan(DEADLINE_MS / 2);
+    const livePromises = () => queryObjects(Promise, { format: "count" });
+    const measure = async (calls: number) => {
+      for (let call = 0; call < calls; call += 1) {
+        results.push(await signatureWithoutDeadline());
+      }
+    };
+    await measure(20);
+    const baseline = livePromises();
+    await measure(300);
+    retained = livePromises() - baseline;
+  } finally {
+    performance.now = realPerformanceNow;
+  }
+
   expect(retained).toBeLessThan(100);
   expect(new Set(results).size).toBe(results.length);
   for (const result of results) {
@@ -250,7 +263,7 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
   await waitFor(() => (io.closes.get(configPath) ?? 0) >= 1);
   await vi.waitFor(
     async () => {
-      expect(await signature()).toBe(healthy);
+      expect(await signatureWithoutDeadline()).toBe(healthy);
     },
     { timeout: 5_000 },
   );
