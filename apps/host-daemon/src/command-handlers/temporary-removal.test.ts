@@ -69,9 +69,9 @@ async function usePrivateTmpdir(): Promise<string> {
   const temporaryRoot = await fs.realpath(
     await fs.mkdtemp(path.join(systemTmpdir, "bb-temporary-removal-tmp-")),
   );
+  roots.push(temporaryRoot);
   await assertNoGitAncestor(temporaryRoot);
   process.env.TMPDIR = temporaryRoot;
-  roots.push(temporaryRoot);
   return temporaryRoot;
 }
 
