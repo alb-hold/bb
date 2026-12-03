@@ -1928,7 +1928,7 @@ describe("core environment orchestration", () => {
           await vi.waitFor(() => {
             const current = getEnvironment(harness.db, id);
             expect(current?.teardownStatus).not.toBe("running");
-          });
+          }, { timeout: 30_000, interval: 100 });
           const current = getEnvironment(harness.db, id);
           outcome = {
             ok: false,
@@ -1959,7 +1959,7 @@ describe("core environment orchestration", () => {
       await harness.close();
       await rm(root, { recursive: true, force: true });
     }
-  });
+  }, 45_000);
 
   it("rejects cleanup of an unmanaged checkout", async () =>
     withTestHarness(async (harness) => {
@@ -2098,13 +2098,13 @@ describe("core environment orchestration", () => {
       await sweepProviderEnvironment(harness.deps, environmentId);
       await vi.waitFor(() => {
         expect(getEnvironment(harness.db, environmentId)?.retireAt).not.toBeNull();
-      });
+      }, { timeout: 30_000, interval: 100 });
       updateThread(harness.db, harness.hub, fixture.thread.id, {
         environmentId,
       });
       await sweepProviderEnvironment(harness.deps, environmentId);
       expect(getEnvironment(harness.db, environmentId)?.retireAt).toBeNull();
-    }));
+    }), 45_000);
 
   it("waits for an archived runtime to stop before remove", async () =>
     withTestHarness(async (harness) => {

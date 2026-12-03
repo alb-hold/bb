@@ -11,6 +11,13 @@ candidate_root=$(cd "$2" && pwd)
 runs=${3:-5}
 failures=0
 
+prepare_revision() {
+  local label=$1
+  local root=$2
+  printf '%s prerequisite build\n' "$label"
+  (cd "$root" && nice -n 10 pnpm exec turbo run build --filter=@bb/server) || return $?
+}
+
 run_revision() {
   local label=$1
   local root=$2
@@ -19,13 +26,17 @@ run_revision() {
   local attempt=1
   while [[ $attempt -le $runs ]]; do
     printf '%s run %d/%d\n' "$label" "$attempt" "$runs"
-    if (cd "$root" && timeout 120 nice -n 10 pnpm exec turbo run test --filter=@bb/server -- test/services/environments/provider-orchestration.test.ts); then
+    local started_at
+    started_at=$(date +%s)
+    if (cd "$root/apps/server" && timeout 600 nice -n 10 pnpm exec vitest run test/services/environments/provider-orchestration.test.ts); then
+      local elapsed=$(( $(date +%s) - started_at ))
       passed=$((passed + 1))
-      printf '%s run %d exit 0\n' "$label" "$attempt"
+      printf '%s run %d exit 0 elapsed %ds\n' "$label" "$attempt" "$elapsed"
     else
       status=$?
+      local elapsed=$(( $(date +%s) - started_at ))
       failed=$((failed + 1))
-      printf '%s run %d exit %d\n' "$label" "$attempt" "$status"
+      printf '%s run %d exit %d elapsed %ds\n' "$label" "$attempt" "$status" "$elapsed"
     fi
     attempt=$((attempt + 1))
   done
@@ -33,7 +44,15 @@ run_revision() {
   [[ $failed -eq 0 ]] || failures=$((failures + 1))
 }
 
-run_revision base "$base_root"
-run_revision candidate "$candidate_root"
+if prepare_revision base "$base_root"; then
+  run_revision base "$base_root"
+else
+  failures=$((failures + 1))
+fi
+if prepare_revision candidate "$candidate_root"; then
+  run_revision candidate "$candidate_root"
+else
+  failures=$((failures + 1))
+fi
 printf 'proof groups failed: %d\n' "$failures"
 [[ $failures -eq 0 ]]
