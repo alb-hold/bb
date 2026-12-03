@@ -264,6 +264,7 @@ export function SidebarThreadEntriesProvider({
   const queryClient = useQueryClient();
   useEffect(() => {
     if (navigation === undefined) return;
+    if (hasSameSidebarNavigation(readCachedSidebarBootstrap(), navigation)) return;
     const cachedNavigation = queryClient.getQueryData<SidebarBootstrapResponse>(
       sidebarNavigationQueryKey(),
     );

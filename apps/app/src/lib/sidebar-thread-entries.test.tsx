@@ -172,7 +172,7 @@ describe("sidebar thread entries", () => {
     expect(screen.getByTestId("thr_cached").textContent).toBe("Cached");
   });
 
-  it("populates the query cache when the bootstrap cache already matches", async () => {
+  it("does not seed the query cache from a matching bootstrap snapshot", async () => {
     const { queryClient, wrapper } = createQueryClientTestHarness();
     const data = navigation([
       makeThreadListEntry({ id: "thr_bootstrap", title: "Bootstrap" }),
@@ -188,9 +188,7 @@ describe("sidebar thread entries", () => {
     );
 
     await waitFor(() =>
-      expect(
-        queryClient.getQueryData(sidebarNavigationQueryKey()),
-      ).toEqual(data),
+      expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined(),
     );
   });
 });
