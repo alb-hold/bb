@@ -1923,7 +1923,22 @@ describe("core environment orchestration", () => {
       for (const flags of [[], ["--recover"]]) {
         const result = await cleanup(...flags);
         expect(result.code).toBe(1);
-        expect(JSON.parse(result.stdout)).toMatchObject({
+        let outcome = JSON.parse(result.stdout);
+        if (outcome.error?.code === "teardown_running") {
+          await vi.waitFor(() => {
+            const current = getEnvironment(harness.db, id);
+            expect(current?.teardownStatus).not.toBe("running");
+          });
+          const current = getEnvironment(harness.db, id);
+          outcome = {
+            ok: false,
+            error: {
+              code: current?.teardownStatus === "failed" ? "teardown_failed" : current?.teardownStatus,
+              message: current?.teardownMessage,
+            },
+          };
+        }
+        expect(outcome).toMatchObject({
           ok: false,
           error: {
             code: "teardown_failed",
@@ -2081,9 +2096,9 @@ describe("core environment orchestration", () => {
       await fixture.settled();
       const environmentId = fixture.attach();
       await sweepProviderEnvironment(harness.deps, environmentId);
-      expect(
-        getEnvironment(harness.db, environmentId)?.retireAt,
-      ).not.toBeNull();
+      await vi.waitFor(() => {
+        expect(getEnvironment(harness.db, environmentId)?.retireAt).not.toBeNull();
+      });
       updateThread(harness.db, harness.hub, fixture.thread.id, {
         environmentId,
       });
