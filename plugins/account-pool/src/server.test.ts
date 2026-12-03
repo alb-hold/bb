@@ -905,39 +905,53 @@ const EMPTY_USAGE_URL = "data:application/json,{}";
 const UNUSED_PROFILE_URL = "data:application/json,null";
 const CODEX_USAGE_STUB_URL = "https://usage.example/wham/usage";
 
-const SWEEP_WAIT_MS = 4_000;
+function sweepProgress() {
+  let count = 0;
+  const waiters: Array<{ count: number; resolve: () => void }> = [];
+  return {
+    notify() {
+      count += 1;
+      for (const waiter of waiters) {
+        if (count >= waiter.count) waiter.resolve();
+      }
+    },
+    after(expected: number) {
+      if (count >= expected) return Promise.resolve();
+      return new Promise<void>((resolve) =>
+        waiters.push({ count: expected, resolve }),
+      );
+    },
+  };
+}
 
-async function waitForSweep(assertion: () => void | Promise<void>) {
-  const deadline = Date.now() + SWEEP_WAIT_MS;
-  for (;;) {
+async function waitForSweep(
+  progress: Promise<boolean | void>,
+  assertion: () => void | Promise<void>,
+) {
+  const timeout = new AbortController();
+  try {
     await vi.advanceTimersByTimeAsync(0);
-    const timeout = new AbortController();
-    try {
-      await Promise.race([
-        Promise.resolve().then(assertion),
-        waitForIo(Math.max(0, deadline - Date.now()), undefined, {
-          signal: timeout.signal,
-        }).then(() => {
-          throw new Error("Sweep assertion did not settle");
-        }),
-      ]);
-      return;
-    } catch (error) {
-      if (Date.now() >= deadline) throw error;
-      await waitForIo(1);
-    } finally {
-      timeout.abort();
-    }
+    await Promise.race([
+      progress,
+      waitForIo(60_000, undefined, { signal: timeout.signal }).then(() => {
+        throw new Error("Sweep progress did not settle within 60 seconds");
+      }),
+    ]);
+    await assertion();
+  } finally {
+    timeout.abort();
   }
 }
 
 function controlSweepClock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const timers = vi.spyOn(globalThis, "setTimeout");
+  const timeouts = sweepProgress();
   const deadlines: AbortController[] = [];
   const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
     const deadline = new AbortController();
     deadlines.push(deadline);
+    timeouts.notify();
     setTimeout(
       () => deadline.abort(new DOMException("timed out", "TimeoutError")),
       ms,
@@ -956,6 +970,7 @@ function controlSweepClock() {
   };
   sweepClockCleanups.push(restore);
   return {
+    whenTimeouts: timeouts.after,
     timeout,
     timers,
     now() {
@@ -14934,7 +14949,66 @@ describe("Account Pool credential scoping", () => {
     expect(await statusOf(host, gone, "/v1/messages")).toBe(401);
   });
 
+  it("accepts requests without an unhandled rejection when the startup sweep observer rejects asynchronously", async () => {
+    const unhandledRejection = vi.fn();
+    process.on("unhandledRejection", unhandledRejection);
+    cleanups.push(async () => {
+      process.off("unhandledRejection", unhandledRejection);
+    });
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
+    const fixture = await scopedFixture({
+      onStartupSweep: async (sweep) => {
+        startupSweep = sweep;
+        throw new Error("Async observer failure must not interrupt startup");
+      },
+    });
+    expect(await startupSweep).toBe(true);
+    await yieldToIo();
+    expect(unhandledRejection).not.toHaveBeenCalled();
+    const token = await claudeToken(fixture.host, "thread-observer-rejection");
+    expect(await statusOf(fixture.host, token, "/v1/messages")).toBe(200);
+  });
+
+  it("waits for sweep progress when startup is delayed beyond four seconds", async () => {
+    const fixture = await scopedFixture();
+    let entered = false;
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
+    const host = await fixture.host.harness.lifecycle.reload(
+      createAccountPoolPlugin({
+        usageUrl: EMPTY_USAGE_URL,
+        codexUsageUrl: EMPTY_USAGE_URL,
+        onStartupSweep: (sweep) => {
+          entered = true;
+          startupSweep = sweep;
+          throw new Error("Observer failure must not interrupt startup");
+        },
+      }),
+    );
+    const clock = controlSweepClock();
+    const delayedSweep = waitForIo(4_100).then(() => {
+      const service = host.harness.behavior.runService("hub");
+      cleanups.push(async () => {
+        service.controller.abort();
+        await service.done;
+        await host.harness.lifecycle.dispose();
+      });
+      return startupSweep;
+    });
+    cleanups.push(async () => {
+      clock.restore();
+      await delayedSweep;
+    });
+    await waitForSweep(delayedSweep, () => expect(entered).toBe(true));
+    expect(
+      statusSchema.parse(
+        await host.harness.behavior.callRpc("status.get", null),
+      ).accepting,
+    ).toBe(true);
+  });
+
   it("reports acceptance only after the startup sweep revoked a stale legacy credential", async () => {
+    const progress = sweepProgress();
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
     const fixture = await scopedFixture();
     const stale = await claudeToken(fixture.host, "thread-stale");
     const live = await claudeToken(fixture.host, "thread-live");
@@ -14947,6 +15021,9 @@ describe("Account Pool credential scoping", () => {
     let entered = 0;
     const host = await fixture.host.harness.lifecycle.reload(
       createAccountPoolPlugin({
+        onStartupSweep: (sweep) => {
+          startupSweep = sweep;
+        },
         threadSweepLookupTimeoutMs: 100,
         usageUrl: EMPTY_USAGE_URL,
         codexUsageUrl: EMPTY_USAGE_URL,
@@ -14963,6 +15040,7 @@ describe("Account Pool credential scoping", () => {
     );
     host.harness.sdk.stub("threads.get", async ({ threadId }) => {
       entered += 1;
+      progress.notify();
       await gate;
       return makeThreadResponse({
         id: threadId,
@@ -14982,21 +15060,23 @@ describe("Account Pool credential scoping", () => {
         clock.restore();
       }
     });
-    await waitForSweep(() => expect(entered).toBeGreaterThan(0));
+    await waitForSweep(progress.after(1), () =>
+      expect(entered).toBeGreaterThan(0),
+    );
     const before = statusSchema.parse(
       await host.harness.behavior.callRpc("status.get", null),
     );
     expect(before.accepting).toBe(false);
     const beforeAuth = clock.timeout.mock.calls.length;
     const denied = statusOf(host, stale, "/v1/messages");
-    await waitForSweep(() =>
+    await waitForSweep(clock.whenTimeouts(beforeAuth + 1), () =>
       expect(clock.timeout.mock.calls.length).toBeGreaterThan(beforeAuth),
     );
     expect(clock.timeout.mock.calls.at(-1)).toEqual([100]);
     await vi.advanceTimersByTimeAsync(100);
     expect(await denied).not.toBe(200);
     release();
-    await waitForSweep(async () => {
+    await waitForSweep(startupSweep, async () => {
       const status = statusSchema.parse(
         await host.harness.behavior.callRpc("status.get", null),
       );
@@ -15007,6 +15087,8 @@ describe("Account Pool credential scoping", () => {
   });
 
   it("starts accepting after the startup timeout when the thread lookup hangs, rejects every unconfirmed thread until bb answers, then suspends the stale credential", async () => {
+    const progress = sweepProgress();
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
     const fixture = await scopedFixture();
     const stale = await claudeToken(fixture.host, "thread-stale");
     const live = await claudeToken(fixture.host, "thread-live");
@@ -15014,6 +15096,9 @@ describe("Account Pool credential scoping", () => {
     await downgradeToLegacyFiles(fixture, "thread-live");
     const host = await fixture.host.harness.lifecycle.reload(
       createAccountPoolPlugin({
+        onStartupSweep: (sweep) => {
+          startupSweep = sweep;
+        },
         threadSweepTimeoutMs: 50,
         threadSweepRetryMs: 50,
         threadSweepLookupTimeoutMs: 50,
@@ -15036,6 +15121,7 @@ describe("Account Pool credential scoping", () => {
       "threads.get",
       ({ threadId }: { threadId: string }) => {
         lookups += 1;
+        progress.notify();
         return recovered
           ? Promise.resolve(
               makeThreadResponse({
@@ -15058,7 +15144,9 @@ describe("Account Pool credential scoping", () => {
         clock.restore();
       }
     });
-    await waitForSweep(() => expect(lookups).toBeGreaterThan(0));
+    await waitForSweep(progress.after(1), () =>
+      expect(lookups).toBeGreaterThan(0),
+    );
     expect(clock.timeout.mock.calls).toContainEqual([50]);
     await vi.advanceTimersByTimeAsync(49);
     expect(
@@ -15067,7 +15155,7 @@ describe("Account Pool credential scoping", () => {
       ).accepting,
     ).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    await waitForSweep(async () => {
+    await waitForSweep(startupSweep, async () => {
       const status = statusSchema.parse(
         await host.harness.behavior.callRpc("status.get", null),
       );
@@ -15078,13 +15166,13 @@ describe("Account Pool credential scoping", () => {
       statusOf(host, stale, "/v1/messages"),
       statusOf(host, live, "/v1/messages"),
     ]);
-    await waitForSweep(() =>
+    await waitForSweep(progress.after(beforeAuth + 2), () =>
       expect(lookups).toBeGreaterThanOrEqual(beforeAuth + 2),
     );
     await vi.advanceTimersByTimeAsync(50);
     expect(await denied).toEqual([401, 401]);
     recovered = true;
-    await waitForSweep(async () => {
+    await waitForSweep(startupSweep, async () => {
       expect(await statusOf(host, stale, "/v1/messages")).toBe(401);
     });
     expect(await statusOf(host, live, "/v1/messages")).toBe(200);
@@ -15296,6 +15384,8 @@ describe("Account Pool credential scoping", () => {
   }, 120_000);
 
   it("bounds a periodic sweep whose lookup hangs and revokes the stale credential once the lookup recovers", async () => {
+    const progress = sweepProgress();
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
     const fixture = await scopedFixture();
     const stale = await claudeToken(fixture.host, "thread-stale");
     const live = await claudeToken(fixture.host, "thread-live");
@@ -15305,6 +15395,9 @@ describe("Account Pool credential scoping", () => {
     let hangs = 0;
     const host = await fixture.host.harness.lifecycle.reload(
       createAccountPoolPlugin({
+        onStartupSweep: (sweep) => {
+          startupSweep = sweep;
+        },
         threadSweepLookupTimeoutMs: 50,
         threadSweepTimeoutMs: 50,
         threadSweepIntervalMs: 50,
@@ -15327,6 +15420,7 @@ describe("Account Pool credential scoping", () => {
       ({ threadId }: { threadId: string }) => {
         if (mode === "hang") {
           hangs += 1;
+          progress.notify();
           return new Promise(() => undefined);
         }
         return Promise.resolve(
@@ -15350,7 +15444,7 @@ describe("Account Pool credential scoping", () => {
         clock.restore();
       }
     });
-    await waitForSweep(async () => {
+    await waitForSweep(startupSweep, async () => {
       const status = statusSchema.parse(
         await host.harness.behavior.callRpc("status.get", null),
       );
@@ -15361,26 +15455,28 @@ describe("Account Pool credential scoping", () => {
     await vi.advanceTimersByTimeAsync(49);
     expect(hangs).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
-    await waitForSweep(() => expect(hangs).toBeGreaterThan(1));
+    await waitForSweep(progress.after(2), () =>
+      expect(hangs).toBeGreaterThan(1),
+    );
     const beforeAuth = hangs;
     const denied = Promise.all([
       statusOf(host, stale, "/v1/messages"),
       statusOf(host, live, "/v1/messages"),
     ]);
-    await waitForSweep(() =>
+    await waitForSweep(progress.after(beforeAuth + 2), () =>
       expect(hangs).toBeGreaterThanOrEqual(beforeAuth + 2),
     );
     await vi.advanceTimersByTimeAsync(50);
     expect(await denied).toEqual([401, 401]);
     mode = "archived";
-    await waitForSweep(async () => {
+    await waitForSweep(startupSweep, async () => {
       expect(await statusOf(host, stale, "/v1/messages")).toBe(401);
     });
     let liveStatus: number | null = null;
     const liveRequest = statusOf(host, live, "/v1/messages").then((status) => {
       liveStatus = status;
     });
-    await waitForSweep(() => expect(liveStatus).toBe(200));
+    await waitForSweep(liveRequest, () => expect(liveStatus).toBe(200));
     await liveRequest;
   }, 20_000);
 
