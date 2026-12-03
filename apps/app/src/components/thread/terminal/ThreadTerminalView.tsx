@@ -943,7 +943,13 @@ const SPINNER_ROW_MOVE = new RegExp(
 );
 const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
 
-type SpinnerRedrawEvent = { startByte: number; endByte: number };
+type SpinnerRedrawEvent = { startByte: number; endByte: number; span: string };
+
+const SPINNER_SGR = /\u001b\[[0-9;:]*m/g;
+
+function spanWrittenOnlyByStatus(span: string): boolean {
+  return !/[\u0000-\u001f\u007f]/.test(span.replace(SPINNER_SGR, ""));
+}
 
 const SPINNER_GLYPHS = "·✢✳✶✻✽*";
 
@@ -979,7 +985,7 @@ function findSpinnerRedrawEvents(
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
       if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
-        events.push({ startByte: match.index, endByte: end });
+        events.push({ startByte: match.index, endByte: end, span: match[0] });
     }
     previous.set(label, { end, counter });
   }
@@ -1012,6 +1018,7 @@ export async function writeRetainedTerminalOutput({
     let chunkStart = 0;
     let chunkIndex = 0;
     for (const event of findSpinnerRedrawEvents(chunks)) {
+      if (!spanWrittenOnlyByStatus(event.span)) continue;
       for (const [edge, byte] of [
         ["start", event.startByte],
         ["end", event.endByte],
