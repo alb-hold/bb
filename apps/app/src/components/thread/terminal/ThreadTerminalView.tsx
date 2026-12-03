@@ -937,8 +937,14 @@ const SPINNER_STATUS_SOURCE =
   String.raw`[·✢✳✶✻✽*]\s+(\S[^()\r\n]*?)\s*\(((?:[^()\r\n]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt)\)`;
 const SPINNER_LINE = new RegExp(`^\\s*${SPINNER_STATUS_SOURCE}\\s*$`, "i");
 
-const SPINNER_ROW_MOVE =
-  /[\n\v\f]|\u001b\[[0-9;?]*[ABEFHLMSTdefrsu]|\u001b[DEM78]/;
+const SPINNER_ROW_MOVE = new RegExp(
+  [
+    String.raw`[\n\v\f]`,
+    String.raw`\u001b\[[0-9;?]*[ABEFHJLMSTdefrsu]`,
+    String.raw`\u001b\[\?(?:[0-9;]*;)?(?:1049|1047|47)(?:;[0-9;]*)?[hl]`,
+    String.raw`\u001b[cDEM78]`,
+  ].join("|"),
+);
 const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
 
 function spinnerStatusKey(label: string, counter: string): string {

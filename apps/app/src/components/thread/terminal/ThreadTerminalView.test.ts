@@ -3458,6 +3458,37 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it.each([
+    ["1049l then 1049h", "\x1b[?1049l\x1b[?1049h"],
+    ["1047l then 1047h", "\x1b[?1047l\x1b[?1047h"],
+    ["47l then 47h", "\x1b[?47l\x1b[?47h"],
+    ["RIS", "\x1bc\x1b[?1049h"],
+    ["CSI 2J", "\x1b[2J"],
+    ["CSI 3J", "\x1b[3J"],
+    ["CUP", "\x1b[5;1H"],
+  ])("keeps the new screen's same-label spinner after %s while a genuine redraw is still removed", async (_name, boundary) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const second = "✻ Tasks… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Tasks… (3s · esc to interrupt)\r${boundary}${second}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.some((line) => line.trim() === second)).toBe(true);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
