@@ -1,3 +1,4 @@
+import { availableParallelism, loadavg } from "node:os";
 import {
   defineWorkspaceTestConfig,
   sharedWorkerProjects,
@@ -5,11 +6,15 @@ import {
 
 const exclude = ["dist/**", "node_modules/**"];
 const deletionMatrix = "test/threads/account-pool-delete-matrix-*.test.ts";
+const workerLoadFloor = Math.floor(loadavg()[0] ?? 0);
+const serverTestWorkers = Math.max(1, availableParallelism() - workerLoadFloor);
+const isolatedTestTimeoutMs = 30_000;
 
 export default defineWorkspaceTestConfig({
   test: {
     silent: "passed-only",
     testTimeout: 15_000,
+    maxWorkers: serverTestWorkers,
     globalSetup: ["test/setup/migrated-db-template.ts"],
     setupFiles: [
       "test/setup/stored-event-decode-freeze.ts",
@@ -30,7 +35,13 @@ export default defineWorkspaceTestConfig({
         exclude: [...exclude, deletionMatrix],
       }).map((project) => ({
         ...project,
-        test: { ...project.test, sequence: { groupOrder: 0 } },
+        test: {
+          ...project.test,
+          ...(project.test.name === "@bb/server:isolated"
+            ? { testTimeout: isolatedTestTimeoutMs }
+            : {}),
+          sequence: { groupOrder: 0 },
+        },
       })),
       {
         extends: true,

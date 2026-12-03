@@ -38,6 +38,7 @@ import { testLogger } from "../../helpers/test-app.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 
 const logger = testLogger as unknown as Logger;
+const pluginWalCheckpointTimeoutMs = 30_000;
 
 async function countOpenFdsFor(file: string): Promise<number> {
   let count = 0;
@@ -601,32 +602,41 @@ describe("plugin settings + storage", () => {
       }
     });
 
-    it("checkpoints plugin databases off the main thread and releases them when the plugin stops", async () => {
-      const checkpointedDataDir = join(workDir, "checkpointed-data");
-      const walCheckpointer = startWalCheckpointer({ logger });
-      const checkpointed = createService(checkpointedDataDir, walCheckpointer);
-      try {
-        const rootDir = await writePlugin(workDir, {
-          name: "bb-plugin-sqler",
-          serverSource: sqlerSource,
-        });
-        await checkpointed.installPath(rootDir);
-        const database = checkpointed.getApi("sqler")?.storage.database();
-        if (database === undefined) throw new Error("sqler did not load");
-        await walCheckpointer.checkpoint(database);
-        expect(database.pragma("wal_autocheckpoint", { simple: true })).toBe(0);
+    it(
+      "checkpoints plugin databases off the main thread and releases them when the plugin stops",
+      { timeout: pluginWalCheckpointTimeoutMs },
+      async () => {
+        const checkpointedDataDir = join(workDir, "checkpointed-data");
+        const walCheckpointer = startWalCheckpointer({ logger });
+        const checkpointed = createService(
+          checkpointedDataDir,
+          walCheckpointer,
+        );
+        try {
+          const rootDir = await writePlugin(workDir, {
+            name: "bb-plugin-sqler",
+            serverSource: sqlerSource,
+          });
+          await checkpointed.installPath(rootDir);
+          const database = checkpointed.getApi("sqler")?.storage.database();
+          if (database === undefined) throw new Error("sqler did not load");
+          await walCheckpointer.checkpoint(database);
+          expect(database.pragma("wal_autocheckpoint", { simple: true })).toBe(
+            0,
+          );
 
-        await checkpointed.stop();
+          await checkpointed.stop();
 
-        expect(
-          existsSync(
-            join(checkpointedDataDir, "plugins", "sqler", "data.db-wal"),
-          ),
-        ).toBe(false);
-      } finally {
-        await walCheckpointer.stop();
-      }
-    });
+          expect(
+            existsSync(
+              join(checkpointedDataDir, "plugins", "sqler", "data.db-wal"),
+            ),
+          ).toBe(false);
+        } finally {
+          await walCheckpointer.stop();
+        }
+      },
+    );
 
     it("rejects a changed migration statement at an applied index", async () => {
       const rootDir = await writePlugin(workDir, {

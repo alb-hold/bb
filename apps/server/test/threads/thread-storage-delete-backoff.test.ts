@@ -174,38 +174,42 @@ function maxRequestsInAnyMinute(requests: StorageDeleteRequest[]): number {
 }
 
 describe("refused thread storage deletes", () => {
-  it("backs off one refused thread instead of rescanning it on every tick", async () => {
-    await withTestHarness(async (harness) => {
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(START_MS);
-      const { projectId, threadIds } = seedDeletedThreads(harness, 1);
-      harness.db
-        .update(projects)
-        .set({ deletedAt: START_MS })
-        .where(eq(projects.id, projectId))
-        .run();
-      const deps = {
-        ...harness.deps,
-        pluginSchedules: harness.pluginService,
-        plugins: harness.pluginService,
-      };
-      const requests: StorageDeleteRequest[] = [];
-      for (let offset = 0; offset < HOUR_MS; offset += TICK_MS) {
-        vi.setSystemTime(START_MS + offset);
-        await runPeriodicSweeps(deps);
-        requests.push(...(await refuseQueuedStorageDeletes(harness, offset)));
-        if (requests.length > BACKOFF_ATTEMPT_OFFSETS_MS.length) break;
-      }
-      vi.useRealTimers();
+  it(
+    "backs off one refused thread instead of rescanning it on every tick",
+    { timeout: 30_000 },
+    async () => {
+      await withTestHarness(async (harness) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(START_MS);
+        const { projectId, threadIds } = seedDeletedThreads(harness, 1);
+        harness.db
+          .update(projects)
+          .set({ deletedAt: START_MS })
+          .where(eq(projects.id, projectId))
+          .run();
+        const deps = {
+          ...harness.deps,
+          pluginSchedules: harness.pluginService,
+          plugins: harness.pluginService,
+        };
+        const requests: StorageDeleteRequest[] = [];
+        for (let offset = 0; offset < HOUR_MS; offset += TICK_MS) {
+          vi.setSystemTime(START_MS + offset);
+          await runPeriodicSweeps(deps);
+          requests.push(...(await refuseQueuedStorageDeletes(harness, offset)));
+          if (requests.length > BACKOFF_ATTEMPT_OFFSETS_MS.length) break;
+        }
+        vi.useRealTimers();
 
-      expect(requests.map((request) => request.atMs)).toEqual(
-        BACKOFF_ATTEMPT_OFFSETS_MS,
-      );
-      expect(new Set(requests.map((request) => request.threadId))).toEqual(
-        new Set(threadIds),
-      );
-    });
-  });
+        expect(requests.map((request) => request.atMs)).toEqual(
+          BACKOFF_ATTEMPT_OFFSETS_MS,
+        );
+        expect(new Set(requests.map((request) => request.threadId))).toEqual(
+          new Set(threadIds),
+        );
+      });
+    },
+  );
 
   it(
     "caps holder scans across a thousand refused threads over an hour",

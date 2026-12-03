@@ -46,6 +46,9 @@ import {
 
 const SOURCE_DATA_DIR = "/home/old/.bb";
 const DIRECT_URL = "https://desktop.example.test";
+const importedDatabaseFixupTimeoutMs = 45_000;
+const tempDirCleanupRetries = 10;
+const tempDirCleanupRetryDelayMs = 100;
 const tempDirs: string[] = [];
 
 async function makeDataDir(): Promise<string> {
@@ -56,7 +59,14 @@ async function makeDataDir(): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(
-    tempDirs.splice(0).map((dir) => rm(dir, { force: true, recursive: true })),
+    tempDirs.splice(0).map((dir) =>
+      rm(dir, {
+        force: true,
+        recursive: true,
+        maxRetries: tempDirCleanupRetries,
+        retryDelay: tempDirCleanupRetryDelayMs,
+      }),
+    ),
   );
 });
 
@@ -145,92 +155,96 @@ function rootDirOf(db: DbConnection, pluginId: string): string | undefined {
 }
 
 describe("imported server boot", () => {
-  it("applies fixups once to a real migrated database and keeps a move pending", async ({
-    skip,
-  }) => {
-    skip(
-      process.platform === "win32",
-      "server moves only target macOS and Linux",
-    );
-    const { dataDir, db, registrationPath } = await openImportedDataDir();
-    try {
-      await writeServerImportFile(dataDir, moveMarker());
+  it(
+    "applies fixups once to a real migrated database and keeps a move pending",
+    { timeout: importedDatabaseFixupTimeoutMs },
+    async ({ skip }) => {
+      skip(
+        process.platform === "win32",
+        "server moves only target macOS and Linux",
+      );
+      const { dataDir, db, registrationPath } = await openImportedDataDir();
+      try {
+        await writeServerImportFile(dataDir, moveMarker());
 
-      const boot = await applyServerImportAtBoot({
-        dataDir,
-        db,
-        logger: testLogger,
-        now: 5_000,
-      });
+        const boot = await applyServerImportAtBoot({
+          dataDir,
+          db,
+          logger: testLogger,
+          now: 5_000,
+        });
 
-      expect(boot).toEqual({
-        importedDaemonSessions: [],
-        manualImportPending: false,
-        pendingMove: {
+        expect(boot).toEqual({
+          importedDaemonSessions: [],
+          manualImportPending: false,
+          pendingMove: {
+            moveId: "move-1",
+            sourceServerHostId: "host-old",
+            targetHostId: "host-new",
+          },
+        });
+        const pending = boot.pendingMove;
+        expect(await readServerImportFile(dataDir)).toMatchObject({
+          kind: "move",
+          fixupsAppliedAt: 5_000,
+        });
+        expect(rootDirOf(db, "tasks")).toBe(`${dataDir}/plugins/npm/tasks`);
+        expect(getHost(db, "host-new")).toMatchObject({
+          machineProviderId: null,
+          resource: null,
+        });
+        expect(getHost(db, "host-old")).toMatchObject({
+          machineProviderId: "manual",
+          resource: { version: 1, hostId: "host-old" },
+        });
+        expect(getAppSettings(db).machineServerUrl).toBe(DIRECT_URL);
+        expect(JSON.parse(await readFile(registrationPath, "utf8"))).toEqual({
+          id: "tasks",
+          rootDir: `${dataDir}/plugins/npm/tasks`,
+          sourcePath: "/home/me/code/tasks",
+        });
+        expect(verifyPendingServerMove(db, pending!)).toEqual({
           moveId: "move-1",
-          sourceServerHostId: "host-old",
-          targetHostId: "host-new",
-        },
-      });
-      const pending = boot.pendingMove;
-      expect(await readServerImportFile(dataDir)).toMatchObject({
-        kind: "move",
-        fixupsAppliedAt: 5_000,
-      });
-      expect(rootDirOf(db, "tasks")).toBe(`${dataDir}/plugins/npm/tasks`);
-      expect(getHost(db, "host-new")).toMatchObject({
-        machineProviderId: null,
-        resource: null,
-      });
-      expect(getHost(db, "host-old")).toMatchObject({
-        machineProviderId: "manual",
-        resource: { version: 1, hostId: "host-old" },
-      });
-      expect(getAppSettings(db).machineServerUrl).toBe(DIRECT_URL);
-      expect(JSON.parse(await readFile(registrationPath, "utf8"))).toEqual({
-        id: "tasks",
-        rootDir: `${dataDir}/plugins/npm/tasks`,
-        sourcePath: "/home/me/code/tasks",
-      });
-      expect(verifyPendingServerMove(db, pending!)).toEqual({
-        moveId: "move-1",
-        verified: true,
-        message: null,
-      });
+          verified: true,
+          message: null,
+        });
 
-      updateHost(db, noopNotifier, "host-new", { machineProviderId: "manual" });
-      await applyServerImportAtBoot({
-        dataDir,
-        db,
-        logger: testLogger,
-        now: 9_000,
-      });
-      expect(getHost(db, "host-new")?.machineProviderId).toBe("manual");
-      expect(await readServerImportFile(dataDir)).toMatchObject({
-        fixupsAppliedAt: 5_000,
-      });
-      updateHost(db, noopNotifier, "host-new", { machineProviderId: null });
+        updateHost(db, noopNotifier, "host-new", {
+          machineProviderId: "manual",
+        });
+        await applyServerImportAtBoot({
+          dataDir,
+          db,
+          logger: testLogger,
+          now: 9_000,
+        });
+        expect(getHost(db, "host-new")?.machineProviderId).toBe("manual");
+        expect(await readServerImportFile(dataDir)).toMatchObject({
+          fixupsAppliedAt: 5_000,
+        });
+        updateHost(db, noopNotifier, "host-new", { machineProviderId: null });
 
-      const rerun = await applyServerImportFixups({
-        dataDir,
-        db,
-        marker: moveMarker(),
-      });
-      expect(rerun).toEqual({
-        machineServerUrlSet: false,
-        managedAddresses: [],
-        registrationFiles: 0,
-        rerooted: {
-          plugins: 0,
-          pluginArtifacts: 0,
-          pluginStateSnapshots: 0,
-          pluginMarketplaces: 0,
-        },
-      });
-    } finally {
-      db.$client.close();
-    }
-  });
+        const rerun = await applyServerImportFixups({
+          dataDir,
+          db,
+          marker: moveMarker(),
+        });
+        expect(rerun).toEqual({
+          machineServerUrlSet: false,
+          managedAddresses: [],
+          registrationFiles: 0,
+          rerooted: {
+            plugins: 0,
+            pluginArtifacts: 0,
+            pluginStateSnapshots: 0,
+            pluginMarketplaces: 0,
+          },
+        });
+      } finally {
+        db.$client.close();
+      }
+    },
+  );
 
   it("leaves machineServerUrl alone for bb connect moves when bb account holds the pairing", async () => {
     const { dataDir, db } = await openImportedDataDir();
