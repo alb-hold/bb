@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { performance } from "node:perf_hooks";
 import {
   getThread,
   listPendingThreadStorageDeletions,
@@ -19,6 +20,7 @@ import {
 import {
   admitThreadStorageDelete,
   clearThreadStorageDeleteRetryMemory,
+  isThreadStorageDeleteInFlight,
   returnThreadStorageDeleteSlot,
   THREAD_STORAGE_DELETE_RETRY_MAX_MS,
 } from "../../src/services/threads/thread-storage-delete-retries.js";
@@ -51,6 +53,33 @@ const GLOBAL_CAP_PER_MINUTE = 1;
 interface StorageDeleteRequest {
   atMs: number;
   threadId: string;
+}
+
+async function waitForStorageDeletesSettled(
+  harness: TestAppHarness,
+  completedThreadIds: readonly string[] = [],
+): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const deadline = performance.now() + 20_000;
+  while (performance.now() < deadline) {
+    const queuedThreadIds = new Set(
+      listQueuedCommands(harness, "thread.storage.delete").flatMap((command) =>
+        command.type === "thread.storage.delete" ? [command.threadId] : [],
+      ),
+    );
+    const pending = listPendingThreadStorageDeletions(harness.db);
+    const dispatchesSettled = pending.every(
+      ({ id }) =>
+        !isThreadStorageDeleteInFlight(harness.db, id) ||
+        queuedThreadIds.has(id),
+    );
+    const resultsSettled = completedThreadIds.every(
+      (threadId) => !isThreadStorageDeleteInFlight(harness.db, threadId),
+    );
+    if (dispatchesSettled && resultsSettled) return;
+    await sleep(1);
+  }
+  throw new Error("Timed out waiting for thread storage deletes to settle");
 }
 
 afterEach(() => {
@@ -114,7 +143,7 @@ async function refuseQueuedStorageDeletes(
   releasedThreadIds: ReadonlySet<string> = new Set(),
   refusalKey?: string | ((threadId: string) => string),
 ): Promise<StorageDeleteRequest[]> {
-  await sleep(5);
+  await waitForStorageDeletesSettled(harness);
   const queued: QueuedCommand[] = [];
   const pending = listQueuedCommands(harness, "thread.storage.delete");
   if (pending.length === 0) return [];
@@ -146,7 +175,10 @@ async function refuseQueuedStorageDeletes(
           }),
     });
   }
-  await sleep(1);
+  await waitForStorageDeletesSettled(
+    harness,
+    requests.map(({ threadId }) => threadId),
+  );
   return requests;
 }
 
@@ -490,6 +522,7 @@ describe("refused thread storage deletes", () => {
         if (refusedThreadRequests.length > 1) break;
       }
       await runThreadLifecycleSweep(harness.deps);
+      await waitForStorageDeletesSettled(harness);
       vi.useRealTimers();
 
       expect(refusedThreadRequests[0]).toBe(0);
@@ -538,6 +571,7 @@ describe("refused thread storage deletes", () => {
         if (refusedThreadRequests.length > 0) break;
       }
       await runThreadLifecycleSweep(harness.deps);
+      await waitForStorageDeletesSettled(harness);
       vi.useRealTimers();
 
       expect(refusedThreadRequests).toHaveLength(1);
@@ -875,7 +909,7 @@ describe("refused thread storage deletes", () => {
         }
         const seqBeforeDispatch = seqOf(threadX);
         await runThreadLifecycleSweep(harness.deps);
-        await sleep(5);
+        await waitForStorageDeletesSettled(harness);
         const dispatched = listQueuedCommands(
           harness,
           "thread.storage.delete",
@@ -898,6 +932,7 @@ describe("refused thread storage deletes", () => {
         if (handedOff.some((request) => request.threadId === threadX)) break;
       }
       await runThreadLifecycleSweep(harness.deps);
+      await waitForStorageDeletesSettled(harness);
       vi.useRealTimers();
 
       expect(handedOffBySlot).toEqual([[], [threadX]]);
@@ -920,7 +955,7 @@ describe("refused thread storage deletes", () => {
         const slotMs = slot * 60_000;
         vi.setSystemTime(START_MS + slotMs);
         await runThreadLifecycleSweep(harness.deps);
-        await sleep(5);
+        await waitForStorageDeletesSettled(harness);
         if (slot < restartsBeforeOutcome) {
           handedOffBySlot.push(
             listQueuedCommands(harness, "thread.storage.delete").flatMap(
@@ -1071,6 +1106,7 @@ describe("refused thread storage deletes", () => {
         if (requests.some((request) => request.threadId === threadA)) break;
       }
       await runThreadLifecycleSweep(harness.deps);
+      await waitForStorageDeletesSettled(harness);
       vi.useRealTimers();
 
       const slotServingA = requestsBySlot.findIndex((threadIds) =>
