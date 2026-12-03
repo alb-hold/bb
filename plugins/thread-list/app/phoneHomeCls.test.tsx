@@ -13,6 +13,10 @@ import type {
   PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { withChromiumTouchPage } from "./chromiumTouchHarness.js";
+import { SidebarSectionRow } from "./list/SidebarSectionRow.js";
 import {
   makePluginProject,
   makeSidebarEnvironment,
@@ -248,9 +252,11 @@ function phoneHomePreferences(): PreferenceValues {
 async function renderPhoneHomeSidebar({
   providers,
   pullRequestsByEnv,
+  isCompactViewport = true,
 }: {
   providers: Partial<PluginProvidersState>;
   pullRequestsByEnv?: Record<string, ThreadListPullRequest>;
+  isCompactViewport?: boolean;
 }) {
   setPreferencesMirrorStorageForTest(null);
   const deferredPr = createDeferredPullRequestRpc(pullRequestsByEnv);
@@ -265,7 +271,7 @@ async function renderPhoneHomeSidebar({
       {
         activeThreadId: null,
         activeProjectId: null,
-        isCompactViewport: true,
+        isCompactViewport,
         experimental_isVisible: true,
         onNavigate: vi.fn(),
         searchQuery: "",
@@ -439,7 +445,7 @@ describe("phone home sidebar reserved geometry", () => {
         "[data-sidebar-thread-trailing-badges]",
       );
       expect(statusSlot).not.toBeNull();
-      expect(statusSlot?.classList.contains("max-md:w-21")).toBe(true);
+      expect(statusSlot?.classList.contains("max-md:w-18")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:justify-end")).toBe(true);
       expect(statusSlot?.classList.contains("max-md:overflow-hidden")).toBe(
         true,
@@ -498,6 +504,19 @@ interface PhoneRowSnapshot {
   trailingWidth: number;
   prChip: PrChipSnapshot | null;
   statusIndicator: BoxSnapshot | null;
+  actions: ActionsSnapshot | null;
+  metadataText: string;
+  metadataOverflowing: boolean;
+}
+
+interface ActionsSnapshot {
+  mobileAttribute: string | null;
+  position: string;
+  restingOpacity: string;
+  restingPointerEvents: string;
+  focusedOpacity: string;
+  focusedPointerEvents: string;
+  focusedWidth: number;
 }
 
 interface PhoneSidebarSnapshot {
@@ -530,7 +549,34 @@ const measureSection = (section) => {
     const prLabelEl = prChipEl ? (prChipEl.firstElementChild || prChipEl) : null;
     const statusSlotEl = row.querySelector('[data-sidebar-status-slot]');
     const statusWrapperEl = statusSlotEl ? statusSlotEl.parentElement : null;
+    const actionsEl = row.querySelector('[data-sidebar-thread-trailing] .bb-sidebar-hover-actions');
+    let actions = null;
+    if (actionsEl) {
+      const resting = getComputedStyle(actionsEl);
+      const restingOpacity = resting.opacity;
+      const restingPointerEvents = resting.pointerEvents;
+      const focusable = actionsEl.querySelector('button');
+      focusable.focus();
+      const focused = getComputedStyle(actionsEl);
+      actions = {
+        mobileAttribute: actionsEl.getAttribute('data-sidebar-hover-actions-mobile'),
+        position: resting.position,
+        restingOpacity,
+        restingPointerEvents,
+        focusedOpacity: focused.opacity,
+        focusedPointerEvents: focused.pointerEvents,
+        focusedWidth: box(actionsEl).width,
+      };
+      focusable.blur();
+    }
+    const contextEl = row.querySelector('[data-sidebar-thread-context]');
+    const metadataOverflowing = contextEl
+      ? [contextEl, ...contextEl.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1)
+      : false;
     return {
+      actions,
+      metadataText: contextEl ? contextEl.textContent : '',
+      metadataOverflowing,
       row: box(row),
       leadingWidth: leading ? box(leading).width : 0,
       titleLeft: box(title).left,
@@ -580,6 +626,7 @@ async function measurePhoneSidebarSnapshots(
   snapshots: Record<string, string>,
   sidebarWidth: number,
   pointerMode: TestPointerMode = "coarse",
+  viewportWidth = 390,
 ): Promise<Record<string, PhoneSidebarSnapshot>> {
   const dir = await mkdtemp(join(tmpdir(), "bb-phone-cls-"));
   try {
@@ -621,7 +668,7 @@ ${sections}
       "--no-first-run",
       "--hide-scrollbars",
       BLINK_POINTER_SETTINGS[pointerMode],
-      "--window-size=390,844",
+      `--window-size=${viewportWidth},844`,
       "--virtual-time-budget=2000",
       "--dump-dom",
       `file://${page}`,
@@ -644,6 +691,80 @@ ${sections}
 describe.skipIf(
   pluginCss === null || (chromiumPath === null && !process.env.CI),
 )("phone home sidebar reserved geometry in Chromium 390x844", () => {
+  it.each([335, 390])(
+    "gives the title most of the row, hides row actions until focus, and keeps metadata whole at %spx drawer width",
+    async (sidebarWidth) => {
+      stubPointerMatchMedia("coarse");
+      const { slot, deferredPr } = await renderPhoneHomeSidebar({
+        providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+      });
+      await act(async () => {
+        realizeObservedWindowedItems();
+      });
+      await act(async () => {
+        realizeObservedWindowedItems();
+      });
+      await act(async () => {
+        deferredPr.resolveAll();
+      });
+      await waitFor(() => {
+        expect(
+          slot.container.querySelectorAll("[data-sidebar-thread-pull-request]"),
+        ).toHaveLength(2);
+      });
+
+      const measured = await measurePhoneSidebarSnapshots(
+        { phone: slot.container.innerHTML },
+        sidebarWidth,
+        "coarse",
+      );
+      const phone = measured.phone!;
+      for (const row of [phone.pallium!, phone.seahaven!]) {
+        expect(row.titleWidth / row.row.width).toBeGreaterThanOrEqual(0.55);
+        expect(row.actions).not.toBeNull();
+        expect(row.actions!.mobileAttribute).toBeNull();
+        expect(row.actions!.restingOpacity).toBe("0");
+        expect(row.actions!.restingPointerEvents).toBe("none");
+        expect(row.actions!.focusedOpacity).toBe("1");
+        expect(row.actions!.focusedPointerEvents).toBe("auto");
+        expect(row.actions!.focusedWidth).toBeGreaterThanOrEqual(44);
+        expect(row.metadataOverflowing).toBe(false);
+        expect(row.metadataText).not.toContain("…");
+        expect(row.metadataText).not.toMatch(/feat\/|fix\//);
+      }
+    },
+    40_000,
+  );
+
+  it("keeps 1440px fine-pointer rows on the md:static hover-reveal actions with the mobile-always attribute", async () => {
+    stubPointerMatchMedia("fine");
+    const { slot } = await renderPhoneHomeSidebar({
+      providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+      isCompactViewport: false,
+    });
+    await act(async () => {
+      realizeObservedWindowedItems();
+    });
+    await act(async () => {
+      realizeObservedWindowedItems();
+    });
+    const measured = await measurePhoneSidebarSnapshots(
+      { desktop: slot.container.innerHTML },
+      360,
+      "fine",
+      1440,
+    );
+    const desktop = measured.desktop!;
+    for (const row of [desktop.pallium!, desktop.seahaven!]) {
+      expect(row.actions).not.toBeNull();
+      expect(row.actions!.mobileAttribute).toBe("always");
+      expect(row.actions!.position).toBe("static");
+      expect(row.actions!.restingOpacity).toBe("0");
+      expect(row.statusSlotWidth).not.toBe(72);
+      expect(row.statusSlotWidth).not.toBe(84);
+    }
+  }, 40_000);
+
   it.each([258, 320, 390])(
     "keeps row height, section position, icon slot, and status-slot width unchanged across late arrivals and wide PR chips at %spx sidebar width",
     async (sidebarWidth) => {
@@ -798,13 +919,13 @@ describe.skipIf(
         beforeLateData.pallium!.titleLeft,
       );
 
-      expect(beforeLateData.pallium!.statusSlotWidth).toBe(84);
-      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(84);
-      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(84);
-      expect(afterWidePr.pallium!.statusSlotWidth).toBe(84);
-      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(84);
+      expect(beforeLateData.pallium!.statusSlotWidth).toBe(72);
+      expect(afterPrOnly.pallium!.statusSlotWidth).toBe(72);
+      expect(afterIconsAndPr.pallium!.statusSlotWidth).toBe(72);
+      expect(afterWidePr.pallium!.statusSlotWidth).toBe(72);
+      expect(afterIconsAndPr.seahaven!.statusSlotWidth).toBe(72);
 
-      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(121);
+      expect(beforeLateData.pallium!.trailingWidth).toBeGreaterThanOrEqual(72);
       expect(afterIconsAndPr.pallium!.trailingWidth).toBe(
         beforeLateData.pallium!.trailingWidth,
       );
@@ -896,4 +1017,232 @@ describe.skipIf(
     },
     40_000,
   );
+});
+
+const TOUCH_PAGE_SCRIPT = `
+window.__clicks = [];
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  const link = target.closest("a[href]");
+  window.__clicks.push({
+    tag: target.tagName,
+    label: target.closest("[aria-label]")?.getAttribute("aria-label") ?? null,
+    inActions: target.closest(".bb-sidebar-hover-actions") !== null,
+    link: link !== null,
+    toggle: target.closest("[aria-hidden='true'][tabindex='-1']") !== null,
+  });
+  if (link !== null) event.preventDefault();
+}, true);
+`;
+
+interface TouchClick {
+  tag: string;
+  label: string | null;
+  inActions: boolean;
+  link: boolean;
+  toggle: boolean;
+}
+
+async function buildTouchPageHtml(html: string): Promise<string> {
+  const themeCss = await readFile(
+    join(process.cwd(), "../../apps/app/src/components/ui/theme.css"),
+    "utf8",
+  );
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+@layer theme, base, components, utilities;
+:root{--bb-sidebar-row-height:1.75rem;--bb-sidebar-row-height-coarse:2.5rem;--sidebar:#fafafa;--sidebar-accent:#e4e4e7;--timeline-accent:#2563eb}
+*,::before,::after{box-sizing:border-box}
+body{margin:0}
+[data-thread-status-glyph]{display:inline-block;width:16px;height:16px}
+${pluginCss ?? ""}
+${themeCss}
+</style></head><body><div data-bb-plugin-root style="width:335px">${withHostThreadTitleMarkup(html)}</div></body></html>`;
+}
+
+const SECTION_CONTROL_LABELS = [
+  "New thread in Nested work section",
+  "Nested work section actions",
+];
+
+const CENTER_OF = (selector: string) => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+})()`;
+
+async function renderRealizedPhoneHomeHtml(): Promise<string> {
+  stubPointerMatchMedia("coarse");
+  const { slot, deferredPr } = await renderPhoneHomeSidebar({
+    providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+  });
+  await act(async () => {
+    realizeObservedWindowedItems();
+  });
+  await act(async () => {
+    realizeObservedWindowedItems();
+  });
+  await act(async () => {
+    deferredPr.resolveAll();
+  });
+  await waitFor(() => {
+    expect(
+      slot.container.querySelectorAll("[data-sidebar-thread-pull-request]"),
+    ).toHaveLength(2);
+  });
+  return slot.container.innerHTML;
+}
+
+async function renderPhoneSectionRowHtml(): Promise<string> {
+  stubPointerMatchMedia("coarse");
+  const slot = await act(async () =>
+    renderSlot(
+      {
+        component: (props: Parameters<typeof SidebarSectionRow>[0]) => (
+          <CompactViewportOverrideProvider isCompactViewport>
+            <TooltipProvider>
+              <SidebarSectionRow {...props} />
+            </TooltipProvider>
+          </CompactViewportOverrideProvider>
+        ),
+      },
+      {
+        name: "Nested work",
+        label: "Nested work",
+        sectionId: "section:nested",
+        depth: 1,
+        collapsedThreads: [],
+        isCollapsed: false,
+        onToggleCollapsed: vi.fn(),
+        onCreateThread: vi.fn(),
+        onRename: vi.fn(),
+        onRemove: vi.fn(),
+      },
+      { sidebarRowStatuses: {} },
+    ),
+  );
+  return slot.container.innerHTML;
+}
+
+describe.skipIf(
+  pluginCss === null || (chromiumPath === null && !process.env.CI),
+)("phone drawer row actions with real touch and keyboard input in Chromium 390px", () => {
+  it("lands a real touch tap on the thread-row actions trigger instead of the row link, and keeps keyboard access", async () => {
+    const html = await buildTouchPageHtml(await renderRealizedPhoneHomeHtml());
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.coarse,
+        windowWidth: 390,
+      },
+      async (page) => {
+        await page.evaluate<void>(TOUCH_PAGE_SCRIPT);
+        const rowSelector =
+          '[data-sidebar-thread-id="thr_pallium"]';
+        const triggerSelector =
+          '[data-sidebar-rename-row]:has([data-sidebar-thread-id="thr_pallium"]) [data-thread-actions-trigger]';
+        const point = await page.evaluate<{ x: number; y: number }>(
+          CENTER_OF(triggerSelector),
+        );
+        await page.tap(point.x, point.y);
+        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(taps).toHaveLength(1);
+        expect(taps[0]?.inActions).toBe(true);
+        expect(taps[0]?.link).toBe(false);
+        expect(taps[0]?.label).toBe("Thread actions");
+
+        await page.evaluate<void>(
+          `window.__clicks.length = 0; document.querySelector(${JSON.stringify(rowSelector)}).focus();`,
+        );
+        let reached = false;
+        for (let presses = 0; presses < 8 && !reached; presses++) {
+          await page.key("Tab");
+          reached = await page.evaluate<boolean>(
+            'document.activeElement?.matches("[data-thread-actions-trigger]") === true',
+          );
+        }
+        expect(reached).toBe(true);
+        expect(
+          await page.evaluate<string>(
+            'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+          ),
+        ).toBe("1");
+        await page.key("Enter");
+        await page.key(" ");
+        const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(keyed).toHaveLength(2);
+        for (const click of keyed) {
+          expect(click.label).toBe("Thread actions");
+          expect(click.link).toBe(false);
+        }
+      },
+    );
+  }, 60_000);
+
+  it("lands real touch taps on the section-row + and … controls instead of the row toggle, and keeps keyboard access", async () => {
+    const html = await buildTouchPageHtml(await renderPhoneSectionRowHtml());
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.coarse,
+        windowWidth: 390,
+      },
+      async (page) => {
+        await page.evaluate<void>(TOUCH_PAGE_SCRIPT);
+        const controls = await page.evaluate<
+          { label: string; x: number; y: number }[]
+        >(`[...document.querySelectorAll(".bb-sidebar-hover-actions button")].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { label: el.getAttribute("aria-label") ?? el.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })`);
+        expect(controls.map((control) => control.label)).toEqual(
+          SECTION_CONTROL_LABELS,
+        );
+        expect(controls[0]?.x).not.toBe(controls[1]?.x);
+        for (const control of controls) {
+          await page.tap(control.x, control.y);
+        }
+        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(taps.map((click) => click.label)).toEqual(
+          SECTION_CONTROL_LABELS,
+        );
+        for (const click of taps) {
+          expect(click.inActions).toBe(true);
+          expect(click.toggle).toBe(false);
+        }
+
+        await page.evaluate<void>(
+          'document.querySelector("button[aria-label^=\'Collapse\']").focus();',
+        );
+        for (const expectedLabel of SECTION_CONTROL_LABELS) {
+          await page.evaluate<void>("window.__clicks.length = 0");
+          let reached = false;
+          for (let presses = 0; presses < 8 && !reached; presses++) {
+            await page.key("Tab");
+            reached = await page.evaluate<boolean>(
+              `document.activeElement?.getAttribute("aria-label") === ${JSON.stringify(expectedLabel)}`,
+            );
+          }
+          expect(reached).toBe(true);
+          expect(
+            await page.evaluate<string>(
+              'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+            ),
+          ).toBe("1");
+          await page.key("Enter");
+          await page.key(" ");
+          const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+          expect(keyed.map((click) => click.label)).toEqual([
+            expectedLabel,
+            expectedLabel,
+          ]);
+          for (const click of keyed) {
+            expect(click.inActions).toBe(true);
+            expect(click.toggle).toBe(false);
+          }
+        }
+      },
+    );
+  }, 60_000);
 });

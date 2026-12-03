@@ -64,7 +64,11 @@ import {
   sidebarShowRowMetadataAtom,
   THREAD_ROW_METADATA_EXPERIMENT,
 } from "../preferences/atoms.js";
-import { SidebarProjectNamesContext } from "../model/use-sidebar-data.js";
+import {
+  getDuplicateTitleThreadIds,
+  SidebarDuplicateTitleThreadIdsContext,
+  SidebarProjectNamesContext,
+} from "../model/use-sidebar-data.js";
 import {
   StickyRowStateReportProvider,
   type StickyRowStateReporter,
@@ -199,6 +203,9 @@ function ThreadRowHarness({
       <SidebarProjectNamesContext.Provider
         value={new Map(projects.map((project) => [project.id, project.name]))}
       >
+      <SidebarDuplicateTitleThreadIdsContext.Provider
+        value={getDuplicateTitleThreadIds([thread, ...siblings])}
+      >
         <SidebarProvidersContext.Provider value={providers}>
           <TooltipProvider>
             <SidebarDraftPresenceSync />
@@ -241,6 +248,7 @@ function ThreadRowHarness({
             </ThreadRowNavigationProvider>
           </TooltipProvider>
         </SidebarProvidersContext.Provider>
+      </SidebarDuplicateTitleThreadIdsContext.Provider>
       </SidebarProjectNamesContext.Provider>
     </SidebarRowMetadataExperiment>
   );
@@ -1509,13 +1517,11 @@ describe("ThreadRow", () => {
       expect(
         menu.closest(".bb-sidebar-hover-actions")?.classList,
       ).not.toContain("absolute");
-      if (isCompactViewport) {
-        expect(
-          menu
-            .closest("[data-sidebar-hover-actions-mobile]")
-            ?.getAttribute("data-sidebar-hover-actions-mobile"),
-        ).toBe("always");
-      }
+      expect(
+        menu
+          .closest(".bb-sidebar-hover-actions")
+          ?.getAttribute("data-sidebar-hover-actions-mobile"),
+      ).toBe(isCompactViewport ? null : "always");
     },
   );
 

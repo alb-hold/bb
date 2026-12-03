@@ -81,7 +81,10 @@ import { observeSharedResize } from "@/lib/shared-resize-observer";
 import { useThreadListPullRequest } from "./pull-request-query.js";
 import { useThreadsHaveDraft } from "../list/sidebarDraftPresence.js";
 import { useAutomationWokeAt } from "../model/automation-woke.js";
-import { useSidebarProjectName } from "../model/use-sidebar-data.js";
+import {
+  useHasDuplicateTitle,
+  useSidebarProjectName,
+} from "../model/use-sidebar-data.js";
 import {
   sidebarShowProviderIconsAtom,
   sidebarShowRowMetadataAtom,
@@ -260,6 +263,9 @@ export const REORDER_PLACEMENT_CLASS: Record<SidebarReorderPlacement, string> =
 
 const HOVER_CAPABLE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:inset-y-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
+
+const PHONE_ROW_ACTIONS_REVEAL_CLASS =
+  "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:z-30 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:group-focus-within/thread-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/thread-row:opacity-100! max-md:pointer-coarse:group-active/thread-row:pointer-events-auto! max-md:pointer-coarse:group-active/thread-row:opacity-100!";
 
 const ROW_STATE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:top-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
@@ -843,6 +849,8 @@ function ThreadRowComponent({
   const phoneBranch = isCompactViewport
     ? (thread.environment?.branchName ?? null)
     : null;
+  const hasDuplicateTitle = useHasDuplicateTitle(thread.id);
+  const visiblePhoneBranch = hasDuplicateTitle ? phoneBranch : null;
   const linkIdentity = isCompactViewport
     ? [labelTitle, projectName, phoneBranch].filter(Boolean).join(" · ")
     : labelTitle;
@@ -1149,7 +1157,7 @@ function ThreadRowComponent({
                   data-sidebar-thread-context=""
                   className={cn(
                     "flex min-w-0 items-center gap-1 truncate text-xs font-normal leading-4 [&_span]:leading-4 [&_time]:leading-4 text-muted-foreground md:text-sm md:leading-4 md:[&_span]:leading-4 md:[&_time]:leading-4 md:text-sidebar-metadata-foreground [&_time]:text-xs md:[&_time]:text-sm [&_time]:text-inherit max-md:[&_[data-thread-row-project]]:shrink",
-                    phoneBranch !== null &&
+                    visiblePhoneBranch !== null &&
                       "max-md:[&>[data-thread-context-metadata]]:flex-initial max-md:[&>[data-thread-context-metadata]]:max-w-[55%]",
                     thread.experimental_nativeTerminal &&
                       "[&>[role=img]]:text-foreground [&>[role=img]_svg]:stroke-[2]",
@@ -1159,12 +1167,12 @@ function ThreadRowComponent({
                     project={showProjectName ? projectName ?? null : null}
                     age={<InfoRowTime timestamp={thread.updatedAt} />}
                   />
-                  {phoneBranch !== null ? (
+                  {visiblePhoneBranch !== null ? (
                     <>
                       <span aria-hidden="true" className="shrink-0 md:hidden">
                         {"·"}
                       </span>
-                      <PhoneBranchLabel branch={phoneBranch} />
+                      <PhoneBranchLabel branch={visiblePhoneBranch} />
                     </>
                   ) : null}
                 </span>
@@ -1240,7 +1248,7 @@ function ThreadRowComponent({
             SIDEBAR_HOVER_ACTIONS_FADE_CLASS,
             "flex min-w-0 shrink-0 items-center gap-0.5 md:opacity-100! [@media(hover:none)]:opacity-100!",
             thread.archivedAt === null &&
-              "max-md:w-21 max-md:justify-end max-md:overflow-hidden",
+              "max-md:w-18 max-md:justify-end max-md:overflow-hidden",
           )}
         >
           <SidebarThreadPullRequestChip thread={thread} />
@@ -1334,12 +1342,15 @@ function ThreadRowComponent({
           <div
             data-sidebar-hover-actions-open={isActionsOpen ? "true" : undefined}
             data-sidebar-hover-actions-mobile={
-              SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
+              isCompactViewport
+                ? undefined
+                : SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
             }
             className={cn(
               SIDEBAR_HOVER_ACTIONS_CLASS,
               "flex shrink-0 items-center justify-end gap-1",
               rowActionsOverlayClass,
+              PHONE_ROW_ACTIONS_REVEAL_CLASS,
             "md:static! md:inset-auto! md:w-0 md:overflow-hidden md:group-hover/thread-row:w-auto md:group-has-[:focus-visible]/thread-row:w-auto md:data-[sidebar-hover-actions-open=true]:w-auto",
               isEditing && "invisible pointer-events-none",
             )}

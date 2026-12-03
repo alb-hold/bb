@@ -136,6 +136,8 @@ import { useReadStatusGrouping } from "./useReadStatusGrouping.js";
 import { haveSameOrder } from "../model/stored-order.js";
 import {
   SidebarProjectNamesContext,
+  SidebarDuplicateTitleThreadIdsContext,
+  getDuplicateTitleThreadIds,
   useSidebarData,
   useSidebarMachineHosts,
   type SidebarProject,
@@ -1516,6 +1518,10 @@ function ProjectListComponent({
     () => projects.flatMap((project) => project.threads),
     [projects],
   );
+  const duplicateTitleThreadIds = useMemo(
+    () => getDuplicateTitleThreadIds(threads),
+    [threads],
+  );
   const preferencesReady = usePreferencesReady();
   const threadListStatus = toThreadListStatus(status);
   const selectedThreadId = activeThreadId ?? undefined;
@@ -2134,6 +2140,9 @@ function ProjectListComponent({
   );
   return (
     <SidebarProjectNamesContext.Provider value={projectNamesById}>
+      <SidebarDuplicateTitleThreadIdsContext.Provider
+        value={duplicateTitleThreadIds}
+      >
       <SidebarProvidersLoadingContext.Provider
         value={providersStatus === "loading"}
       >
@@ -2145,6 +2154,7 @@ function ProjectListComponent({
           </SidebarActivePagesOverviewContext.Provider>
         </SidebarProvidersContext.Provider>
       </SidebarProvidersLoadingContext.Provider>
+      </SidebarDuplicateTitleThreadIdsContext.Provider>
     </SidebarProjectNamesContext.Provider>
   );
 }
