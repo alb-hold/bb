@@ -1929,14 +1929,9 @@ describe("core environment orchestration", () => {
             const current = getEnvironment(harness.db, id);
             expect(current?.teardownStatus).not.toBe("running");
           }, { timeout: 30_000, interval: 100 });
-          const current = getEnvironment(harness.db, id);
-          outcome = {
-            ok: false,
-            error: {
-              code: current?.teardownStatus === "failed" ? "teardown_failed" : current?.teardownStatus,
-              message: current?.teardownMessage,
-            },
-          };
+          const settledResult = await cleanup(...flags);
+          expect(settledResult.code).toBe(1);
+          outcome = JSON.parse(settledResult.stdout);
         }
         expect(outcome).toMatchObject({
           ok: false,
