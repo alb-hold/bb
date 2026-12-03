@@ -21,7 +21,7 @@ import {
 const roots: string[] = [];
 const processes: ChildProcess[] = [];
 const originalTmpdir = process.env.TMPDIR;
-const systemTmpdir = "/tmp";
+const systemTmpdir = "/var/tmp";
 const noServerWorkspaces = { protectedPaths: [] };
 
 function context(
