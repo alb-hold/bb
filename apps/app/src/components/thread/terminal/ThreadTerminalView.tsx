@@ -980,18 +980,22 @@ function findRedrawnSpinnerStatuses(
 function dropStaleInterruptLines(
   frame: string,
   redrawnStatuses: ReadonlySet<string>,
+  erasedRows: ReadonlySet<number>,
 ): string {
   return frame
     .split("\r\n")
-    .filter((line) => {
+    .filter((line, row) => {
       const match = SPINNER_LINE.exec(line);
       return (
         match === null ||
+        !erasedRows.has(row) ||
         !redrawnStatuses.has(spinnerStatusKey(match[1] ?? "", match[2] ?? ""))
       );
     })
     .join("\r\n");
 }
+
+const ERASED_ROW_MARKER_PRUNE_AT = 512;
 
 export async function writeRetainedTerminalOutput({
   retainNativeOutput = false,
@@ -1016,6 +1020,34 @@ export async function writeRetainedTerminalOutput({
   const redrawnSpinnerStatuses = retainNativeOutput
     ? findRedrawnSpinnerStatuses(chunks)
     : new Set<string>();
+  let erasedMarkers: IMarker[] = [];
+  const erasedRows = (): Set<number> =>
+    new Set(
+      erasedMarkers.flatMap((marker) => (marker.isDisposed ? [] : [marker.line])),
+    );
+  const pruneErasedMarkers = () => {
+    const seen = new Set<number>();
+    erasedMarkers = erasedMarkers.filter((marker) => {
+      if (marker.isDisposed) return false;
+      if (seen.has(marker.line)) {
+        marker.dispose();
+        return false;
+      }
+      seen.add(marker.line);
+      return true;
+    });
+  };
+  const eraseLineTracker = retainNativeOutput
+    ? terminal.parser.registerCsiHandler({ final: "K" }, () => {
+        if (terminal.buffer.active.type === "alternate") {
+          const marker = terminal.registerMarker(0);
+          if (marker) erasedMarkers.push(marker);
+          if (erasedMarkers.length >= ERASED_ROW_MARKER_PRUNE_AT)
+            pruneErasedMarkers();
+        }
+        return false;
+      })
+    : null;
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
       { length: buffer.length },
@@ -1025,6 +1057,7 @@ export async function writeRetainedTerminalOutput({
     return lines.join("\r\n");
   };
   let alternateFrame: string | null = null;
+  let alternateErasedRows = new Set<number>();
   const alternateExit = retainNativeOutput
     ? terminal.parser.registerCsiHandler(
         { prefix: "?", final: "l" },
@@ -1033,7 +1066,10 @@ export async function writeRetainedTerminalOutput({
             terminal.buffer.active.type === "alternate" &&
             params.some((mode) => mode === 47 || mode === 1047 || mode === 1049)
           )
+          {
             alternateFrame = readBuffer();
+            alternateErasedRows = erasedRows();
+          }
           return false;
         },
       )
@@ -1056,12 +1092,14 @@ export async function writeRetainedTerminalOutput({
     writeChunk(0);
   });
   alternateExit?.dispose();
+  eraseLineTracker?.dispose();
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
     keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
     const frame = dropStaleInterruptLines(
       readBuffer(terminal.buffer.alternate),
       redrawnSpinnerStatuses,
+      erasedRows(),
     );
     const combinedLines =
       terminal.buffer.normal.length + terminal.buffer.alternate.length + 4;
@@ -1081,7 +1119,11 @@ export async function writeRetainedTerminalOutput({
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
     keptAlternateFrame = true;
-    const exitedFrame = dropStaleInterruptLines(alternateFrame, redrawnSpinnerStatuses);
+    const exitedFrame = dropStaleInterruptLines(
+      alternateFrame,
+      redrawnSpinnerStatuses,
+      alternateErasedRows,
+    );
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>

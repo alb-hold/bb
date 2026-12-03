@@ -3368,6 +3368,29 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it("keeps a legitimate row whose text equals a redrawn status and removes only the redrawn row", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nmiddle\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${legit}\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === legit)).toHaveLength(1);
+    expect(lines).toContain("middle");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
