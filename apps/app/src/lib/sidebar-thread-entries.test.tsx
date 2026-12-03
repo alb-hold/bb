@@ -245,6 +245,8 @@ describe("sidebar thread entries", () => {
       title: "Server",
     });
     expect(getThread).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId(id).textContent).toBe("Server");
+    await waitFor(() =>
+      expect(screen.getByTestId(id).textContent).toBe("Server"),
+    );
   });
 });
