@@ -22,15 +22,36 @@ import { tmpdir } from "node:os";
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnLoggedProcess } from "../src/logged-process.js";
+import { spawnLoggedProcess as spawnLoggedProcessUntracked } from "../src/logged-process.js";
+import type { LoggedChildProcess } from "../src/logged-process.js";
 
 const scratchDirs: string[] = [];
+const scratchWriters: LoggedChildProcess[] = [];
 
-afterEach(() => {
+function spawnLoggedProcess(args: Parameters<typeof spawnLoggedProcessUntracked>[0]): LoggedChildProcess {
+  const child = spawnLoggedProcessUntracked(args);
+  scratchWriters.push(child);
+  return child;
+}
+
+async function cleanupScratch(): Promise<void> {
+  await Promise.all(scratchWriters.splice(0).map((child) => child.writerExit));
   for (const dir of scratchDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}
+
+async function releaseThenRemove(
+  child: Pick<LoggedChildProcess, "writerExit">,
+  releasePath: string,
+  dirs: string[],
+): Promise<void> {
+  if (!existsSync(releasePath)) writeFileSync(releasePath, "release");
+  await child.writerExit;
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
+
+afterEach(cleanupScratch);
 
 function scratchDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "bb-logged-process-"));
@@ -232,6 +253,98 @@ function identityFromActivePath(activePath: string): {
 }
 
 describe("spawnLoggedProcess", () => {
+  it("keeps the release sentinel until the writer exit promise settles", async () => {
+    const releaseDir = mkdtempSync(join(tmpdir(), "bb-release-order-"));
+    const releasePath = join(releaseDir, "release");
+    let observedRelease = false;
+    const writerExit = new Promise<void>((resolvePromise) => {
+      setTimeout(() => {
+        observedRelease = existsSync(releasePath);
+        resolvePromise();
+      }, 20);
+    });
+
+    await releaseThenRemove({ writerExit }, releasePath, [releaseDir]);
+
+    expect(observedRelease).toBe(true);
+    expect(existsSync(releaseDir)).toBe(false);
+  });
+
+  it("waits for stdio finalization before scratch cleanup", async () => {
+    const logDir = scratchDir();
+    const completionDir = scratchDir();
+    const releaseDir = scratchDir();
+    const enteredPath = join(logDir, "finalization-entered");
+    const completionPath = join(completionDir, "writer-finished");
+    scratchDirs.splice(scratchDirs.indexOf(completionDir), 1);
+    const releasePath = join(releaseDir, "release");
+    scratchDirs.splice(scratchDirs.indexOf(releaseDir), 1);
+    const child = spawnLoggedProcess({
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('finalize race\\n')"],
+      env: process.env,
+      logDir,
+      logName: "server",
+      testWriterBarrier: {
+        finalizationEnteredPath: enteredPath,
+        finalizationReleasePath: releasePath,
+        completionPath,
+      },
+    });
+    try {
+      expect(await waitForExit(child)).toBe(0);
+      await expect.poll(() => existsSync(enteredPath)).toBe(true);
+      const cleanup = cleanupScratch();
+      writeFileSync(releasePath, "release");
+      await cleanup;
+      expect(existsSync(completionPath)).toBe(true);
+      expect(child.writerProcess.exitCode).toBe(0);
+    } finally {
+      await releaseThenRemove(child, releasePath, [releaseDir, completionDir]);
+    }
+  });
+
+  it("releases a held writer when a barrier assertion fails", async () => {
+    const logDir = scratchDir();
+    const releaseDir = scratchDir();
+    const releasePath = join(releaseDir, "release");
+    const enteredPath = join(logDir, "finalization-entered");
+    const child = spawnLoggedProcess({
+      command: process.execPath,
+      args: ["-e", "process.stdout.write('failure cleanup\\n')"],
+      env: process.env,
+      logDir,
+      logName: "server",
+      testWriterBarrier: {
+        finalizationEnteredPath: enteredPath,
+        finalizationReleasePath: releasePath,
+      },
+    });
+
+    const run = async () => {
+      try {
+        await expect.poll(() => existsSync(enteredPath)).toBe(true);
+        throw new Error("forced");
+      } finally {
+        await releaseThenRemove(child, releasePath, [releaseDir]);
+      }
+    };
+    await expect(run()).rejects.toThrow("forced");
+
+    const cleanup = cleanupScratch();
+    let raceTimer: ReturnType<typeof setTimeout> | undefined;
+    const cleanupRace = await Promise.race([
+      cleanup.then(() => "cleaned" as const),
+      new Promise<"timeout">((resolvePromise) => {
+        raceTimer = setTimeout(() => resolvePromise("timeout"), 5_000);
+      }),
+    ]);
+    if (raceTimer !== undefined) clearTimeout(raceTimer);
+    expect(cleanupRace).toBe("cleaned");
+    expect(existsSync(logDir)).toBe(false);
+    expect(existsSync(releaseDir)).toBe(false);
+  });
+
   it.skipIf(process.platform === "win32")(
     "keeps a live segment when its endpoint directory has unsafe permissions",
     async () => {
