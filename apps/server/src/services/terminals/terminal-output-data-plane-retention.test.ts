@@ -595,6 +595,8 @@ async function retainReplayAcrossLifecycleTransition(args: {
 }
 
 describe("terminal output retained from the data plane", () => {
+  const unansweredAttachTimeoutMs = 40;
+  const attachTimeoutBoundFactor = 3;
   it("evicts cold maintained screens while terminal reads still replay the stored output", async () => {
     const fixture = await setup({ threadless: true });
     const terminalIds = [fixture.terminal.id];
@@ -1893,8 +1895,8 @@ describe("terminal output retained from the data plane", () => {
     }
   }, 15_000);
 
-  it("fails an unanswered lifecycle attach within the three-times timeout bound", async () => {
-    const fixture = await setup({ attachTimeoutMs: 40 });
+  it("fails an unanswered lifecycle attach when its timeout expires", async () => {
+    const fixture = await setup({ attachTimeoutMs: unansweredAttachTimeoutMs });
     const replayInfo = vi.spyOn(fixture.harness.deps.logger, "info");
     const attachSocket = new FakeSocket();
     const send = vi.spyOn(attachSocket, "send");
@@ -1903,6 +1905,7 @@ describe("terminal output retained from the data plane", () => {
       close() {},
       send() {},
     });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       fixture.terminalSessions.attachBrowserTerminal({
         outputAcks: false,
@@ -1911,13 +1914,13 @@ describe("terminal output retained from the data plane", () => {
         sinceSeq: 0,
         terminalId: fixture.terminal.id,
       });
-      await new Promise<void>((resolve) => {
-        const poll = () => {
-          if (attachSocket.sent.length > 0) resolve();
-          else setTimeout(poll, 1);
-        };
-        poll();
-      });
+      await vi.advanceTimersByTimeAsync(unansweredAttachTimeoutMs - 1);
+      expect(attachSocket.sent).toHaveLength(0);
+      expect(close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(
+        unansweredAttachTimeoutMs * attachTimeoutBoundFactor -
+          (unansweredAttachTimeoutMs - 1),
+      );
       expect(attachSocket.sent.map((data) => JSON.parse(data))).toContainEqual(
         expect.objectContaining({
           type: "error",
@@ -1937,6 +1940,7 @@ describe("terminal output retained from the data plane", () => {
         "Terminal replay attributed",
       ]);
     } finally {
+      vi.useRealTimers();
       replayInfo.mockRestore();
       send.mockRestore();
       close.mockRestore();
