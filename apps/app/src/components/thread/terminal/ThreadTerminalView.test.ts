@@ -3704,6 +3704,30 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it.each([
+    ["ESC CSI", "\x1b[?1049l\x1b[?1049h"],
+    ["8-bit CSI", "\u009b?1049l\u009b?1049h"],
+  ])("keeps a same-label, same-position status on a replaced alternate buffer (%s switch)", async (_name, switchBuffers) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r${switchBuffers}✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({

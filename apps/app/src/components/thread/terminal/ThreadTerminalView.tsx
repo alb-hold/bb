@@ -1057,6 +1057,12 @@ export async function writeRetainedTerminalOutput({
   type StatusPosition = { x: number; y: number };
   const lastStartByLabel = new Map<string, StatusPosition>();
   let statusStart: StatusPosition | null = null;
+  const bufferSwitch = retainNativeOutput
+    ? terminal.buffer.onBufferChange(() => {
+        lastStartByLabel.clear();
+        statusStart = null;
+      })
+    : null;
   const startsWhereThePreviousStatusStarted = (
     label: string,
   ): StatusPosition | null => {
@@ -1151,6 +1157,7 @@ export async function writeRetainedTerminalOutput({
     writeChunk(0);
   });
   alternateExit?.dispose();
+  bufferSwitch?.dispose();
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
     keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
