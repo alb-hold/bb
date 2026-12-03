@@ -948,7 +948,10 @@ type SpinnerRedrawEvent = { startByte: number; endByte: number; span: string };
 const SPINNER_SGR = /\u001b\[[0-9;:]*m/g;
 
 function spanWrittenOnlyByStatus(span: string): boolean {
-  return !/[\u0000-\u001f\u007f]/.test(span.replace(SPINNER_SGR, ""));
+  const text = new TextDecoder().decode(
+    Uint8Array.from(span, (char) => char.charCodeAt(0)),
+  );
+  return !/[\u0000-\u001f\u007f-\u009f]/.test(text.replace(SPINNER_SGR, ""));
 }
 
 const SPINNER_GLYPHS = "·✢✳✶✻✽*";

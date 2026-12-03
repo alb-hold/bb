@@ -3628,6 +3628,52 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it.each([
+    ["8-bit CSI \u009b1C", "\u009b1C"],
+    ["NEL \u0085", "\u0085"],
+  ])("keeps the sentinel and the status when a C1 control (%s) sits inside the matched status", async (_name, c1) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H\x1b[7C#\x1b[H✶ Index${c1}ing… (3s · esc to interrupt)\r✻ Index${c1}ing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).toContain("#");
+    expect(text).toContain("(4s");
+    terminal.dispose();
+  });
+
+  it("still removes a plain glyph redraw whose UTF-8 bytes include 0x80-0x9f", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    expect(text).not.toContain("Indexing");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
