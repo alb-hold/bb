@@ -111,7 +111,7 @@ export interface AccountPoolPluginOptions {
   threadSweepLookupTimeoutMs?: number;
   threadSweepIntervalMs?: number;
   threadSweepRetryMs?: number;
-  onStartupSweep?: (sweep: Promise<boolean>) => void;
+  onStartupSweep?: (sweep: Promise<boolean>) => void | PromiseLike<void>;
   maxAffinityBindings?: number;
   disposeTimeoutMs?: number;
   importCredentials?: () => Promise<ImportedClaudeCredentials>;
@@ -1496,7 +1496,10 @@ export function createAccountPoolPlugin(
       start: async (signal) => {
         const startupSweep = sweepThreadCredentialsOnce(signal);
         try {
-          options.onStartupSweep?.(startupSweep);
+          const result = options.onStartupSweep?.(startupSweep);
+          if (result !== undefined && typeof result.then === "function") {
+            void Promise.resolve(result).catch(() => {});
+          }
         } catch {}
         const startupComplete = await startupSweep;
         await Promise.all([

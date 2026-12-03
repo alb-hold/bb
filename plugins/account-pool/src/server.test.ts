@@ -14949,6 +14949,26 @@ describe("Account Pool credential scoping", () => {
     expect(await statusOf(host, gone, "/v1/messages")).toBe(401);
   });
 
+  it("accepts requests without an unhandled rejection when the startup sweep observer rejects asynchronously", async () => {
+    const unhandledRejection = vi.fn();
+    process.on("unhandledRejection", unhandledRejection);
+    cleanups.push(async () => {
+      process.off("unhandledRejection", unhandledRejection);
+    });
+    let startupSweep: Promise<boolean> = Promise.resolve(false);
+    const fixture = await scopedFixture({
+      onStartupSweep: async (sweep) => {
+        startupSweep = sweep;
+        throw new Error("Async observer failure must not interrupt startup");
+      },
+    });
+    expect(await startupSweep).toBe(true);
+    await yieldToIo();
+    expect(unhandledRejection).not.toHaveBeenCalled();
+    const token = await claudeToken(fixture.host, "thread-observer-rejection");
+    expect(await statusOf(fixture.host, token, "/v1/messages")).toBe(200);
+  });
+
   it("waits for sweep progress when startup is delayed beyond four seconds", async () => {
     const fixture = await scopedFixture();
     let entered = false;
