@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import type { ThreadListEntry } from "@bb/domain";
 import { sdk } from "@/lib/sdk";
@@ -188,7 +188,7 @@ describe("sidebar thread entries", () => {
     expect(queryClient.getQueryData(sidebarNavigationQueryKey())).toBeUndefined();
 
     render(
-      <SidebarThreadEntriesProvider navigation={data}>
+      <SidebarThreadEntriesProvider navigation={structuredClone(data)}>
         <div />
       </SidebarThreadEntriesProvider>,
       { wrapper },
