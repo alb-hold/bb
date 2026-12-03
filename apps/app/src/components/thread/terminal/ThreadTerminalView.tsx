@@ -943,7 +943,13 @@ const SPINNER_ROW_MOVE = new RegExp(
 );
 const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
 
-type SpinnerRedrawEvent = { startByte: number; endByte: number; span: string };
+type SpinnerStatusMatch = {
+  label: string;
+  startByte: number;
+  endByte: number;
+  span: string;
+  redrawCandidate: boolean;
+};
 
 const SPINNER_SGR = /\u001b\[[0-9;:]*m/g;
 
@@ -974,22 +980,30 @@ function bytesToLatin1(chunks: readonly { data: Uint8Array }[]): string {
   return parts.join("");
 }
 
-function findSpinnerRedrawEvents(
+function findSpinnerStatuses(
   chunks: readonly { data: Uint8Array }[],
-): SpinnerRedrawEvent[] {
+): SpinnerStatusMatch[] {
   const stream = bytesToLatin1(chunks);
-  const events: SpinnerRedrawEvent[] = [];
+  const events: SpinnerStatusMatch[] = [];
   const previous = new Map<string, { end: number; counter: string }>();
   for (const match of stream.matchAll(SPINNER_BYTE_STATUS)) {
     const label = match[1] ?? "";
     const counter = match[2] ?? "";
     const end = match.index + match[0].length;
     const before = previous.get(label);
+    let redrawCandidate = false;
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
-      if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
-        events.push({ startByte: match.index, endByte: end, span: match[0] });
+      redrawCandidate =
+        !SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap);
     }
+    events.push({
+      label,
+      startByte: match.index,
+      endByte: end,
+      span: match[0],
+      redrawCandidate,
+    });
     previous.set(label, { end, counter });
   }
   return events;
@@ -1015,17 +1029,18 @@ export async function writeRetainedTerminalOutput({
   onOutputParsed?: (sequence: number) => void;
 }): Promise<boolean> {
   let keptAlternateFrame = false;
-  type StatusCut = { offset: number; edge: "start" | "end" };
+  type StatusCut = { offset: number; edge: "start" | "end"; label: string };
   const cutsByChunk = new Map<number, StatusCut[]>();
   if (retainNativeOutput) {
     let chunkStart = 0;
     let chunkIndex = 0;
-    for (const event of findSpinnerRedrawEvents(chunks)) {
-      if (!spanWrittenOnlyByStatus(event.span)) continue;
-      for (const [edge, byte] of [
-        ["start", event.startByte],
-        ["end", event.endByte],
-      ] as const) {
+    for (const status of findSpinnerStatuses(chunks)) {
+      const edges: (readonly ["start" | "end", number])[] = [
+        ["start", status.startByte],
+      ];
+      if (status.redrawCandidate && spanWrittenOnlyByStatus(status.span))
+        edges.push(["end", status.endByte]);
+      for (const [edge, byte] of edges) {
         while (
           chunkIndex < chunks.length - 1 &&
           byte > chunkStart + (chunks[chunkIndex]?.data.length ?? 0)
@@ -1034,12 +1049,28 @@ export async function writeRetainedTerminalOutput({
           chunkIndex += 1;
         }
         const cuts = cutsByChunk.get(chunkIndex) ?? [];
-        cuts.push({ offset: byte - chunkStart, edge });
+        cuts.push({ offset: byte - chunkStart, edge, label: status.label });
         cutsByChunk.set(chunkIndex, cuts);
       }
     }
   }
-  let statusStart: { x: number; y: number } | null = null;
+  type StatusPosition = { x: number; y: number };
+  const lastStartByLabel = new Map<string, StatusPosition>();
+  let statusStart: StatusPosition | null = null;
+  const startsWhereThePreviousStatusStarted = (
+    label: string,
+  ): StatusPosition | null => {
+    const active = terminal.buffer.active;
+    if (active.type !== "alternate") return null;
+    const position = { x: active.cursorX, y: active.cursorY };
+    const previous = lastStartByLabel.get(label);
+    lastStartByLabel.set(label, position);
+    return previous !== undefined &&
+      previous.x === position.x &&
+      previous.y === position.y
+      ? position
+      : null;
+  };
   const eraseRedrawnStatus = (): Uint8Array | null => {
     const start = statusStart;
     statusStart = null;
@@ -1106,11 +1137,7 @@ export async function writeRetainedTerminalOutput({
         writeData(chunk.data.subarray(from, cut.offset), () => {
           const next = () => writeFrom(cut.offset, cutIndex + 1);
           if (cut.edge === "start") {
-            const active = terminal.buffer.active;
-            statusStart =
-              active.type === "alternate"
-                ? { x: active.cursorX, y: active.cursorY }
-                : null;
+            statusStart = startsWhereThePreviousStatusStarted(cut.label);
             next();
             return;
           }

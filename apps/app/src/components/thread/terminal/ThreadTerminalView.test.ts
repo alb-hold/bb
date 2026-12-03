@@ -3373,7 +3373,7 @@ describe("exited native retained output", () => {
     const status = "✻ Indexing… (4s · esc to interrupt)";
     const legit = `  ${status}`;
     const bytes = new TextEncoder().encode(
-      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nmiddle\r\n✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${legit}\r\n`,
+      `\x1b[?1049h\x1b[2J\x1b[H${legit}\r\nmiddle\r\n  ✶ Indexing… (3s · esc to interrupt)\r\x1b[2K${legit}\r\n`,
     );
     await writeRetainedTerminalOutput({
       chunks: [{ seq: 1, data: bytes }],
@@ -3671,6 +3671,36 @@ describe("exited native retained output", () => {
         terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
     ).join("\n");
     expect(text).not.toContain("Indexing");
+    terminal.dispose();
+  });
+
+  it.each([
+    ["CSI G to a different column", "\x1b[20G", false],
+    ["CR plus CSI nC to a different column", "\r\x1b[20C", false],
+    ["CR to the same column", "\r", true],
+    ["CSI 1G to the same column", "\x1b[1G", true],
+  ])("handles same-label statuses reached by %s by measured start column", async (_name, move, redrawn) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)${move}✻ Indexing… (4s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const text = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+    if (redrawn) expect(text).not.toContain("Indexing");
+    else {
+      expect(text).toContain("(3s");
+      expect(text).toContain("(4s");
+    }
     terminal.dispose();
   });
 
