@@ -610,6 +610,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     tunnelIngress,
   } = createApp(
     {
+      cleanupSettleTimeoutMs: 5_000,
       appUpdate,
       appVersion,
       bbAppManagedConfig,

@@ -301,6 +301,11 @@ afterEach(() => {
   setPluginEnvironmentProviderBridge(undefined);
 });
 
+const TEARDOWN_CONFLICT_TEST_CUTOFF_MS = 50;
+const TEARDOWN_SETTLE_WAIT_MS = 30_000;
+const CLEANUP_TEST_TIMEOUT_MS = 2 * TEARDOWN_SETTLE_WAIT_MS + 20_000;
+const RETIREMENT_TEST_TIMEOUT_MS = 60_000;
+
 describe("core environment orchestration", () => {
   it("limits cleanup globally and per host, and releases slots after failures", async () =>
     withTestHarness(async (harness) => {
@@ -1739,7 +1744,7 @@ describe("core environment orchestration", () => {
     }));
 
   it("returns a pending outcome while a slow removal continues", async () =>
-    withTestHarness(async (harness) => {
+    withTestHarness({ cleanupSettleTimeoutMs: TEARDOWN_CONFLICT_TEST_CUTOFF_MS }, async (harness) => {
       let release = () => {};
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const remove = vi.fn(async () => {
@@ -1798,7 +1803,9 @@ describe("core environment orchestration", () => {
     }));
 
   it("reports an unpublished worktree base through the cleanup CLI", async () => {
-    const harness = await startTestServer();
+      const harness = await startTestServer({
+        cleanupSettleTimeoutMs: TEARDOWN_SETTLE_WAIT_MS,
+      });
     const root = await mkdtemp(join(tmpdir(), "bb-cleanup-"));
     const path = join(root, "worktree");
     const source = join(root, "source");
@@ -1923,17 +1930,7 @@ describe("core environment orchestration", () => {
       for (const flags of [[], ["--recover"]]) {
         const result = await cleanup(...flags);
         expect(result.code).toBe(1);
-        let outcome = JSON.parse(result.stdout);
-        if (outcome.error?.code === "teardown_running") {
-          await vi.waitFor(() => {
-            const current = getEnvironment(harness.db, id);
-            expect(current?.teardownStatus).not.toBe("running");
-          }, { timeout: 30_000, interval: 100 });
-          const settledResult = await cleanup(...flags);
-          expect(settledResult.code).toBe(1);
-          outcome = JSON.parse(settledResult.stdout);
-        }
-        expect(outcome).toMatchObject({
+        expect(JSON.parse(result.stdout)).toMatchObject({
           ok: false,
           error: {
             code: "teardown_failed",
@@ -1954,7 +1951,7 @@ describe("core environment orchestration", () => {
       await harness.close();
       await rm(root, { recursive: true, force: true });
     }
-  }, 45_000);
+  }, CLEANUP_TEST_TIMEOUT_MS);
 
   it("rejects cleanup of an unmanaged checkout", async () =>
     withTestHarness(async (harness) => {
@@ -2093,13 +2090,13 @@ describe("core environment orchestration", () => {
       await sweepProviderEnvironment(harness.deps, environmentId);
       await vi.waitFor(() => {
         expect(getEnvironment(harness.db, environmentId)?.retireAt).not.toBeNull();
-      }, { timeout: 30_000, interval: 100 });
+      }, { timeout: TEARDOWN_SETTLE_WAIT_MS, interval: 100 });
       updateThread(harness.db, harness.hub, fixture.thread.id, {
         environmentId,
       });
       await sweepProviderEnvironment(harness.deps, environmentId);
       expect(getEnvironment(harness.db, environmentId)?.retireAt).toBeNull();
-    }), 45_000);
+    }), RETIREMENT_TEST_TIMEOUT_MS);
 
   it("waits for an archived runtime to stop before remove", async () =>
     withTestHarness(async (harness) => {

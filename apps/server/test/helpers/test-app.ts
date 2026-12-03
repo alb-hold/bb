@@ -99,6 +99,7 @@ export async function installTestBuiltinPlugin(
 }
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
+  cleanupSettleTimeoutMs?: number;
   appUpdateService?: AppUpdateService;
   db?: DbConnection;
   cliCommandService?: CliCommandService;
@@ -168,6 +169,7 @@ export async function createTestAppHarness(
   overrides: TestAppHarnessConfigOverrides = {},
 ): Promise<TestAppHarness> {
   const {
+    cleanupSettleTimeoutMs = 5_000,
     appUpdateService,
     db: providedDb,
     cliCommandService,
@@ -353,6 +355,7 @@ export async function createTestAppHarness(
   });
   const walCheckpointer = startWalCheckpointer({ logger });
   const deps: ServerAppDeps = {
+    cleanupSettleTimeoutMs,
     ...(workspaceAwarenessClock && { workspaceAwarenessClock }),
     appUpdate,
     appVersion,

@@ -44,6 +44,7 @@ export interface ServerRuntimeConfig {
 }
 
 export interface AppDeps {
+  cleanupSettleTimeoutMs: number;
   workspaceAwarenessClock?: () => number;
   config: ServerRuntimeConfig;
   db: DbConnection;

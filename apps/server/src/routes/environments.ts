@@ -99,7 +99,7 @@ export function registerEnvironmentRoutes(
     const removal = query?.recover === "true"
       ? recoverEnvironmentCleanup(deps, environment.id).then(() => true)
       : cleanupEnvironment(deps, environment.id);
-    if (!(await settledWithin(removal, 5_000)))
+    if (!(await settledWithin(removal, deps.cleanupSettleTimeoutMs)))
       throw new ApiError(409, "teardown_running", "Cleanup is still running. Check the environment for the final outcome.");
     if (!(await removal))
       throw new ApiError(
