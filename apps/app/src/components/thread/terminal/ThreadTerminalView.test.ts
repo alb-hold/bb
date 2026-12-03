@@ -3339,6 +3339,35 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it.each([
+    ["CSI 1e", "\x1b[1e\x1b[G"],
+    ["CSI 1d", "\x1b[2d\x1b[G"],
+    ["CSI 1E", "\x1b[1E"],
+  ])("keeps same-label spinners separated by %s row movement and removes the CR and erase-line redraw", async (_name, move) => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const rowA = "✻ Archiving… (3s · esc to interrupt)";
+    const rowB = "✻ Archiving… (9s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H${rowA}${move}${rowB}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.some((line) => line.trim() === rowA)).toBe(true);
+    expect(lines.some((line) => line.trim() === rowB)).toBe(true);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
