@@ -933,10 +933,6 @@ function writeTerminalSessionStatusNotice({
   }
 }
 
-const SPINNER_STATUS_SOURCE =
-  String.raw`[·✢✳✶✻✽*]\s+(\S[^()\r\n]*?)\s*\(((?:[^()\r\n]*[·•]\s*)?(?:esc|ctrl\+c) to interrupt)\)`;
-const SPINNER_LINE = new RegExp(`^\\s*${SPINNER_STATUS_SOURCE}\\s*$`, "i");
-
 const SPINNER_ROW_MOVE = new RegExp(
   [
     String.raw`[\n\v\f]`,
@@ -947,11 +943,7 @@ const SPINNER_ROW_MOVE = new RegExp(
 );
 const SPINNER_ROW_RETURN = /\r|\u001b\[[0-9;]*[GK]/;
 
-function spinnerStatusKey(label: string, counter: string): string {
-  return `${label}\u0000${counter}`;
-}
-
-type SpinnerRedrawEvent = { key: string; endByte: number };
+type SpinnerRedrawEvent = { endByte: number };
 
 const SPINNER_GLYPHS = "·✢✳✶✻✽*";
 
@@ -962,12 +954,6 @@ const SPINNER_BYTE_STATUS = new RegExp(
   `(?:${[...SPINNER_GLYPHS].map((glyph) => (glyph === "*" ? "\\*" : utf8AsLatin1(glyph))).join("|")})[ \\t]+(\\S[^()\\r\\n]*?)[ \\t]*\\(((?:[^()\\r\\n]*(?:${utf8AsLatin1("·")}|${utf8AsLatin1("•")})[ \\t]*)?(?:[eE][sS][cC]|[cC][tT][rR][lL]\\+[cC]) [tT][oO] [iI][nN][tT][eE][rR][rR][uU][pP][tT])\\)`,
   "g",
 );
-
-function latin1ToText(latin1: string): string {
-  return new TextDecoder().decode(
-    Uint8Array.from(latin1, (char) => char.charCodeAt(0)),
-  );
-}
 
 function bytesToLatin1(chunks: readonly { data: Uint8Array }[]): string {
   const parts: string[] = [];
@@ -993,38 +979,12 @@ function findSpinnerRedrawEvents(
     if (before !== undefined && before.counter !== counter) {
       const gap = stream.slice(before.end, match.index);
       if (!SPINNER_ROW_MOVE.test(gap) && SPINNER_ROW_RETURN.test(gap))
-        events.push({
-          key: spinnerStatusKey(
-            latin1ToText(label),
-            latin1ToText(counter),
-          ),
-          endByte: end,
-        });
+        events.push({ endByte: end });
     }
     previous.set(label, { end, counter });
   }
   return events;
 }
-
-function dropStaleInterruptLines(
-  frame: string,
-  redrawnKeysByRow: ReadonlyMap<number, ReadonlySet<string>>,
-): string {
-  return frame
-    .split("\r\n")
-    .filter((line, row) => {
-      const match = SPINNER_LINE.exec(line);
-      return (
-        match === null ||
-        !redrawnKeysByRow
-          .get(row)
-          ?.has(spinnerStatusKey(match[1] ?? "", match[2] ?? ""))
-      );
-    })
-    .join("\r\n");
-}
-
-const REDRAW_MARKER_PRUNE_AT = 512;
 
 export async function writeRetainedTerminalOutput({
   retainNativeOutput = false,
@@ -1046,7 +1006,7 @@ export async function writeRetainedTerminalOutput({
   onOutputParsed?: (sequence: number) => void;
 }): Promise<boolean> {
   let keptAlternateFrame = false;
-  const cutsByChunk = new Map<number, { offset: number; key: string }[]>();
+  const cutsByChunk = new Map<number, number[]>();
   if (retainNativeOutput) {
     let chunkStart = 0;
     let chunkIndex = 0;
@@ -1059,39 +1019,17 @@ export async function writeRetainedTerminalOutput({
         chunkIndex += 1;
       }
       const cuts = cutsByChunk.get(chunkIndex) ?? [];
-      cuts.push({ offset: event.endByte - chunkStart, key: event.key });
+      cuts.push(event.endByte - chunkStart);
       cutsByChunk.set(chunkIndex, cuts);
     }
   }
-  let redrawMarkers: { marker: IMarker; key: string }[] = [];
-  const redrawnKeysByRow = (): Map<number, Set<string>> => {
-    const rows = new Map<number, Set<string>>();
-    for (const { marker, key } of redrawMarkers) {
-      if (marker.isDisposed) continue;
-      const keys = rows.get(marker.line) ?? new Set<string>();
-      keys.add(key);
-      rows.set(marker.line, keys);
-    }
-    return rows;
-  };
-  const pruneRedrawMarkers = () => {
-    const seen = new Set<string>();
-    redrawMarkers = redrawMarkers.filter(({ marker, key }) => {
-      if (marker.isDisposed) return false;
-      const id = `${marker.line}\u0000${key}`;
-      if (seen.has(id)) {
-        marker.dispose();
-        return false;
-      }
-      seen.add(id);
-      return true;
-    });
-  };
-  const markRedrawnRow = (key: string) => {
-    if (terminal.buffer.active.type !== "alternate") return;
-    const marker = terminal.registerMarker(0);
-    if (marker) redrawMarkers.push({ marker, key });
-    if (redrawMarkers.length >= REDRAW_MARKER_PRUNE_AT) pruneRedrawMarkers();
+  const eraseRedrawnStatusRow = (): Uint8Array | null => {
+    const active = terminal.buffer.active;
+    if (active.type !== "alternate" || terminal.modes.originMode) return null;
+    const row = active.cursorY + 1;
+    return new TextEncoder().encode(
+      `\u001b[${row};1H\u001b[2K\u001b[${row};${active.cursorX + 1}H`,
+    );
   };
   const readBuffer = (buffer = terminal.buffer.active) => {
     const lines = Array.from(
@@ -1102,7 +1040,6 @@ export async function writeRetainedTerminalOutput({
     return lines.join("\r\n");
   };
   let alternateFrame: string | null = null;
-  let alternateRedrawnKeys = new Map<number, Set<string>>();
   const alternateExit = retainNativeOutput
     ? terminal.parser.registerCsiHandler(
         { prefix: "?", final: "l" },
@@ -1110,10 +1047,8 @@ export async function writeRetainedTerminalOutput({
           if (
             terminal.buffer.active.type === "alternate" &&
             params.some((mode) => mode === 47 || mode === 1047 || mode === 1049)
-          ) {
+          )
             alternateFrame = readBuffer();
-            alternateRedrawnKeys = redrawnKeysByRow();
-          }
           return false;
         },
       )
@@ -1134,16 +1069,18 @@ export async function writeRetainedTerminalOutput({
       const cuts = cutsByChunk.get(index) ?? [];
       const writeFrom = (from: number, cutIndex: number) => {
         const cut = cuts[cutIndex];
-        if (!cut) {
+        if (cut === undefined) {
           writeData(chunk.data.subarray(from), () => {
             onOutputParsed?.(chunk.seq);
             writeChunk(index + 1);
           });
           return;
         }
-        writeData(chunk.data.subarray(from, cut.offset), () => {
-          markRedrawnRow(cut.key);
-          writeFrom(cut.offset, cutIndex + 1);
+        writeData(chunk.data.subarray(from, cut), () => {
+          const erase = eraseRedrawnStatusRow();
+          const next = () => writeFrom(cut, cutIndex + 1);
+          if (erase) writeData(erase, next);
+          else next();
         });
       };
       writeFrom(0, 0);
@@ -1154,10 +1091,7 @@ export async function writeRetainedTerminalOutput({
   if (retainNativeOutput && terminal.buffer.active.type === "alternate") {
     keptAlternateFrame = true;
     const primaryFrame = readBuffer(terminal.buffer.normal);
-    const frame = dropStaleInterruptLines(
-      readBuffer(terminal.buffer.alternate),
-      redrawnKeysByRow(),
-    );
+    const frame = readBuffer(terminal.buffer.alternate);
     const combinedLines =
       terminal.buffer.normal.length + terminal.buffer.alternate.length + 4;
     const currentScrollback =
@@ -1176,7 +1110,7 @@ export async function writeRetainedTerminalOutput({
     await new Promise<void>((resolve) => terminal.write(combined, resolve));
   } else if (alternateFrame !== null) {
     keptAlternateFrame = true;
-    const exitedFrame = dropStaleInterruptLines(alternateFrame, alternateRedrawnKeys);
+    const exitedFrame = alternateFrame;
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>

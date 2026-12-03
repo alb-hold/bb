@@ -3489,6 +3489,52 @@ describe("exited native retained output", () => {
     terminal.dispose();
   });
 
+  it("keeps legitimate output written to a row after a redraw marked it, across home-and-erase reuse and a scroll, while a separate redraw is removed", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 6 });
+    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\x1b[H\x1b[2K${legit}\r\nA\r\nB\r\nC\r\nD\r\nE\r\n${legit}\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines.filter((line) => line === legit).length).toBeGreaterThanOrEqual(1);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
+  it("keeps a legitimate status written to a marked row after home and erase", async () => {
+    const terminal = new Terminal({ cols: 120, rows: 24 });
+    const legit = "✻ Indexing… (4s · esc to interrupt)";
+    const bytes = new TextEncoder().encode(
+      `\x1b[?1049h\x1b[2J\x1b[H✶ Indexing… (3s · esc to interrupt)\r\x1b[2K✻ Indexing… (4s · esc to interrupt)\x1b[H\x1b[2K${legit}\r\n\r\n✶ Germinating… (4s · esc to interrupt)\r\x1b[2K✻ Germinating… (5s · esc to interrupt)\r\n`,
+    );
+    await writeRetainedTerminalOutput({
+      chunks: [{ seq: 1, data: bytes }],
+      session: makeTerminalSession({ status: "exited", exitCode: 0 }),
+      terminal,
+      lastNotice: { current: null },
+      retainNativeOutput: true,
+    });
+    const lines = Array.from(
+      { length: terminal.buffer.active.length },
+      (_, i) =>
+        terminal.buffer.active.getLine(i)?.translateToString(true) ?? "",
+    );
+    expect(lines).toContain(legit);
+    expect(lines.join("\n")).not.toContain("Germinating");
+    terminal.dispose();
+  });
+
   it("reports no retained alternate frame for plain output", async () => {
     const terminal = new Terminal({ cols: 80, rows: 24 });
     const kept = await writeRetainedTerminalOutput({
