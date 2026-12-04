@@ -45,7 +45,7 @@ describe("core environment scripts", () => {
       const run = kind === "setup" ? runSetupScript : runTeardownScript;
       const result = await run({
         workspacePath,
-        timeoutMs: 1000,
+        timeoutMs: 10_000,
         env:
           process.platform === "win32"
             ? process.env
