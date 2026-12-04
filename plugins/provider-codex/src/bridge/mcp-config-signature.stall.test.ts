@@ -97,7 +97,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const DEADLINE_MS = 300;
-const SHORT_CIRCUIT_MACROTASK_CEILING = 50;
 
 let rootDir: string;
 let configPath: string;
@@ -153,16 +152,12 @@ async function waitFor(
   }
 }
 
-async function afterMacrotaskTurns(
-  turns: number,
-  stop: { done: boolean },
-): Promise<"macrotask-ceiling"> {
-  for (let turn = 0; turn < turns && !stop.done; turn += 1) {
-    await new Promise<void>((resolve) => {
-      realSetImmediate(resolve);
+function nextMacrotaskTurn(): Promise<"first-macrotask"> {
+  return new Promise((resolve) => {
+    realSetImmediate(() => {
+      resolve("first-macrotask");
     });
-  }
-  return "macrotask-ceiling";
+  });
 }
 
 async function withControlledDeadlineClock(
@@ -301,25 +296,17 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
     const collectPostDeadlineBatch = async (
       calls: number,
     ): Promise<string[]> => {
-      const stop = { done: false };
       let winner:
         | { kind: "batch"; values: string[] }
-        | { kind: "macrotask-ceiling" }
+        | { kind: "first-macrotask" }
         | null = null;
-      const race = Promise.race([
-        Promise.all(Array.from({ length: calls }, () => signature())).then(
-          (values) => ({ kind: "batch" as const, values }),
-        ),
-        afterMacrotaskTurns(SHORT_CIRCUIT_MACROTASK_CEILING, stop).then(
-          (kind) => ({ kind }),
-        ),
-      ])
-        .then((outcome) => {
-          winner = outcome;
-        })
-        .finally(() => {
-          stop.done = true;
-        });
+      const firstMacrotask = nextMacrotaskTurn().then((kind) => ({ kind }));
+      const batch = Promise.all(
+        Array.from({ length: calls }, () => signature()),
+      ).then((values) => ({ kind: "batch" as const, values }));
+      const race = Promise.race([batch, firstMacrotask]).then((outcome) => {
+        winner = outcome;
+      });
 
       await waitFor(
         () => winner !== null,
@@ -327,12 +314,10 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
         `expected ${calls} post-deadline signature calls to settle within 10 s`,
       );
       await race;
-      await new Promise<void>((resolve) => {
-        realSetImmediate(resolve);
-      });
+      await firstMacrotask;
       expect(
         winner?.kind,
-        `expected ${calls} post-deadline signature calls to settle before ${SHORT_CIRCUIT_MACROTASK_CEILING} macrotask turns`,
+        `expected ${calls} post-deadline signature calls to settle in 0 macrotask turns before the first setImmediate callback`,
       ).toBe("batch");
       return winner?.kind === "batch" ? winner.values : [];
     };
