@@ -6,6 +6,7 @@ on:
       - main
       - ours
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 env:
@@ -23,6 +24,8 @@ concurrency:
 jobs:
   checks:
     name: Checks (ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
 
@@ -102,6 +105,8 @@ jobs:
   # the same 4 vCPUs, which made tests the critical path of every run.
   tests:
     name: Tests (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
 
@@ -165,6 +170,8 @@ jobs:
   # TODO: cover the npm build, macOS, and the full `test:integration` suite.
   plugin-forks:
     name: Plugin Fork Check (ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
 
@@ -241,6 +248,10 @@ jobs:
   # build dependencies could ever have been reused.
   package-smoke:
     name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    # The paid macOS run starts only after the Linux checks pass; the same checks still run before merge.
+    needs: [checks]
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
 
