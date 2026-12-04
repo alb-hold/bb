@@ -296,30 +296,28 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
     const collectPostDeadlineBatch = async (
       calls: number,
     ): Promise<string[]> => {
-      let winner:
-        | { kind: "batch"; values: string[] }
-        | { kind: "first-macrotask" }
-        | null = null;
+      let settled = false;
       const firstMacrotask = nextMacrotaskTurn().then((kind) => ({ kind }));
       const batch = Promise.all(
         Array.from({ length: calls }, () => signature()),
       ).then((values) => ({ kind: "batch" as const, values }));
       const race = Promise.race([batch, firstMacrotask]).then((outcome) => {
-        winner = outcome;
+        settled = true;
+        return outcome;
       });
 
       await waitFor(
-        () => winner !== null,
+        () => settled,
         10_000,
         `expected ${calls} post-deadline signature calls to settle within 10 s`,
       );
-      await race;
+      const outcome = await race;
       await firstMacrotask;
       expect(
-        winner?.kind,
+        outcome.kind,
         `expected ${calls} post-deadline signature calls to settle in 0 macrotask turns before the first setImmediate callback`,
       ).toBe("batch");
-      return winner?.kind === "batch" ? winner.values : [];
+      return outcome.kind === "batch" ? outcome.values : [];
     };
 
     const warmupResults = await collectPostDeadlineBatch(20);
