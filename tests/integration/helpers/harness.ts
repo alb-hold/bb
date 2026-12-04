@@ -31,6 +31,7 @@ import { killProcessesHoldingFilesUnder } from "./tmp-root-processes.js";
 import { HARNESS_TMP_ROOT_PREFIX, integrationTmpBase } from "./tmp-base.js";
 import { createLifecycleDedupers } from "../../../apps/server/src/lifecycle-dedupers.js";
 import { createApp } from "../../../apps/server/src/server.js";
+import { CLEANUP_SETTLE_TIMEOUT_MS } from "../../../apps/server/src/constants.js";
 import { createAiServiceRegistry } from "../../../apps/server/src/services/ai/ai-service-registry.js";
 import { PendingInteractionLifecycle } from "../../../apps/server/src/services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "../../../apps/server/src/services/machine-auth.js";
@@ -333,6 +334,7 @@ async function startIntegrationServer(
     },
   });
   const serverDeps = {
+    cleanupSettleTimeoutMs: CLEANUP_SETTLE_TIMEOUT_MS,
     appUpdate,
     cliCommand: createCliCommandService({
       env: {},
@@ -581,7 +583,9 @@ export async function createIntegrationHarness(
     }
 
     const daemonServerUrl = options.proxyDaemonConnection
-      ? (daemonProxy.current ??= await startDaemonConnectionProxy(server.baseUrl)).url
+      ? (daemonProxy.current ??= await startDaemonConnectionProxy(
+          server.baseUrl,
+        )).url
       : server.baseUrl;
     daemonResources = await startHarnessDaemon(
       daemonDataDir,
@@ -660,7 +664,9 @@ export async function createIntegrationHarness(
       fetch: createIntegrationFetch(),
     });
     const daemonServerUrl = options.proxyDaemonConnection
-      ? (daemonProxy.current ??= await startDaemonConnectionProxy(server.baseUrl)).url
+      ? (daemonProxy.current ??= await startDaemonConnectionProxy(
+          server.baseUrl,
+        )).url
       : server.baseUrl;
     daemonResources = await startHarnessDaemon(
       daemonDataDir,

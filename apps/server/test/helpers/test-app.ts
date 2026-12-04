@@ -23,6 +23,7 @@ import {
 import { defaultFeatureFlags } from "@bb/domain";
 import { createMigratedConnection } from "@bb/db/testing";
 import { createApp } from "../../src/server.js";
+import { CLEANUP_SETTLE_TIMEOUT_MS } from "../../src/constants.js";
 import type { ActiveThreadEventPruneRuntimeOptions } from "../../src/services/system/event-pruning.js";
 import { PendingInteractionLifecycle } from "../../src/services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "../../src/services/machine-auth.js";
@@ -99,6 +100,7 @@ export async function installTestBuiltinPlugin(
 }
 
 export type TestAppHarnessConfigOverrides = Partial<ServerRuntimeConfig> & {
+  cleanupSettleTimeoutMs?: number;
   appUpdateService?: AppUpdateService;
   db?: DbConnection;
   cliCommandService?: CliCommandService;
@@ -168,6 +170,7 @@ export async function createTestAppHarness(
   overrides: TestAppHarnessConfigOverrides = {},
 ): Promise<TestAppHarness> {
   const {
+    cleanupSettleTimeoutMs = CLEANUP_SETTLE_TIMEOUT_MS,
     appUpdateService,
     db: providedDb,
     cliCommandService,
@@ -353,6 +356,7 @@ export async function createTestAppHarness(
   });
   const walCheckpointer = startWalCheckpointer({ logger });
   const deps: ServerAppDeps = {
+    cleanupSettleTimeoutMs,
     ...(workspaceAwarenessClock && { workspaceAwarenessClock }),
     appUpdate,
     appVersion,
