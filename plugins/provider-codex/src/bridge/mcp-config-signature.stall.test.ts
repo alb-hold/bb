@@ -116,6 +116,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  performance.now = realPerformanceNow;
+  vi.useRealTimers();
+  io.stalls.clear();
   for (const release of releases) {
     release();
   }
@@ -134,24 +137,22 @@ function stall(operation: StalledOperation): () => void {
 
 async function waitFor(
   condition: () => boolean | Promise<boolean>,
+  timeoutMs = 15_000,
+  message = `condition not met within ${timeoutMs} ms`,
 ): Promise<void> {
   const startedAt = Date.now();
   while (!(await condition())) {
-    if (Date.now() - startedAt > 15_000) {
-      throw new Error("condition not met within 15 s");
+    if (Date.now() - startedAt > timeoutMs) {
+      throw new Error(message);
     }
     await new Promise((resolve) => realSetTimeout(resolve, 10));
   }
 }
 
 async function withControlledDeadlineClock(
-  run: (clock: {
-    advance: (ms: number) => void;
-    elapsed: () => number;
-  }) => Promise<void>,
+  run: (clock: { advance: (ms: number) => void }) => Promise<void>,
 ): Promise<void> {
-  const startedAtMs = 1_000;
-  let nowMs = startedAtMs;
+  let nowMs = 1_000;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   performance.now = () => nowMs;
   try {
@@ -159,9 +160,6 @@ async function withControlledDeadlineClock(
       advance(ms: number) {
         nowMs += ms;
         vi.advanceTimersByTime(ms);
-      },
-      elapsed() {
-        return nowMs - startedAtMs;
       },
     });
   } finally {
@@ -183,7 +181,6 @@ it.each<StalledOperation>(["open", "stat", "read", "close"])(
     await withControlledDeadlineClock(async (clock) => {
       const healthy = await signature();
       expect(healthy).not.toContain("unhashed:");
-      expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
       const release = stall(operation);
       io.opens.clear();
 
@@ -228,7 +225,6 @@ it("keeps one read of a stalled shared config open across workspaces, and recove
         deadlineMs: DEADLINE_MS,
       });
     const healthy = await Promise.all(workspaces.map(signatureIn));
-    expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
     for (const value of healthy) {
       expect(value).not.toContain("unhashed:");
     }
@@ -268,36 +264,54 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
   await withControlledDeadlineClock(async (clock) => {
     const healthy = await signature();
     expect(healthy).not.toContain("unhashed:");
-    expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
 
     const release = stall("open");
     io.opens.clear();
+    io.reads.clear();
 
     const stalledPromise = signature();
     await waitFor(() => io.stalledAt.has(configPath));
     clock.advance(DEADLINE_MS + 1);
     expect(await stalledPromise).toMatch(/^unhashed:/);
 
-    const elapsedAfterDeadline = clock.elapsed();
-    const livePromises = () => queryObjects(Promise, { format: "count" });
-    const results: string[] = [];
-    const measure = async (calls: number) => {
-      for (let call = 0; call < calls; call += 1) {
-        results.push(await signature());
-      }
-    };
-    await measure(20);
-    const baseline = livePromises();
-    await measure(300);
-    const retained = livePromises() - baseline;
+    const opensBeforeLoop = io.opens.get(configPath) ?? 0;
+    const readsBeforeLoop = io.reads.get(configPath) ?? 0;
+    expect(opensBeforeLoop).toBe(1);
+    expect(readsBeforeLoop).toBe(0);
 
-    expect(clock.elapsed() - elapsedAfterDeadline).toBeLessThan(DEADLINE_MS);
+    const livePromises = () => queryObjects(Promise, { format: "count" });
+    const collectPostDeadlineBatch = async (
+      calls: number,
+    ): Promise<string[]> => {
+      let settledValues: string[] | null = null;
+      const batch = Promise.all(
+        Array.from({ length: calls }, () => signature()),
+      ).then((values) => {
+        settledValues = values;
+      });
+      await waitFor(
+        () => settledValues !== null,
+        10_000,
+        `expected ${calls} post-deadline signature calls to settle while stall is held`,
+      );
+      await batch;
+      return settledValues ?? [];
+    };
+
+    const warmupResults = await collectPostDeadlineBatch(20);
+    const baseline = livePromises();
+    const measuredResults = await collectPostDeadlineBatch(300);
+    const retained = livePromises() - baseline;
+    const results = [...warmupResults, ...measuredResults];
+
+    expect(results).toHaveLength(320);
     expect(retained).toBeLessThan(100);
+    expect(io.opens.get(configPath)).toBe(opensBeforeLoop);
+    expect(io.reads.get(configPath) ?? 0).toBe(readsBeforeLoop);
     expect(new Set(results).size).toBe(results.length);
     for (const result of results) {
       expect(result).toContain(`${configPath}=unhashed:`);
     }
-    expect(io.opens.get(configPath)).toBe(1);
 
     io.stalls.delete(configPath);
     release();
@@ -317,7 +331,7 @@ it("gives concurrent healthy calls from different workspaces the same signature 
       env: { CODEX_HOME: rootDir },
       deadlineMs: DEADLINE_MS,
     });
-  await withControlledDeadlineClock(async (clock) => {
+  await withControlledDeadlineClock(async () => {
     const alone: string[] = [];
     for (const workspace of workspaces) {
       alone.push(await signatureIn(workspace));
@@ -325,14 +339,13 @@ it("gives concurrent healthy calls from different workspaces the same signature 
 
     const concurrent = await Promise.all(workspaces.map(signatureIn));
 
-    expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
     expect(concurrent).toEqual(alone);
     expect(concurrent.join("\n")).not.toContain("unhashed:");
   });
 }, 30_000);
 
 it("reads a config again for a caller that arrives while an earlier read is in flight", async () => {
-  await withControlledDeadlineClock(async (clock) => {
+  await withControlledDeadlineClock(async () => {
     const release = stall("read");
     const first = signature();
     await waitFor(() => io.stalledAt.has(configPath));
@@ -343,7 +356,6 @@ it("reads a config again for a caller that arrives while an earlier read is in f
 
     const [before, after] = await Promise.all([first, second]);
 
-    expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
     expect(after).not.toMatch(/unhashed:/);
     expect(after).not.toBe(before);
     expect(after).toBe(await signature());
@@ -391,9 +403,8 @@ it.each([
   "treats a digest that completes after the deadline as changed even when the timer has not run yet, with %s",
   async (_label, clockSetBackMs) => {
     let healthy = "";
-    await withControlledDeadlineClock(async (clock) => {
+    await withControlledDeadlineClock(async () => {
       healthy = await signature();
-      expect(clock.elapsed()).toBeLessThan(DEADLINE_MS);
     });
     expect(healthy).not.toContain("unhashed:");
     const realNow = Date.now.bind(Date);
