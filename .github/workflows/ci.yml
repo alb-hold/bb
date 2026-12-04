@@ -6,6 +6,7 @@ on:
       - main
       - ours
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 env:
@@ -23,6 +24,8 @@ concurrency:
 jobs:
   checks:
     name: Checks (ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
 
@@ -102,6 +105,8 @@ jobs:
   # the same 4 vCPUs, which made tests the critical path of every run.
   tests:
     name: Tests (${{ matrix.shard }}, ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 30
 
@@ -165,6 +170,8 @@ jobs:
   # TODO: cover the npm build, macOS, and the full `test:integration` suite.
   plugin-forks:
     name: Plugin Fork Check (ubuntu-latest, Node 22.x)
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
 
@@ -241,19 +248,17 @@ jobs:
   # build dependencies could ever have been reused.
   package-smoke:
     name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            node-version: "22.x"
-            turbo-cache: "true"
-          - os: macos-15
-            node-version: "22.x"
-            turbo-cache: "false"
+        # macOS minutes are billed at a premium: the macOS smoke runs on pushes to main/ours only,
+        # not on every pull request push. Linux still runs on every ready PR.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","node-version":"22.x","turbo-cache":"true"}]' || '[{"os":"ubuntu-latest","node-version":"22.x","turbo-cache":"true"},{"os":"macos-15","node-version":"22.x","turbo-cache":"false"}]') }}
 
     steps:
       - name: Checkout repository
