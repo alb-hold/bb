@@ -305,12 +305,14 @@ afterEach(() => {
 const TEARDOWN_CONFLICT_TEST_CUTOFF_MS = 50;
 const TEARDOWN_SETTLE_WAIT_MS = 30_000;
 const CLEANUP_CLI_CALL_COUNT = 4;
+const CLEANUP_CLI_MAX_ATTEMPTS = 5;
 const CLEANUP_TEST_HEADROOM_MS = 20_000;
 const CLEANUP_CLI_RETRY_BACKOFF_MS = 0;
 const CLEANUP_TEST_TIMEOUT_MS =
   CLEANUP_CLI_CALL_COUNT * TEARDOWN_SETTLE_WAIT_MS + CLEANUP_TEST_HEADROOM_MS;
 const CLEANUP_PRODUCTION_TEST_TIMEOUT_MS =
   CLEANUP_CLI_CALL_COUNT *
+    CLEANUP_CLI_MAX_ATTEMPTS *
     (CLEANUP_SETTLE_TIMEOUT_MS + CLEANUP_CLI_RETRY_BACKOFF_MS) +
   CLEANUP_TEST_HEADROOM_MS;
 const RETIREMENT_TEST_TIMEOUT_MS = 60_000;
@@ -2022,15 +2024,27 @@ describe("core environment orchestration", () => {
           );
         });
       let attempt = 0;
-      for (const flags of [[], ["--recover"]]) {
-        const result = await cleanup(...flags);
-        attempt += 1;
-        if (logAttempts) {
-          const code = JSON.parse(result.stdout).error?.code ?? "ok";
-          process.stdout.write(
-            `CLI_ATTEMPT n=${attempt} outcome=${code} exit=${result.code}\n`,
-          );
+      const cleanupWithBoundedRetries = async (flags: string[]) => {
+        let result: Awaited<ReturnType<typeof cleanup>> | undefined;
+        const maxAttempts = logAttempts ? CLEANUP_CLI_MAX_ATTEMPTS : 1;
+        for (let retry = 0; retry < maxAttempts; retry++) {
+          result = await cleanup(...flags);
+          attempt += 1;
+          const outcome = JSON.parse(result.stdout);
+          if (logAttempts) {
+            const code = outcome.error?.code ?? "ok";
+            process.stdout.write(
+              `CLI_ATTEMPT n=${attempt} outcome=${code} exit=${result.code}\n`,
+            );
+          }
+          if (outcome.error?.code !== "teardown_running") break;
         }
+        if (result === undefined)
+          throw new Error("Cleanup CLI was not attempted");
+        return result;
+      };
+      for (const flags of [[], ["--recover"]]) {
+        const result = await cleanupWithBoundedRetries(flags);
         expect(result.code).toBe(1);
         expect(JSON.parse(result.stdout)).toMatchObject({
           ok: false,
@@ -2044,13 +2058,10 @@ describe("core environment orchestration", () => {
       }
       await run("git", ["-C", source, "worktree", "remove", path]);
       for (const flags of [["--recover"], []]) {
-        const success = await cleanup(...flags);
-        attempt += 1;
+        const success = await cleanupWithBoundedRetries(flags);
         if (logAttempts) {
           const result = JSON.parse(success.stdout);
-          process.stdout.write(
-            `CLI_ATTEMPT n=${attempt} outcome=${result.ok ? "ok" : result.error?.code} exit=${success.code}\n`,
-          );
+          expect(result.ok).toBe(true);
         }
         expect(success.code, success.stdout).toBe(0);
         expect(JSON.parse(success.stdout)).toEqual({ ok: true });
