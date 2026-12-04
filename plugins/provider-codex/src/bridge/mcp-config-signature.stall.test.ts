@@ -14,9 +14,11 @@ import { codexMcpConfigSignature } from "./mcp-config-signature.js";
 type StalledOperation = "open" | "stat" | "read" | "close";
 
 const realSetTimeout = globalThis.setTimeout;
+const realSetImmediate = globalThis.setImmediate;
 const realPerformanceNow = performance.now.bind(performance);
 
 const io = vi.hoisted(() => ({
+  configPath: "",
   stalls: new Map<
     string,
     { operation: StalledOperation; gate: Promise<void> }
@@ -37,7 +39,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   const open = async (path: string, flags: number) => {
     io.opens.set(path, (io.opens.get(path) ?? 0) + 1);
-    if (io.overdue.path !== null && path !== io.overdue.path) {
+    if (path !== io.configPath) {
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
     }
     const overdue = path === io.overdue.path;
@@ -95,6 +97,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const DEADLINE_MS = 300;
+const SHORT_CIRCUIT_MACROTASK_CEILING = 50;
 
 let rootDir: string;
 let configPath: string;
@@ -104,6 +107,7 @@ beforeEach(() => {
   rootDir = mkdtempSync(join(tmpdir(), "bb-codex-mcp-stall-"));
   configPath = join(rootDir, "config.toml");
   writeFileSync(configPath, "a = 1\n");
+  io.configPath = configPath;
   releases = [];
   io.stalls.clear();
   io.opens.clear();
@@ -149,11 +153,25 @@ async function waitFor(
   }
 }
 
+async function afterMacrotaskTurns(
+  turns: number,
+  stop: { done: boolean },
+): Promise<"macrotask-ceiling"> {
+  for (let turn = 0; turn < turns && !stop.done; turn += 1) {
+    await new Promise<void>((resolve) => {
+      realSetImmediate(resolve);
+    });
+  }
+  return "macrotask-ceiling";
+}
+
 async function withControlledDeadlineClock(
   run: (clock: { advance: (ms: number) => void }) => Promise<void>,
 ): Promise<void> {
   let nowMs = 1_000;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  });
   performance.now = () => nowMs;
   try {
     await run({
@@ -283,19 +301,40 @@ it("stops waiting on a stalled config once its read is past the deadline, so rep
     const collectPostDeadlineBatch = async (
       calls: number,
     ): Promise<string[]> => {
-      let settledValues: string[] | null = null;
-      const batch = Promise.all(
-        Array.from({ length: calls }, () => signature()),
-      ).then((values) => {
-        settledValues = values;
-      });
+      const stop = { done: false };
+      let winner:
+        | { kind: "batch"; values: string[] }
+        | { kind: "macrotask-ceiling" }
+        | null = null;
+      const race = Promise.race([
+        Promise.all(Array.from({ length: calls }, () => signature())).then(
+          (values) => ({ kind: "batch" as const, values }),
+        ),
+        afterMacrotaskTurns(SHORT_CIRCUIT_MACROTASK_CEILING, stop).then(
+          (kind) => ({ kind }),
+        ),
+      ])
+        .then((outcome) => {
+          winner = outcome;
+        })
+        .finally(() => {
+          stop.done = true;
+        });
+
       await waitFor(
-        () => settledValues !== null,
+        () => winner !== null,
         10_000,
-        `expected ${calls} post-deadline signature calls to settle while stall is held`,
+        `expected ${calls} post-deadline signature calls to settle within 10 s`,
       );
-      await batch;
-      return settledValues ?? [];
+      await race;
+      await new Promise<void>((resolve) => {
+        realSetImmediate(resolve);
+      });
+      expect(
+        winner?.kind,
+        `expected ${calls} post-deadline signature calls to settle before ${SHORT_CIRCUIT_MACROTASK_CEILING} macrotask turns`,
+      ).toBe("batch");
+      return winner?.kind === "batch" ? winner.values : [];
     };
 
     const warmupResults = await collectPostDeadlineBatch(20);
