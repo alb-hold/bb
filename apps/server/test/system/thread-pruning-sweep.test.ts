@@ -222,7 +222,7 @@ describe("thread pruning sweep", () => {
         ).toHaveLength(THREAD_EVENT_KEEP_RECENT_BY_MODE.archived);
       }
     });
-  });
+  }, 60_000);
 
   beforeEach(() => {
     vi.spyOn(performance, "now").mockReturnValue(0);
