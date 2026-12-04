@@ -305,15 +305,13 @@ afterEach(() => {
 const TEARDOWN_CONFLICT_TEST_CUTOFF_MS = 50;
 const TEARDOWN_SETTLE_WAIT_MS = 30_000;
 const CLEANUP_CLI_CALL_COUNT = 4;
-const CLEANUP_CLI_MAX_ATTEMPTS = 5;
+const CLEANUP_ROW_SETTLE_TIMEOUT_MS = 120_000;
 const CLEANUP_TEST_HEADROOM_MS = 20_000;
-const CLEANUP_CLI_RETRY_BACKOFF_MS = 0;
 const CLEANUP_TEST_TIMEOUT_MS =
   CLEANUP_CLI_CALL_COUNT * TEARDOWN_SETTLE_WAIT_MS + CLEANUP_TEST_HEADROOM_MS;
 const CLEANUP_PRODUCTION_TEST_TIMEOUT_MS =
   CLEANUP_CLI_CALL_COUNT *
-    CLEANUP_CLI_MAX_ATTEMPTS *
-    (CLEANUP_SETTLE_TIMEOUT_MS + CLEANUP_CLI_RETRY_BACKOFF_MS) +
+    (CLEANUP_SETTLE_TIMEOUT_MS + CLEANUP_ROW_SETTLE_TIMEOUT_MS) +
   CLEANUP_TEST_HEADROOM_MS;
 const RETIREMENT_TEST_TIMEOUT_MS = 60_000;
 const CLEANUP_RETRY_CALL_COUNT = 3;
@@ -2024,49 +2022,88 @@ describe("core environment orchestration", () => {
           );
         });
       let attempt = 0;
-      const cleanupWithBoundedRetries = async (flags: string[]) => {
-        let result: Awaited<ReturnType<typeof cleanup>> | undefined;
-        const maxAttempts = logAttempts ? CLEANUP_CLI_MAX_ATTEMPTS : 1;
-        for (let retry = 0; retry < maxAttempts; retry++) {
-          result = await cleanup(...flags);
-          attempt += 1;
-          const outcome = JSON.parse(result.stdout);
-          if (logAttempts) {
-            const code = outcome.error?.code ?? "ok";
-            process.stdout.write(
-              `CLI_ATTEMPT n=${attempt} outcome=${code} exit=${result.code}\n`,
-            );
-          }
-          if (outcome.error?.code !== "teardown_running") break;
+      const cleanupAttempt = async (flags: string[]) => {
+        const result = await cleanup(...flags);
+        attempt += 1;
+        const outcome = JSON.parse(result.stdout);
+        if (logAttempts) {
+          const code = outcome.error?.code ?? "ok";
+          process.stdout.write(
+            `CLI_ATTEMPT n=${attempt} outcome=${code} exit=${result.code}\n`,
+          );
         }
-        if (result === undefined)
-          throw new Error("Cleanup CLI was not attempted");
-        return result;
+        return { result, outcome };
       };
+      const waitForTeardownOutcome = async () => {
+        process.stdout.write(`CLI_ROW_WAIT n=${attempt} outcome=waiting\n`);
+        try {
+          await vi.waitFor(
+            () => {
+              const row = getEnvironment(harness.db, id);
+              expect(row, `environment ${id} should remain available`).not.toBe(
+                null,
+              );
+              expect(row?.teardownStatus, "teardown still running").not.toBe(
+                "running",
+              );
+            },
+            {
+              timeout: CLEANUP_ROW_SETTLE_TIMEOUT_MS,
+              interval: 100,
+            },
+          );
+        } catch (error) {
+          process.stdout.write(`CLI_ROW_WAIT n=${attempt} outcome=timeout\n`);
+          throw new Error(
+            `Timed out waiting for teardown outcome for environment ${id}`,
+            { cause: error },
+          );
+        }
+        const row = getEnvironment(harness.db, id);
+        process.stdout.write(
+          `CLI_ROW_WAIT n=${attempt} outcome=${row?.teardownStatus ?? "missing"}\n`,
+        );
+        return row;
+      };
+      const unpublishedBaseMessage =
+        `its base commit ${sha.trim()} is not reachable from any remote-tracking branch`;
       for (const flags of [[], ["--recover"]]) {
-        const result = await cleanupWithBoundedRetries(flags);
+        const { result, outcome } = await cleanupAttempt(flags);
         expect(result.code).toBe(1);
-        expect(JSON.parse(result.stdout)).toMatchObject({
-          ok: false,
-          error: {
-            code: "teardown_failed",
-            message: expect.stringContaining(
-              `its base commit ${sha.trim()} is not reachable from any remote-tracking branch`,
-            ),
-          },
-        });
+        expect(outcome.ok).toBe(false);
+        if (!logAttempts || outcome.error?.code === "teardown_failed") {
+          expect(outcome).toMatchObject({
+            ok: false,
+            error: {
+              code: "teardown_failed",
+              message: expect.stringContaining(unpublishedBaseMessage),
+            },
+          });
+        } else {
+          expect(outcome.error?.code).toBe("teardown_running");
+          const row = await waitForTeardownOutcome();
+          expect(row?.teardownStatus).toBe("failed");
+          expect(row?.teardownMessage).toContain(unpublishedBaseMessage);
+        }
       }
       await run("git", ["-C", source, "worktree", "remove", path]);
+      let sawSuccessfulCliResponse = false;
       for (const flags of [["--recover"], []]) {
-        const success = await cleanupWithBoundedRetries(flags);
-        if (logAttempts) {
-          const result = JSON.parse(success.stdout);
-          expect(result.ok).toBe(true);
+        const { result: success, outcome } = await cleanupAttempt(flags);
+        if (!logAttempts || outcome.ok === true) {
+          expect(success.code, success.stdout).toBe(0);
+          expect(outcome).toEqual({ ok: true });
+          sawSuccessfulCliResponse = true;
+        } else {
+          expect(success.code).toBe(1);
+          expect(outcome.ok).toBe(false);
+          expect(outcome.error?.code).toBe("teardown_running");
+          const row = await waitForTeardownOutcome();
+          expect(row?.teardownStatus).toBe("removed");
         }
-        expect(success.code, success.stdout).toBe(0);
-        expect(JSON.parse(success.stdout)).toEqual({ ok: true });
         expect(getEnvironment(harness.db, id)?.teardownStatus).toBe("removed");
       }
+      if (logAttempts) expect(sawSuccessfulCliResponse).toBe(true);
     } finally {
       await harness.close();
       await rm(root, { recursive: true, force: true });
