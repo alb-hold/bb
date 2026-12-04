@@ -248,6 +248,8 @@ jobs:
   # build dependencies could ever have been reused.
   package-smoke:
     name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    # The paid macOS run starts only after the Linux checks pass; the same checks still run before merge.
+    needs: [checks]
     # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ${{ matrix.os }}
@@ -256,9 +258,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS minutes are billed at a premium: the macOS smoke runs on pushes to main/ours only,
-        # not on every pull request push. Linux still runs on every ready PR.
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","node-version":"22.x","turbo-cache":"true"}]' || '[{"os":"ubuntu-latest","node-version":"22.x","turbo-cache":"true"},{"os":"macos-15","node-version":"22.x","turbo-cache":"false"}]') }}
+        include:
+          - os: ubuntu-latest
+            node-version: "22.x"
+            turbo-cache: "true"
+          - os: macos-15
+            node-version: "22.x"
+            turbo-cache: "false"
 
     steps:
       - name: Checkout repository
