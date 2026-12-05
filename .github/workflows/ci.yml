@@ -6,7 +6,9 @@ on:
       - main
       - ours
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    # converted_to_draft starts a run whose jobs all skip; the shared concurrency
+    # group cancels the paid run that was already going for the ready PR.
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 env:
