@@ -1,11 +1,13 @@
+import { createServer, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
   CodexAppServerExitedError,
   createCodexAppServerConnection,
   type CodexAppServerConnection,
   type CodexAppServerExitInfo,
+  type CodexAppServerRequestResponder,
 } from "./app-server-connection.js";
 
 const EPIPE_PAYLOAD_SIZE = 1024 * 1024;
@@ -196,25 +198,55 @@ describe("codex app-server connection", () => {
 
   it("preserves final output and exit details while stdio drains", async () => {
     const exited = deferred<CodexAppServerExitInfo>();
+    const descendantReady = deferred<Socket>();
+    const approvalRequested = deferred<CodexAppServerRequestResponder>();
+    const childExitObserved = deferred<void>();
+    const gateServer = createServer((socket) => {
+      socket.once("data", () => {
+        descendantReady.resolve(socket);
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      gateServer.once("error", reject);
+      gateServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const address = gateServer.address();
+    if (address === null || typeof address === "string") {
+      await new Promise<void>((resolve) => gateServer.close(() => resolve()));
+      throw new Error("Expected TCP gate address");
+    }
+
     const lateResponseLine = `${JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
       result: { thread: { id: "thread-from-final-output" } },
     })}\n`;
     const descendantScript = [
+      'const net = require("node:net");',
       `const line = ${JSON.stringify(lateResponseLine)};`,
-      "setTimeout(() => process.stdout.write(line, () => process.exit(0)), 250);",
+      `const control = net.connect(${address.port}, "127.0.0.1", () => {`,
+      '  control.write("ready");',
+      "});",
+      'control.on("error", () => process.exit(1));',
+      'control.once("data", () => {',
+      "  process.stdout.write(line, () => process.exit(0));",
+      "});",
+      'control.once("close", () => process.exit(0));',
     ].join("");
     const childScript = [
       'const { spawn } = require("node:child_process");',
-      'process.stdin.once("data", () => {',
-      'process.stderr.write("fixture stderr\\n");',
-      `process.stdout.write(${JSON.stringify(childRequestLine())}, () => {`,
       `spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}], { stdio: ["ignore", 1, "ignore"], detached: process.platform === "win32" });`,
-      "process.exit(7);",
-      "});",
+      'process.stdin.once("data", () => {',
+      '  process.stderr.write("fixture stderr\\n", () => {',
+      `    process.stdout.write(${JSON.stringify(childRequestLine())}, () => {`,
+      "      process.exit(7);",
+      "    });",
+      "  });",
       "});",
     ].join("");
+
+    let controlSocket: Socket | undefined;
+    let fakeSetTimeout: typeof setTimeout | undefined;
     const connection = createCodexAppServerConnection({
       command: process.execPath,
       args: ["-e", childScript],
@@ -223,20 +255,43 @@ describe("codex app-server connection", () => {
       recordThreadId: null,
       onNotification: () => undefined,
       onRequest: (_method, _params, responder) => {
-        setTimeout(() => responder.result({ decision: "accept" }), 100);
+        approvalRequested.resolve(responder);
       },
       onExit: exited.resolve,
     });
 
     try {
-      await expect(
-        connection.request({
-          method: "thread/start",
-          resultSchema: z.object({
-            thread: z.object({ id: z.string() }),
-          }),
+      controlSocket = await descendantReady.promise;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fakeSetTimeout = globalThis.setTimeout;
+      const wrappedSetTimeout = fakeSetTimeout;
+      globalThis.setTimeout = Object.assign(
+        (...args: Parameters<typeof setTimeout>) => {
+          const timer = wrappedSetTimeout(...args);
+          if (args[1] === 1_000) {
+            childExitObserved.resolve();
+          }
+          return timer;
+        },
+        wrappedSetTimeout,
+      );
+
+      const responsePromise = connection.request({
+        method: "thread/start",
+        resultSchema: z.object({
+          thread: z.object({ id: z.string() }),
         }),
-      ).resolves.toEqual({
+      });
+      const [responder] = await Promise.all([
+        approvalRequested.promise,
+        childExitObserved.promise,
+      ]);
+      expect(connection.exited).toBe(false);
+      responder.result({ decision: "accept" });
+      vi.advanceTimersByTime(500);
+      controlSocket.write("flush");
+
+      await expect(responsePromise).resolves.toEqual({
         thread: { id: "thread-from-final-output" },
       });
       await expect(exited.promise).resolves.toEqual({
@@ -251,7 +306,13 @@ describe("codex app-server connection", () => {
         spawnFailed: false,
       });
     } finally {
+      if (fakeSetTimeout !== undefined) {
+        globalThis.setTimeout = fakeSetTimeout;
+      }
+      vi.useRealTimers();
+      controlSocket?.destroy();
       await stopConnection(connection, exited.promise);
+      await new Promise<void>((resolve) => gateServer.close(() => resolve()));
     }
   }, 30_000);
 
