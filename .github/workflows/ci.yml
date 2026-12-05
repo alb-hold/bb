@@ -249,7 +249,7 @@ jobs:
   package-smoke:
     name: Package Smoke (${{ matrix.os }}, Node ${{ matrix.node-version }})
     # The paid macOS run starts only after the Linux checks pass; the same checks still run before merge.
-    needs: [checks]
+    needs: [checks, tests, plugin-forks]
     # Draft PRs do not run paid CI; it runs once the PR is ready, and on pushes to main/ours.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ${{ matrix.os }}
