@@ -673,6 +673,7 @@ export const threads = sqliteTable(
   },
   (table) => [
     index("threads_project_id_idx").on(table.projectId, table.id),
+    index("threads_updated_idx").on(table.updatedAt),
     index("threads_project_updated_idx").on(table.projectId, table.updatedAt),
     index("threads_project_archived_deleted_idx").on(
       table.projectId,

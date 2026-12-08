@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { getThread, listSweepItemFailures } from "@bb/db";
 import { threadScope } from "@bb/domain";
-import { threadPurgeSweep } from "../../src/services/threads/thread-purge.js";
+import {
+  purgeThreadBatch,
+  threadPurgeSweep,
+} from "../../src/services/threads/thread-purge.js";
 import {
   seedHostSession,
   seedProjectWithSource,
@@ -46,6 +49,14 @@ function deleteThreadRequest(harness: TestAppHarness, threadId: string) {
 }
 
 describe("paced thread deletion", () => {
+  it("deletes a bounded event chunk per transaction", async () => {
+    await withTestHarness(async (harness) => {
+      const thread = seedThreadWithEvents(harness, 100);
+      expect(purgeThreadBatch(harness.deps, thread.id)).toBe(false);
+      expect(countEvents(harness, thread.id)).toBe(84);
+    });
+  });
+
   it("keeps a deleted thread hidden until the purge sweep deletes its rows", async () => {
     await withTestHarness(async (harness) => {
       const thread = seedThreadWithEvents(harness, 200);

@@ -787,6 +787,18 @@ describe("slow query index plans", () => {
     db.$client.close();
   });
 
+  it("uses the updated-at index for recent local usage providers", () => {
+    const { db } = setup();
+    const details = queryPlanDetails({
+      db,
+      params: [Date.now() - 7 * 24 * 60 * 60 * 1000],
+      sql: "SELECT DISTINCT provider_id FROM threads WHERE updated_at >= ?",
+    });
+    expect(details).toMatch(/USING INDEX threads_updated_idx/u);
+    expect(details).not.toMatch(/SCAN threads/u);
+    db.$client.close();
+  });
+
   it.each([
     { afterSequence: undefined, limit: 25, queryCount: 2 },
     { afterSequence: 20, limit: 25, queryCount: 2 },

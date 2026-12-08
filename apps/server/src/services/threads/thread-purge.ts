@@ -13,14 +13,14 @@ const THREAD_PURGE_SLICE_MS = 10;
 const THREAD_PURGE_RUN_BUDGET_MS = 30_000;
 const BUSY_REST_FACTOR = 9;
 const IDLE_REST_FACTOR = 1;
-const PURGE_EVENT_ROWS = 64;
-const PURGE_EVENT_BYTES = 512 * 1024;
-const PURGE_ROWS = 128;
+const PURGE_EVENT_ROWS = 16;
+const PURGE_EVENT_BYTES = 128 * 1024;
+const PURGE_ROWS = 32;
 const STEP_COST_SMOOTHING = 0.2;
 
 type ThreadPurgeDeps = Pick<AppDeps, "db" | "hub" | "logger">;
 
-function purgeThreadBatch(deps: ThreadPurgeDeps, threadId: string): boolean {
+export function purgeThreadBatch(deps: ThreadPurgeDeps, threadId: string): boolean {
   const notifications = new NotificationBuffer();
   let finished = false;
   deps.db.transaction(

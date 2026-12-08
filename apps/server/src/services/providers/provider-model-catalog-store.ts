@@ -335,9 +335,18 @@ function evaluate(
   refreshed: boolean,
 ): CatalogDecision {
   const { failure, servable } = currentState(entry, fingerprint);
+  const pickerFallback =
+    access.kind === "picker" && entry.good !== null && servable === null
+      ? entry.good
+      : null;
+  const visibleCatalog = servable ?? pickerFallback;
   const active = failure !== null && now - failure.failedAt < FAILURE_TTL_MS;
-  if (servable !== null) {
-    const stale = !refreshed && !active && now - servable.fetchedAt >= FRESH_MS;
+  if (visibleCatalog !== null) {
+    const stale =
+      !refreshed &&
+      !active &&
+      (visibleCatalog.fingerprint !== fingerprint ||
+        now - visibleCatalog.fetchedAt >= FRESH_MS);
     if (
       stale &&
       access.kind === "validation" &&
@@ -349,8 +358,8 @@ function evaluate(
       kind: "serve",
       result: {
         kind: "catalog",
-        models: servable.models,
-        selectedOnlyModels: servable.selectedOnlyModels,
+        models: visibleCatalog.models,
+        selectedOnlyModels: visibleCatalog.selectedOnlyModels,
       },
       backgroundRefresh: stale,
     };

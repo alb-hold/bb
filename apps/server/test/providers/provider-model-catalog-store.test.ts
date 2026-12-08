@@ -497,7 +497,7 @@ describe("provider model catalog store", () => {
     });
   });
 
-  it("treats a fingerprint change as a missing catalog and never serves the old models", async () => {
+  it("serves the last known picker catalog while a changed fingerprint refreshes", async () => {
     await withTestHarness(async (harness) => {
       const host = setupCatalogHost(harness, {
         id: "host-catalog-fingerprint",
@@ -513,16 +513,18 @@ describe("provider model catalog store", () => {
         ...artifact,
         digest: "b".repeat(64),
       });
-      host.setAnswer(() => errorAnswer("command_failed"));
+      const held = createDeferredPromise<HostRpcHandlerResult>();
+      host.setAnswer(() => held.promise);
 
       const response = await host.read("claude-code");
-      expect(response.modelLoadError).toEqual({
-        providerId: "claude-code",
-        code: "failed",
-        detail: "model list command_failed",
-      });
-      expect(modelIds(response)).toEqual(CLAUDE_CODE_FALLBACK_MODEL_IDS);
+      expect(modelIds(response)).toEqual(["claude-code-model"]);
       expect(host.listRequests()).toHaveLength(2);
+      held.resolve(catalogAnswer(modelList("claude-refreshed-model")));
+      await vi.waitFor(async () => {
+        expect(modelIds(await host.read("claude-code"))).toEqual([
+          "claude-refreshed-model",
+        ]);
+      });
     });
   });
 

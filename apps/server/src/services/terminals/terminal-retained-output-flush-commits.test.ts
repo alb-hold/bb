@@ -122,6 +122,39 @@ describe("retained terminal output timer flush", () => {
     }
   });
 
+  it("bounds each timer pass to the fake-clock budget and continues on the next tick", async () => {
+    const fixture = await setup(14);
+    let now = 0;
+    fixture.lifecycle.options.retainedOutputTimerClock = () => {
+      now += 11;
+      return now;
+    };
+    const chunk = (index: number) => ({
+      seq: 0,
+      dataBase64: Buffer.from(`terminal ${index} output`).toString("base64"),
+    });
+    for (const [index, terminal] of fixture.terminals.entries()) {
+      fixture.harness.deps.terminalSessions.recordDirectTerminalOutputBatch({
+        daemonSessionId: fixture.session.id,
+        terminalId: terminal.id,
+        chunks: [chunk(index)],
+      });
+    }
+    fixture.db.$client.pragma("wal_checkpoint(TRUNCATE)");
+
+    fixture.lifecycle.flushAllRetainedOutputForTimer();
+
+    expect(fixture.scheduled).toHaveLength(1);
+    expect(countWalCommits(`${fixture.dbPath}-wal`).commits).toBe(1);
+    const retainedCount = () =>
+      fixture.db.$client
+        .prepare("SELECT COUNT(*) AS count FROM fork_terminal_output")
+        .get() as { count: number };
+    expect(retainedCount().count).toBe(2);
+    while (fixture.scheduled.length > 0) fixture.scheduled.shift()!();
+    expect(retainedCount().count).toBe(14);
+  });
+
   it("requeues the whole pass when its commit fails", async () => {
     const fixture = await setup(3);
     const chunkFor = (title: string) => ({
