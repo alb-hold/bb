@@ -104,6 +104,10 @@ const addedMigrations = [
     createdAt: 1795800861365,
     hash: "6b216e803d2b73c07eb49d380b1e6e80ea73bba633cd7c9d7742abae3a4bd5d7",
   },
+  {
+    createdAt: 1796765411498,
+    hash: "af96356df53120c07d446e7e06980ee786115b5e3f8037765c7691a599c75522",
+  },
 ];
 const ignoredIndexName = "fork_events_item_completion_lookup_idx";
 
