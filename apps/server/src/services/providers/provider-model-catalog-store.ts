@@ -336,7 +336,9 @@ function evaluate(
 ): CatalogDecision {
   const { failure, servable } = currentState(entry, fingerprint);
   const pickerFallback =
-    access.kind === "picker" && entry.good !== null && servable === null
+    access.kind === "picker" &&
+    entry.good !== null &&
+    entry.good.fingerprint !== fingerprint
       ? entry.good
       : null;
   const visibleCatalog = servable ?? pickerFallback;
