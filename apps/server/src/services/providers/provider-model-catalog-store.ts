@@ -352,7 +352,8 @@ function evaluate(
     if (
       stale &&
       access.kind === "validation" &&
-      lacksRequiredModel(servable, access.requiredModel)
+      (servable === null ||
+        lacksRequiredModel(servable, access.requiredModel))
     ) {
       return { kind: "wait" };
     }
