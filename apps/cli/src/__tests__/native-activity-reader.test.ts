@@ -25,6 +25,7 @@ import { createNativeActivityReporter } from "../native-activity-reporter.js";
 import { createNativeActivityWiring } from "../native-activity-wiring.js";
 import { EvictedRecordIndex } from "../native-activity-index.js";
 import {
+  claudeTranscriptFileIsQuiescent,
   MAX_SESSION_ADOPTIONS,
   measureResumedTranscript,
   NativeActivityReader,
@@ -750,6 +751,278 @@ describe("NativeActivityReader", () => {
       );
     },
   );
+
+  it("offers Claude idle evidence for transcripts larger than 32 MiB and rejects unmatched tools", () => {
+    const home = tempHome();
+    const directory = path.join(home, ".claude", "projects", "work");
+    mkdirSync(directory, { recursive: true });
+    const transcript = path.join(directory, `${SESSION_ID}.jsonl`);
+    const hooks = path.join(home, "hooks");
+    publishHooks(
+      hooks,
+      jsonl([
+        {
+          hook_event_name: "Stop",
+          session_id: SESSION_ID,
+          transcript_path: transcript,
+          background_tasks: [],
+          session_crons: [],
+        },
+      ]),
+    );
+    const stopMtime = statSync(path.join(hooks, "000000000001")).mtimeMs;
+    const earlierTimestamp = new Date(stopMtime - 1_000).toISOString();
+    const stopTimestamp = new Date(stopMtime + 20).toISOString();
+    const twoMiBPayload = "x".repeat(2 * 1024 * 1024);
+    const fd = openSync(transcript, "w");
+    try {
+      const writeRecord = (record: unknown) => {
+        writeSync(fd, `${JSON.stringify(record)}\n`);
+      };
+      writeRecord({
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "first turn" },
+      });
+      for (let index = 0; index < 17; index += 1) {
+        writeRecord({
+          type: "api-request-blob",
+          blob: twoMiBPayload,
+          seq: index,
+        });
+      }
+      writeRecord({
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp: earlierTimestamp,
+        preventedContinuation: false,
+      });
+      writeRecord({
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: earlierTimestamp,
+      });
+      writeRecord({
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "final turn" },
+      });
+      writeRecord({
+        type: "assistant",
+        sessionId: SESSION_ID,
+        message: { content: [{ type: "tool_use", id: "tool-large-1" }] },
+      });
+      writeRecord({
+        type: "user",
+        sessionId: SESSION_ID,
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "tool-large-1" }],
+        },
+      });
+      writeRecord({
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp: stopTimestamp,
+        preventedContinuation: false,
+      });
+      writeRecord({
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: stopTimestamp,
+      });
+    } finally {
+      closeSync(fd);
+    }
+    expect(statSync(transcript).size).toBeGreaterThan(32 * 1024 * 1024);
+    const reader = new NativeActivityReader(
+      CLAUDE_CLI,
+      { HOME: home },
+      hooks,
+      { kind: "start", id: SESSION_ID },
+    );
+    reader.read();
+    expect(reader.claudeIdleEvidence()?.nativeSessionId).toBe(SESSION_ID);
+
+    appendFileSync(
+      transcript,
+      jsonl([
+        {
+          type: "assistant",
+          sessionId: SESSION_ID,
+          message: { content: [{ type: "tool_use", id: "tool-unmatched" }] },
+        },
+        {
+          type: "system",
+          subtype: "stop_hook_summary",
+          timestamp: stopTimestamp,
+          preventedContinuation: false,
+        },
+        { type: "system", subtype: "turn_duration", timestamp: stopTimestamp },
+      ]),
+    );
+    expect(reader.claudeIdleEvidence()).toBeNull();
+  });
+
+  it("expands the tail scan window when a single turn exceeds the initial window", () => {
+    const home = tempHome();
+    const quiescentTranscript = path.join(home, `${SESSION_ID}-ok.jsonl`);
+    const unmatchedTranscript = path.join(home, `${SESSION_ID}-open.jsonl`);
+    const timestamp = "2026-10-11T10:05:00.000Z";
+    const stopStartedAt = Date.parse("2026-10-11T10:04:00.000Z");
+    const padding = "y".repeat(6_000);
+    const buildRecords = (includeToolResult: boolean): unknown[] => [
+      {
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "turn 1" },
+      },
+      {
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp: "2026-10-11T10:00:00.000Z",
+        preventedContinuation: false,
+      },
+      {
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: "2026-10-11T10:00:00.000Z",
+      },
+      {
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "turn 2" },
+      },
+      {
+        type: "assistant",
+        sessionId: SESSION_ID,
+        message: { content: [{ type: "tool_use", id: "early-tool" }] },
+      },
+      ...(includeToolResult
+        ? [
+            {
+              type: "user",
+              sessionId: SESSION_ID,
+              message: {
+                content: [{ type: "tool_result", tool_use_id: "early-tool" }],
+              },
+            },
+          ]
+        : []),
+      {
+        type: "assistant",
+        sessionId: SESSION_ID,
+        message: { content: [{ type: "text", text: padding }] },
+      },
+      {
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp,
+        preventedContinuation: false,
+      },
+      {
+        type: "system",
+        subtype: "turn_duration",
+        timestamp,
+      },
+    ];
+    writeFileSync(quiescentTranscript, jsonl(buildRecords(true)));
+    writeFileSync(unmatchedTranscript, jsonl(buildRecords(false)));
+    expect(
+      claudeTranscriptFileIsQuiescent(
+        quiescentTranscript,
+        SESSION_ID,
+        stopStartedAt,
+        4_096,
+      ),
+    ).toBe(true);
+    expect(
+      claudeTranscriptFileIsQuiescent(
+        unmatchedTranscript,
+        SESSION_ID,
+        stopStartedAt,
+        4_096,
+      ),
+    ).toBe(false);
+  });
+
+  it("offers Claude idle evidence for a resumed quiescent session after SessionStart unless quarantined", () => {
+    const host = createFakePluginHost({ pluginId: "provider-claude-code" });
+    claudeCodePlugin(host.bb);
+    const cli = host.harness.registrations.providerRegistrations.find(
+      (entry) => entry.id === "claude-code",
+    )?.experimental_nativeTerminal;
+    if (cli === undefined) throw new Error("Claude native declaration missing");
+
+    const home = tempHome();
+    const directory = path.join(home, ".claude", "projects", "work");
+    mkdirSync(directory, { recursive: true });
+    const transcript = path.join(directory, `${SESSION_ID}.jsonl`);
+    const preResumeTimestamp = "2026-10-11T09:00:00.000Z";
+    writeFileSync(
+      transcript,
+      jsonl([
+        {
+          type: "user",
+          sessionId: SESSION_ID,
+          message: { content: "finished earlier" },
+        },
+        {
+          type: "system",
+          subtype: "stop_hook_summary",
+          timestamp: preResumeTimestamp,
+          preventedContinuation: false,
+        },
+        {
+          type: "system",
+          subtype: "turn_duration",
+          timestamp: preResumeTimestamp,
+        },
+      ]),
+    );
+
+    const hooks = path.join(home, "hooks");
+    const reader = new NativeActivityReader(cli, { HOME: home }, hooks, {
+      kind: "resume",
+      id: SESSION_ID,
+      transcriptFile: transcript,
+      offset: statSync(transcript).size,
+    });
+    expect(reader.claudeIdleEvidence()).toBeNull();
+
+    publishHooks(
+      hooks,
+      jsonl([{ hook_event_name: "SessionStart", session_id: SESSION_ID }]),
+    );
+    expect(reader.read()).toEqual([]);
+    expect(reader.claudeIdleEvidence()?.nativeSessionId).toBe(SESSION_ID);
+
+    const quarantinedHooks = path.join(home, "quarantined-hooks");
+    const quarantinedReader = new NativeActivityReader(
+      cli,
+      { HOME: home },
+      quarantinedHooks,
+      {
+        kind: "resume",
+        id: SESSION_ID,
+        transcriptFile: transcript,
+        offset: statSync(transcript).size,
+      },
+    );
+    publishHooks(
+      quarantinedHooks,
+      jsonl([
+        {
+          hook_event_name: "UserPromptSubmit",
+          session_id: "foreign-session",
+          prompt_id: "foreign-turn",
+          prompt: "foreign",
+        },
+        { hook_event_name: "SessionStart", session_id: SESSION_ID },
+      ]),
+    );
+    expect(quarantinedReader.read()).toEqual([]);
+    expect(quarantinedReader.claudeIdleEvidence()).toBeNull();
+  });
 
   it("does not recover from a matching Stop, unknown event, or unmatched permission close", () => {
     const fixture = claudeFixture();

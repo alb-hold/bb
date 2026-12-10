@@ -803,12 +803,17 @@ export async function createHostDaemonApp(
       : { resolvedAtMs: options.runtimeShellEnvResolvedAtMs }),
   });
   const withMaintenanceRuntime = async <TResult>(
-    shellEnv: RuntimeShellEnvRefreshArgs,
+    shellEnv: RuntimeShellEnvRefreshArgs & { providerId?: string },
     request: (runtime: AgentRuntime) => Promise<TResult>,
   ): Promise<TResult> => {
     await runtimeShellEnvCache.refresh(shellEnv);
     return runtimeManager.withProviderMaintenanceRuntime(
-      { dataDir: options.dataDir },
+      {
+        dataDir: options.dataDir,
+        ...(shellEnv.providerId === undefined
+          ? {}
+          : { providerId: shellEnv.providerId }),
+      },
       request,
     );
   };
@@ -940,28 +945,34 @@ export async function createHostDaemonApp(
       }),
     runtimeManager,
     listModels: (args) =>
-      withMaintenanceRuntime({ allowStale: false }, (runtime) =>
-        runtime.listModels(args),
+      withMaintenanceRuntime(
+        { allowStale: false, providerId: args.providerId },
+        (runtime) => runtime.listModels(args),
       ),
     listCommands: (args) =>
-      withMaintenanceRuntime({ allowStale: true }, (runtime) =>
-        runtime.listCommands(args),
+      withMaintenanceRuntime(
+        { allowStale: true, providerId: args.providerId },
+        (runtime) => runtime.listCommands(args),
       ),
     providerHealth: (args) =>
-      withMaintenanceRuntime({ allowStale: false }, (runtime) =>
-        runtime.providerHealth(args),
+      withMaintenanceRuntime(
+        { allowStale: false, providerId: args.providerId },
+        (runtime) => runtime.providerHealth(args),
       ),
     providerUsage: (args) =>
-      withMaintenanceRuntime({ allowStale: true }, (runtime) =>
-        runtime.providerUsage(args),
+      withMaintenanceRuntime(
+        { allowStale: true, providerId: args.providerId },
+        (runtime) => runtime.providerUsage(args),
       ),
     providerInstallationStatus: (args) =>
-      withMaintenanceRuntime({ allowStale: false }, (runtime) =>
-        runtime.providerInstallationStatus(args),
+      withMaintenanceRuntime(
+        { allowStale: false, providerId: args.providerId },
+        (runtime) => runtime.providerInstallationStatus(args),
       ),
     providerInstallationRun: (args) =>
-      withMaintenanceRuntime({ allowStale: false }, (runtime) =>
-        runtime.providerInstallationRun(args),
+      withMaintenanceRuntime(
+        { allowStale: false, providerId: args.providerId },
+        (runtime) => runtime.providerInstallationRun(args),
       ),
     refreshShellEnv: async (args) => {
       await runtimeShellEnvCache.refresh(args);

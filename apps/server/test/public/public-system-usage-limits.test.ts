@@ -886,4 +886,278 @@ describe("GET /api/v1/system/usage-limits", () => {
       }
     });
   });
+
+  it("preserves pre-7d token and context baselines without counting pre-7d usage", async () => {
+    await withTestHarness(async (harness) => {
+      const now = Date.now();
+      const eightDaysAgo = now - 8 * 24 * 60 * 60 * 1_000;
+      const recentAt = now - 30 * 60 * 1_000;
+      const { host, session, thread } = seedThreadFixture(harness, {
+        session: { id: "host-antigravity-pre7d-baseline" },
+        thread: { providerId: "acp-antigravity-acp" },
+      });
+      seedPrimaryHost(harness.deps, host.id);
+      const responder = registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle: handleUsageRequest,
+      });
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 1,
+        createdAt: eightDaysAgo,
+        type: "thread/contextWindowUsage/updated",
+        scope: threadScope(),
+        data: {
+          providerThreadId: "agy-base-1",
+          contextWindowUsage: {
+            usedTokens: 50_000,
+            modelContextWindow: 1_048_576,
+            estimated: false,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 2,
+        createdAt: eightDaysAgo + 500,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-old"),
+        data: {
+          providerThreadId: "agy-base-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 8_000,
+              cachedInputTokens: 0,
+              outputTokens: 2_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 10_000,
+            },
+            total: {
+              inputTokens: 8_000,
+              cachedInputTokens: 0,
+              outputTokens: 2_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 10_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 3,
+        createdAt: eightDaysAgo + 1_000,
+        type: "turn/completed",
+        scope: turnScope("turn-old"),
+        data: { providerThreadId: "agy-base-1", status: "completed" },
+      });
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 4,
+        createdAt: recentAt,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-repeat"),
+        data: {
+          providerThreadId: "agy-base-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 8_000,
+              cachedInputTokens: 0,
+              outputTokens: 2_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 10_000,
+            },
+            total: {
+              inputTokens: 8_000,
+              cachedInputTokens: 0,
+              outputTokens: 2_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 10_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 5,
+        createdAt: recentAt + 1_000,
+        type: "turn/completed",
+        scope: turnScope("turn-repeat"),
+        data: { providerThreadId: "agy-base-1", status: "completed" },
+      });
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 6,
+        createdAt: recentAt + 2_000,
+        type: "thread/contextWindowUsage/updated",
+        scope: threadScope(),
+        data: {
+          providerThreadId: "agy-base-1",
+          contextWindowUsage: {
+            usedTokens: 54_000,
+            modelContextWindow: 1_048_576,
+            estimated: false,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-base-1",
+        sequence: 7,
+        createdAt: recentAt + 3_000,
+        type: "turn/completed",
+        scope: turnScope("turn-ctx"),
+        data: { providerThreadId: "agy-base-1", status: "completed" },
+      });
+
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 8,
+        createdAt: eightDaysAgo + 2_000,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-pre-reset-1"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            total: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 9,
+        createdAt: eightDaysAgo + 2_500,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-pre-reset-2"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              reasoningOutputTokens: 0,
+              totalTokens: 0,
+            },
+            total: {
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              reasoningOutputTokens: 0,
+              totalTokens: 0,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 10,
+        createdAt: eightDaysAgo + 3_000,
+        type: "turn/completed",
+        scope: turnScope("turn-pre-reset-2"),
+        data: { providerThreadId: "agy-reset-1", status: "completed" },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 11,
+        createdAt: recentAt + 4_000,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-post-reset"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            total: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 12,
+        createdAt: recentAt + 5_000,
+        type: "turn/completed",
+        scope: turnScope("turn-post-reset"),
+        data: { providerThreadId: "agy-reset-1", status: "completed" },
+      });
+
+      try {
+        const response = await harness.app.request(
+          `/api/v1/system/usage-limits?hostId=${host.id}&providerId=acp-antigravity-acp`,
+        );
+        expect(response.status).toBe(200);
+        const body = (await readJson(response)) as ProviderUsageResponse;
+        expect(body["acp-antigravity-acp"]).toEqual({
+          status: "ok",
+          accountEmail: null,
+          planLabel: null,
+          windows: [],
+          localUsage: {
+            source: "local-events",
+            estimated: true,
+            lastActivityAt: recentAt + 5_000,
+            windows: [
+              {
+                label: "5 hour",
+                windowMinutes: 300,
+                tokens: 9_000,
+                turns: 3,
+              },
+              {
+                label: "7 day",
+                windowMinutes: 10_080,
+                tokens: 9_000,
+                turns: 3,
+              },
+            ],
+          },
+        });
+      } finally {
+        responder.unregister();
+      }
+    });
+  });
 });

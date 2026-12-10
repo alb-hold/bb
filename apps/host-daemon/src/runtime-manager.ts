@@ -75,6 +75,7 @@ type StopWatching = () => void | Promise<void>;
 const STOP_WATCHING: StopWatching = () => undefined;
 const PROVIDER_MAINTENANCE_WORKSPACE_DIR = "provider-maintenance-workspace";
 const PROVIDER_MAINTENANCE_IDLE_TIMEOUT_MS = 60_000;
+const SHARED_PROVIDER_MAINTENANCE_SLOT_KEY = "__shared__";
 const PROVIDER_PROCESS_EXIT_DETAIL_MAX_LENGTH = 4000;
 
 interface RuntimeSkillConfig {
@@ -256,8 +257,10 @@ interface PendingEnvironmentProvision {
 }
 
 interface ProviderMaintenanceRuntimeSlot {
+  key: string;
   runtime: Promise<AgentRuntime>;
   activeRequests: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const FNM_MULTISHELL_PATH_ENTRY = /([\\/]fnm_multishells[\\/])[^\\/]+/;
@@ -334,7 +337,10 @@ export class RuntimeManager {
     Map<string, Set<Promise<void>>>
   >();
   private readonly threadControlTails = new Map<string, Promise<void>>();
-  private providerMaintenanceSlot: ProviderMaintenanceRuntimeSlot | null = null;
+  private readonly providerMaintenanceSlots = new Map<
+    string,
+    ProviderMaintenanceRuntimeSlot
+  >();
   private readonly retiredProviderMaintenanceSlots =
     new Set<ProviderMaintenanceRuntimeSlot>();
   private runtimesClosed = false;
@@ -346,8 +352,6 @@ export class RuntimeManager {
   }[] = [];
   private adoptionSettled = settledAdoptionGate();
 
-  private providerMaintenanceIdleTimer: ReturnType<typeof setTimeout> | null =
-    null;
   readonly providerInstallationGate: ProviderInstallationGate;
   private stopWatchingDataDirSkillsRoot: StopWatching = STOP_WATCHING;
 
@@ -845,16 +849,33 @@ export class RuntimeManager {
     }
   }
 
-  private async retireProviderMaintenanceRuntime(): Promise<void> {
-    this.clearProviderMaintenanceIdleTimer();
-    const slot = this.providerMaintenanceSlot;
-    this.providerMaintenanceSlot = null;
-    if (!slot) return;
+  private async retireProviderMaintenanceSlot(
+    slot: ProviderMaintenanceRuntimeSlot,
+  ): Promise<void> {
+    this.clearProviderMaintenanceSlotIdleTimer(slot);
+    if (this.providerMaintenanceSlots.get(slot.key) === slot) {
+      this.providerMaintenanceSlots.delete(slot.key);
+    }
     if (slot.activeRequests > 0) {
       this.retiredProviderMaintenanceSlots.add(slot);
       return;
     }
     await this.shutdownProviderMaintenanceSlot(slot);
+  }
+
+  private async retireProviderMaintenanceRuntime(): Promise<void> {
+    const slots = [...this.providerMaintenanceSlots.values()];
+    this.providerMaintenanceSlots.clear();
+    const shutdowns: Promise<void>[] = [];
+    for (const slot of slots) {
+      this.clearProviderMaintenanceSlotIdleTimer(slot);
+      if (slot.activeRequests > 0) {
+        this.retiredProviderMaintenanceSlots.add(slot);
+      } else {
+        shutdowns.push(this.shutdownProviderMaintenanceSlot(slot));
+      }
+    }
+    await Promise.all(shutdowns);
   }
 
   private async shutdownProviderMaintenanceSlot(
@@ -865,22 +886,26 @@ export class RuntimeManager {
   }
 
   private async shutdownAllProviderMaintenanceRuntimes(): Promise<void> {
-    this.clearProviderMaintenanceIdleTimer();
     const slots = [
-      this.providerMaintenanceSlot,
+      ...this.providerMaintenanceSlots.values(),
       ...this.retiredProviderMaintenanceSlots,
-    ].filter((slot) => slot !== null);
-    this.providerMaintenanceSlot = null;
+    ];
+    for (const slot of slots) {
+      this.clearProviderMaintenanceSlotIdleTimer(slot);
+    }
+    this.providerMaintenanceSlots.clear();
     this.retiredProviderMaintenanceSlots.clear();
     await Promise.all(
       slots.map((slot) => this.shutdownProviderMaintenanceSlot(slot)),
     );
   }
 
-  private clearProviderMaintenanceIdleTimer(): void {
-    if (this.providerMaintenanceIdleTimer === null) return;
-    clearTimeout(this.providerMaintenanceIdleTimer);
-    this.providerMaintenanceIdleTimer = null;
+  private clearProviderMaintenanceSlotIdleTimer(
+    slot: ProviderMaintenanceRuntimeSlot,
+  ): void {
+    if (slot.idleTimer === null) return;
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = null;
   }
 
   private releaseIdleProviderMaintenanceSlot(
@@ -895,24 +920,27 @@ export class RuntimeManager {
       });
       return;
     }
-    if (this.providerMaintenanceSlot !== slot) return;
+    if (this.providerMaintenanceSlots.get(slot.key) !== slot) return;
 
-    this.clearProviderMaintenanceIdleTimer();
+    this.clearProviderMaintenanceSlotIdleTimer(slot);
     const timeoutMs =
       this.options.providerMaintenanceIdleTimeoutMs ??
       PROVIDER_MAINTENANCE_IDLE_TIMEOUT_MS;
-    this.providerMaintenanceIdleTimer = setTimeout(() => {
-      this.providerMaintenanceIdleTimer = null;
-      if (this.providerMaintenanceSlot !== slot || slot.activeRequests > 0) {
+    slot.idleTimer = setTimeout(() => {
+      slot.idleTimer = null;
+      if (
+        this.providerMaintenanceSlots.get(slot.key) !== slot ||
+        slot.activeRequests > 0
+      ) {
         return;
       }
       void this.deferWhileProviderSignInRenews("provider-maintenance-idle")
         .then(() => {
           if (
-            this.providerMaintenanceSlot === slot &&
+            this.providerMaintenanceSlots.get(slot.key) === slot &&
             slot.activeRequests === 0
           )
-            return this.retireProviderMaintenanceRuntime();
+            return this.retireProviderMaintenanceSlot(slot);
         })
         .catch((error) => {
           this.options.logger?.warn(
@@ -921,7 +949,7 @@ export class RuntimeManager {
           );
         });
     }, timeoutMs);
-    this.providerMaintenanceIdleTimer.unref();
+    slot.idleTimer.unref();
   }
 
   private async deferWhileProviderSignInRenews(reason: string): Promise<void> {
@@ -977,37 +1005,44 @@ export class RuntimeManager {
 
   private currentProviderMaintenanceSlot(args: {
     dataDir: string;
+    providerId?: string;
   }): ProviderMaintenanceRuntimeSlot {
-    if (this.providerMaintenanceSlot) {
-      return this.providerMaintenanceSlot;
+    const key = args.providerId ?? SHARED_PROVIDER_MAINTENANCE_SLOT_KEY;
+    const existing = this.providerMaintenanceSlots.get(key);
+    if (existing) {
+      return existing;
     }
     const slot: ProviderMaintenanceRuntimeSlot = {
+      key,
       runtime: Promise.resolve().then(() =>
         this.createProviderMaintenanceRuntime(args, slot),
       ),
       activeRequests: 0,
+      idleTimer: null,
     };
     slot.runtime.catch(() => {
-      if (this.providerMaintenanceSlot === slot) {
-        this.providerMaintenanceSlot = null;
+      if (this.providerMaintenanceSlots.get(key) === slot) {
+        this.clearProviderMaintenanceSlotIdleTimer(slot);
+        this.providerMaintenanceSlots.delete(key);
       }
     });
-    this.providerMaintenanceSlot = slot;
+    this.providerMaintenanceSlots.set(key, slot);
     return slot;
   }
 
   async ensureProviderMaintenanceRuntime(args: {
     dataDir: string;
+    providerId?: string;
   }): Promise<AgentRuntime> {
     return this.currentProviderMaintenanceSlot(args).runtime;
   }
 
   async withProviderMaintenanceRuntime<TResult>(
-    args: { dataDir: string },
+    args: { dataDir: string; providerId?: string },
     request: (runtime: AgentRuntime) => Promise<TResult>,
   ): Promise<TResult> {
-    this.clearProviderMaintenanceIdleTimer();
     const slot = this.currentProviderMaintenanceSlot(args);
+    this.clearProviderMaintenanceSlotIdleTimer(slot);
     slot.activeRequests += 1;
     try {
       return await request(await slot.runtime);
@@ -1565,10 +1600,11 @@ export class RuntimeManager {
       onProcessExit: (info) => {
         if (
           runtime &&
-          this.providerMaintenanceSlot === slot &&
+          this.providerMaintenanceSlots.get(slot.key) === slot &&
           runtime.listRunningProviders().length === 0
         ) {
-          this.providerMaintenanceSlot = null;
+          this.clearProviderMaintenanceSlotIdleTimer(slot);
+          this.providerMaintenanceSlots.delete(slot.key);
         }
         this.options.onProcessExit?.(info);
       },
