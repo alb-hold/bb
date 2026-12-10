@@ -1167,6 +1167,47 @@ describe("RuntimeManager", () => {
     }
   });
 
+  it("shuts down an idle provider maintenance slot even while another provider is polled", async () => {
+    vi.useFakeTimers();
+    try {
+      const dataDir = await makeTempDir("bb-provider-maintenance-isolated-");
+      const polledRuntime = createFakeRuntime();
+      const idleRuntime = createFakeRuntime();
+      const createRuntime = vi
+        .fn()
+        .mockReturnValueOnce(polledRuntime)
+        .mockReturnValueOnce(idleRuntime);
+      const manager = new RuntimeManager({
+        createRuntime,
+        providerMaintenanceIdleTimeoutMs: 100,
+      });
+
+      await manager.withProviderMaintenanceRuntime(
+        { dataDir, providerId: "local-abliterated" },
+        async () => "ok",
+      );
+      await manager.withProviderMaintenanceRuntime(
+        { dataDir, providerId: "claude-code" },
+        async () => "ok",
+      );
+
+      await vi.advanceTimersByTimeAsync(60);
+      await manager.withProviderMaintenanceRuntime(
+        { dataDir, providerId: "local-abliterated" },
+        async () => "ok",
+      );
+      await vi.advanceTimersByTimeAsync(45);
+
+      expect(idleRuntime.shutdown).toHaveBeenCalledOnce();
+      expect(polledRuntime.shutdown).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(60);
+      expect(polledRuntime.shutdown).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retires a busy provider maintenance runtime after its requests finish when the shell env changes", async () => {
     const dataDir = await makeTempDir("bb-provider-maintenance-retire-");
     const firstRuntime = createFakeRuntime();

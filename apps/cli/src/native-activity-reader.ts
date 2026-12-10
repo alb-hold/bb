@@ -1,5 +1,5 @@
 import type { ProviderNativeTerminal } from "@bb/domain";
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import {
   classifyHookRecord,
   classifyTranscriptRecord,
@@ -38,67 +38,249 @@ const ADOPTION_RETRY_AFTER_MS = 2_000;
 const MAX_ADOPTION_ATTEMPTS_TRACKED = 64;
 const MAX_HELD_FOREIGN_RECORDS = 64;
 const HELD_FOREIGN_RECORD_TTL_MS = 60_000;
-const MAX_CLAUDE_IDLE_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
+const CLAUDE_IDLE_INITIAL_TAIL_BYTES = 32 * 1024 * 1024;
+const CLAUDE_IDLE_MAX_TAIL_BYTES = 128 * 1024 * 1024;
+const CLAUDE_IDLE_READ_CHUNK_BYTES = 64 * 1024;
+const CLAUDE_IDLE_LARGE_LINE_THRESHOLD_BYTES = 1024 * 1024;
+const CLAUDE_IDLE_MAX_LINE_BYTES = 64 * 1024 * 1024;
+const CLAUDE_IDLE_PREFIX_PROBE_BYTES = 256;
+const IGNORABLE_LARGE_CLAUDE_RECORD_PREFIX =
+  /^\s*\{\s*"type"\s*:\s*"(?:api-request-blob|file-history-snapshot|file-history-delta|prompt_snapshot)"/u;
 
-function claudeTranscriptIsQuiescent(
-  transcript: string,
+function isIgnorableLargeClaudeLinePrefix(prefix: Buffer): boolean {
+  return IGNORABLE_LARGE_CLAUDE_RECORD_PREFIX.test(prefix.toString("utf8"));
+}
+
+function scanClaudeTranscriptWindow(
+  fd: number,
+  size: number,
+  startOffset: number,
   sessionId: string,
   stopStartedAt: number,
-): boolean {
-  if (!transcript.endsWith("\n")) return false;
+): { anchored: boolean; quiescent: boolean } {
+  if (size <= 0) return { anchored: true, quiescent: false };
+  const tailByte = Buffer.allocUnsafe(1);
+  if (readSync(fd, tailByte, 0, 1, size - 1) !== 1 || tailByte[0] !== 0x0a) {
+    return { anchored: true, quiescent: false };
+  }
+
   const tools = new Set<string>();
+  let anchored = startOffset === 0;
+  let sawPriorStopCompleted = false;
+  let sawCompletedTurnBoundary = false;
   let stopCompleted = false;
   let turnCompleted = false;
-  try {
-    for (const line of transcript.split("\n")) {
-      if (line.length === 0) continue;
-      const record: unknown = JSON.parse(line);
-      const type = readRecordField(record, "type");
-      if (type === "queue-operation") {
-        stopCompleted = false;
-        turnCompleted = false;
+
+  const processLine = (line: string): boolean => {
+    if (line.length === 0) return true;
+    const record: unknown = JSON.parse(line);
+    const type = readRecordField(record, "type");
+    if (type === "queue-operation") {
+      stopCompleted = false;
+      turnCompleted = false;
+      sawPriorStopCompleted = false;
+    }
+    if (type === "user" || type === "assistant") {
+      const content = readRecordField(record, "message.content");
+      if (
+        !anchored &&
+        (sawCompletedTurnBoundary ||
+          (size - startOffset >= 64 * 1024 * 1024 &&
+            type === "user" &&
+            typeof content === "string"))
+      ) {
+        tools.clear();
+        anchored = true;
       }
-      if (type === "user" || type === "assistant") {
-        if (readRecordField(record, "sessionId") !== sessionId) return false;
-        stopCompleted = false;
-        turnCompleted = false;
-        const content = readRecordField(record, "message.content");
-        if (!Array.isArray(content)) continue;
-        for (const block of content) {
-          switch (readRecordField(block, "type")) {
-            case "tool_use": {
-              const id = readRecordField(block, "id");
-              if (typeof id !== "string") return false;
-              tools.add(id);
-              break;
-            }
-            case "tool_result": {
-              const id = readRecordField(block, "tool_use_id");
-              if (typeof id !== "string") return false;
-              tools.delete(id);
-              break;
-            }
+      if (readRecordField(record, "sessionId") !== sessionId) return false;
+      stopCompleted = false;
+      turnCompleted = false;
+      sawPriorStopCompleted = false;
+      if (!Array.isArray(content)) return true;
+      for (const block of content) {
+        switch (readRecordField(block, "type")) {
+          case "tool_use": {
+            const id = readRecordField(block, "id");
+            if (typeof id !== "string") return false;
+            tools.add(id);
+            break;
+          }
+          case "tool_result": {
+            const id = readRecordField(block, "tool_use_id");
+            if (typeof id !== "string") return false;
+            tools.delete(id);
+            break;
           }
         }
       }
-      if (type !== "system") continue;
-      const subtype = readRecordField(record, "subtype");
-      const timestamp = readRecordField(record, "timestamp");
-      const afterStop =
-        typeof timestamp === "string" && Date.parse(timestamp) >= stopStartedAt;
-      if (subtype === "stop_hook_summary") {
-        stopCompleted =
-          afterStop &&
-          readRecordField(record, "preventedContinuation") === false;
-        turnCompleted = false;
-      } else if (subtype === "turn_duration") {
-        turnCompleted = stopCompleted && afterStop;
+    }
+    if (type !== "system") return true;
+    const subtype = readRecordField(record, "subtype");
+    const timestamp = readRecordField(record, "timestamp");
+    const afterStop =
+      typeof timestamp === "string" && Date.parse(timestamp) >= stopStartedAt;
+    if (subtype === "stop_hook_summary") {
+      const allowed = readRecordField(record, "preventedContinuation") === false;
+      sawPriorStopCompleted = allowed;
+      stopCompleted = afterStop && allowed;
+      turnCompleted = false;
+    } else if (subtype === "turn_duration") {
+      if (sawPriorStopCompleted) sawCompletedTurnBoundary = true;
+      turnCompleted = stopCompleted && afterStop;
+    }
+    return true;
+  };
+
+  const chunk = Buffer.allocUnsafe(
+    Math.min(CLAUDE_IDLE_READ_CHUNK_BYTES, Math.max(1, size - startOffset)),
+  );
+  let position = startOffset;
+  let skippingPartialFirstLine = startOffset > 0;
+  let skippingLargeIgnorableLine = false;
+  let lineParts: Buffer[] = [];
+  let lineBytes = 0;
+  let prefixBytes = Buffer.alloc(0);
+
+  const resetLineBuffer = (): void => {
+    lineParts = [];
+    lineBytes = 0;
+    prefixBytes = Buffer.alloc(0);
+    skippingLargeIgnorableLine = false;
+  };
+
+  const appendSegment = (segment: Buffer): boolean => {
+    if (segment.length === 0 || skippingLargeIgnorableLine) return true;
+    if (prefixBytes.length < CLAUDE_IDLE_PREFIX_PROBE_BYTES) {
+      const needed = CLAUDE_IDLE_PREFIX_PROBE_BYTES - prefixBytes.length;
+      const slice = Buffer.from(
+        segment.subarray(0, Math.min(needed, segment.length)),
+      );
+      prefixBytes =
+        prefixBytes.length === 0 ? slice : Buffer.concat([prefixBytes, slice]);
+    }
+    const nextBytes = lineBytes + segment.length;
+    if (
+      nextBytes > CLAUDE_IDLE_LARGE_LINE_THRESHOLD_BYTES &&
+      isIgnorableLargeClaudeLinePrefix(prefixBytes)
+    ) {
+      lineParts = [];
+      lineBytes = 0;
+      skippingLargeIgnorableLine = true;
+      return true;
+    }
+    if (nextBytes > CLAUDE_IDLE_MAX_LINE_BYTES) return false;
+    lineParts.push(Buffer.from(segment));
+    lineBytes = nextBytes;
+    return true;
+  };
+
+  try {
+    while (position < size) {
+      const toRead = Math.min(chunk.length, size - position);
+      const bytesRead = readSync(fd, chunk, 0, toRead, position);
+      if (bytesRead <= 0) break;
+      position += bytesRead;
+      let cursor = 0;
+
+      if (skippingPartialFirstLine) {
+        const firstNewline = chunk.subarray(0, bytesRead).indexOf(0x0a);
+        if (firstNewline === -1) continue;
+        skippingPartialFirstLine = false;
+        cursor = firstNewline + 1;
+      }
+
+      while (cursor < bytesRead) {
+        const windowSlice = chunk.subarray(cursor, bytesRead);
+        const newlineIndex = windowSlice.indexOf(0x0a);
+        if (newlineIndex === -1) {
+          if (!appendSegment(windowSlice)) {
+            return { anchored: true, quiescent: false };
+          }
+          break;
+        }
+        const segment = windowSlice.subarray(0, newlineIndex);
+        cursor += newlineIndex + 1;
+        if (skippingLargeIgnorableLine) {
+          resetLineBuffer();
+          continue;
+        }
+        if (lineBytes === 0) {
+          if (
+            segment.length <= CLAUDE_IDLE_LARGE_LINE_THRESHOLD_BYTES ||
+            !isIgnorableLargeClaudeLinePrefix(
+              segment.subarray(
+                0,
+                Math.min(CLAUDE_IDLE_PREFIX_PROBE_BYTES, segment.length),
+              ),
+            )
+          ) {
+            if (segment.length > CLAUDE_IDLE_MAX_LINE_BYTES) {
+              return { anchored: true, quiescent: false };
+            }
+            if (!processLine(segment.toString("utf8"))) {
+              return { anchored: true, quiescent: false };
+            }
+          }
+          continue;
+        }
+        if (!appendSegment(segment)) {
+          return { anchored: true, quiescent: false };
+        }
+        if (!skippingLargeIgnorableLine) {
+          const fullLine = Buffer.concat(lineParts, lineBytes).toString("utf8");
+          resetLineBuffer();
+          if (!processLine(fullLine)) {
+            return { anchored: true, quiescent: false };
+          }
+        } else {
+          resetLineBuffer();
+        }
       }
     }
   } catch {
-    return false;
+    return { anchored: true, quiescent: false };
   }
-  return turnCompleted && tools.size === 0;
+
+  if (lineBytes > 0 || skippingLargeIgnorableLine || skippingPartialFirstLine) {
+    return { anchored: true, quiescent: false };
+  }
+  return { anchored, quiescent: anchored && turnCompleted && tools.size === 0 };
+}
+
+export function claudeTranscriptFileIsQuiescent(
+  filePath: string,
+  sessionId: string,
+  stopStartedAt: number,
+  initialTailBytes = CLAUDE_IDLE_INITIAL_TAIL_BYTES,
+): boolean {
+  let fd: number | null = null;
+  try {
+    fd = openSync(filePath, "r");
+    const size = fstatSync(fd).size;
+    let windowBytes = Math.max(4096, initialTailBytes);
+    for (;;) {
+      const startOffset = size <= windowBytes ? 0 : size - windowBytes;
+      const result = scanClaudeTranscriptWindow(
+        fd,
+        size,
+        startOffset,
+        sessionId,
+        stopStartedAt,
+      );
+      if (
+        result.anchored ||
+        startOffset === 0 ||
+        windowBytes >= CLAUDE_IDLE_MAX_TAIL_BYTES
+      ) {
+        return result.quiescent;
+      }
+      windowBytes = Math.min(CLAUDE_IDLE_MAX_TAIL_BYTES, windowBytes * 2);
+    }
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
 }
 export type NativeActivityStart =
   | { kind: "discover" }
@@ -185,6 +367,7 @@ export class NativeActivityReader {
   private readonly completedTurns = new Map<string, string>();
 
   private sessionStartedAt: string | null = null;
+  private resumedTranscriptFile: string | null = null;
   private claudeStop: {
     file: string;
     sessionId: string;
@@ -222,6 +405,7 @@ export class NativeActivityReader {
     if (start.kind === "resume") {
       this.sessionId = start.id;
       this.transcriptFile = start.transcriptFile;
+      this.resumedTranscriptFile = start.transcriptFile;
       this.transcriptTail = new JsonlTail(start.offset);
     } else {
       this.sessionId = start.kind === "start" ? start.id : null;
@@ -249,6 +433,9 @@ export class NativeActivityReader {
     this.suspended = true;
     this.bindingHeld = [];
     this.hookIdentityConfirmed = false;
+    this.resumedTranscriptFile = null;
+    this.claudeStop = null;
+    this.claudeIdleTranscript = null;
   }
 
   read(): NativeActivityReport[] {
@@ -346,7 +533,11 @@ export class NativeActivityReader {
           }
         }
         const hookEvent = readRecordField(record, "hook_event_name");
-        if (activity.idleReapEvidence === "claude-stop-v1") {
+        const isStartedHook =
+          typeof hookEvent === "string" &&
+          hooks.started?.includes(hookEvent) === true;
+        if (activity.idleReapEvidence === "claude-stop-v1" && !isStartedHook) {
+          this.resumedTranscriptFile = null;
           this.claudeStop = null;
           this.claudeIdleTranscript = null;
           const file = readRecordField(record, "transcript_path");
@@ -374,11 +565,43 @@ export class NativeActivityReader {
             };
           }
         }
-        if (
-          typeof hookEvent === "string" &&
-          hooks.started?.includes(hookEvent) === true
-        ) {
+        if (isStartedHook) {
           this.sessionStartedAt = this.sessionId;
+          if (
+            fresh &&
+            !isLateHookRecord(record) &&
+            !this.unconfirmedHookBoundaryEstablished &&
+            this.unconfirmedHookCount === 0
+          ) {
+            if (hooks.sessionIdField !== undefined) {
+              this.confirmHookIdentity();
+            }
+            if (
+              activity.idleReapEvidence === "claude-stop-v1" &&
+              this.resumedTranscriptFile !== null &&
+              this.sessionId !== null &&
+              this.claudeStop === null
+            ) {
+              const tasks = readRecordField(record, "background_tasks");
+              const crons = readRecordField(record, "session_crons");
+              const noTasks =
+                tasks === undefined ||
+                (Array.isArray(tasks) && tasks.length === 0);
+              const noCrons =
+                crons === undefined ||
+                (Array.isArray(crons) && crons.length === 0);
+              if (noTasks && noCrons) {
+                this.claudeStop = {
+                  file: this.resumedTranscriptFile,
+                  sessionId: this.sessionId,
+                  startedAt: 0,
+                  observedAt: Date.now(),
+                };
+                this.claudeIdleTranscript = null;
+              }
+              this.resumedTranscriptFile = null;
+            }
+          }
           continue;
         }
         const signal = classifyHookRecord(hooks, record);
@@ -471,6 +694,16 @@ export class NativeActivityReader {
       }
       const signal = classifyTranscriptRecord(transcript, record);
       const identified = this.identifyTranscript(record, signal, location);
+      if (
+        activity.idleReapEvidence === "claude-stop-v1" &&
+        (identified.state !== null ||
+          identified.question !== undefined ||
+          identified.answered !== undefined)
+      ) {
+        this.resumedTranscriptFile = null;
+        this.claudeStop = null;
+        this.claudeIdleTranscript = null;
+      }
       const report = this.tracker.apply(identified, this.hookSequenceWatermark);
       if (
         this.cli.activity?.hooks?.sessionIdField !== undefined &&
@@ -526,13 +759,12 @@ export class NativeActivityReader {
       return null;
     try {
       const stat = statSync(file);
-      if (stat.size > MAX_CLAUDE_IDLE_TRANSCRIPT_BYTES) return null;
       const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
       if (this.claudeIdleTranscript?.key !== key) {
         this.claudeIdleTranscript = {
           key,
-          quiescent: claudeTranscriptIsQuiescent(
-            readFileSync(file, "utf8"),
+          quiescent: claudeTranscriptFileIsQuiescent(
+            file,
             stop.sessionId,
             stop.startedAt,
           ),
@@ -614,6 +846,9 @@ export class NativeActivityReader {
     this.knownSessions.add(sessionId);
     this.sessionId = sessionId;
     this.transcriptFile = file;
+    this.resumedTranscriptFile = null;
+    this.claudeStop = null;
+    this.claudeIdleTranscript = null;
     this.transcriptTail = new JsonlTail(fileSize(file) ?? 0);
     this.unconfirmedTranscriptOffset = null;
     this.unconfirmedHookBoundaryEstablished = false;

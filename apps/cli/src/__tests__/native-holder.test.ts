@@ -3076,6 +3076,38 @@ describe("checking whether bb closed a native terminal for good", () => {
     expect(await held).not.toBe(7);
   });
 
+  it("reaps an abandoned detached CLI once bb stays unreachable past unreachableReapAfterMs", async () => {
+    const deadUrl = await closedPort();
+    const socketPath = socketIn();
+    const marker = claimTestHolderMarker(socketPath);
+    const held = runNativeHolder({
+      socketPath,
+      holderMarkerGeneration: marker.generation,
+      holderMarkerToken: marker.token,
+      cwd: os.tmpdir(),
+      env: { ...process.env, PS1: "" },
+      reapAfterMs: 50,
+      unreachableReapAfterMs: 250,
+      detachedCheckIntervalMs: 25,
+      checkTerminal: () => check(deadUrl, 50),
+      prepare: async () => ECHO_LOOP,
+      spawnPty: (process, options) =>
+        spawnPty(process.command, process.args, {
+          name: "xterm-256color",
+          cols: options.cols,
+          rows: options.rows,
+          cwd: options.cwd,
+          env: options.env,
+        }),
+    });
+    const client = await attach(socketPath);
+    await client.waitFor(/started:(\d+)/u);
+    client.socket.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect(nativeHolderIsAlive(socketPath)).resolves.toBe(true);
+    expect(await held).not.toBe(7);
+  });
+
   it("keeps the same shell PID and replays output across a daemon restart", async () => {
     const socketPath = socketIn();
     const command: NativeHolderProcess = {

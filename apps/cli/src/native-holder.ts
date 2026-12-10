@@ -24,6 +24,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 export const NATIVE_HOLDER_REAP_AFTER_MS = 15 * 60_000;
+export const NATIVE_HOLDER_UNREACHABLE_REAP_AFTER_MS = 6 * 60 * 60_000;
 const NATIVE_HOLDER_FIRST_CLIENT_TIMEOUT_MS = 20_000;
 export const NATIVE_HOLDER_FALLBACK_WINDOW_MS = 8_000;
 const NATIVE_HOLDER_REAP_CHECK_MS = 30_000;
@@ -272,6 +273,7 @@ export interface RunNativeHolderOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   reapAfterMs?: number;
+  unreachableReapAfterMs?: number;
   firstClientTimeoutMs?: number;
   credentialRoot?: string;
   prepare(context: {
@@ -417,8 +419,11 @@ export async function runNativeHolder(
   }
   mkdirSync(path.dirname(options.socketPath), { recursive: true, mode: 0o700 });
   const reapAfterMs = options.reapAfterMs ?? NATIVE_HOLDER_REAP_AFTER_MS;
+  const unreachableReapAfterMs =
+    options.unreachableReapAfterMs ?? NATIVE_HOLDER_UNREACHABLE_REAP_AFTER_MS;
   let client: net.Socket | null = null;
   let detachedSince = Date.now();
+  let unreachableSince: number | null = null;
   let pty: NativeHolderPty | null = null;
   let pendingSize: TerminalSize | null = null;
   let pendingInput = "";
@@ -661,6 +666,8 @@ export async function runNativeHolder(
     }
     client?.destroy();
     client = socket;
+    pausedFor = null;
+    unreachableSince = null;
     for (const chunk of pendingOutput) {
       writeFrame(client, NativeHolderFrame.output, chunk);
     }
@@ -823,6 +830,7 @@ export async function runNativeHolder(
         checkTerminal()
           .then((state) => {
             if (client !== null) return;
+            unreachableSince = null;
             if (state === "closed-for-good") {
               finishReason = "explicit close";
               pty?.kill("SIGHUP");
@@ -833,6 +841,15 @@ export async function runNativeHolder(
             }
           })
           .catch(() => {
+            if (client !== null) return;
+            const now = Date.now();
+            unreachableSince ??= now;
+            if (now - unreachableSince >= unreachableReapAfterMs) {
+              pausedFor = null;
+              finishReason = "reap after unreachable";
+              pty?.kill("SIGHUP");
+              return;
+            }
             pauseReap("bb unreachable");
           })
           .finally(() => {

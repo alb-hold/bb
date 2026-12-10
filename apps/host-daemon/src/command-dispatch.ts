@@ -530,7 +530,7 @@ const commandHandlers: CommandHandlerMap = {
       options,
     );
     await options.runtimeManager.withProviderMaintenanceRuntime(
-      { dataDir: options.dataDir },
+      { dataDir: options.dataDir, providerId: command.providerId },
       (runtime) =>
         runtime.unarchiveThread({
           threadId: command.threadId,
