@@ -133,7 +133,7 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
 
 function readTokenUsageEvent(data: Record<string, unknown>): {
   lastTotalTokens: number;
-  cumulativeTotalTokens: number;
+  cumulativeTotalTokens: number | null;
 } | null {
   const tokenUsage = data["tokenUsage"];
   if (typeof tokenUsage !== "object" || tokenUsage === null) return null;
@@ -151,7 +151,7 @@ function readTokenUsageEvent(data: Record<string, unknown>): {
   if (lastTokens === null && totalTokens === null) return null;
   return {
     lastTotalTokens: lastTokens ?? 0,
-    cumulativeTotalTokens: totalTokens ?? 0,
+    cumulativeTotalTokens: totalTokens,
   };
 }
 
@@ -242,7 +242,7 @@ function seedPreBoundaryUsageBaselines(
             AND sequence <= ${boundarySequence}
             AND json_valid(data)
             AND json_type(data, '$.tokenUsage.total.totalTokens') IN ('integer', 'real')
-            AND json_extract(data, '$.tokenUsage.total.totalTokens') >= 1
+            AND json_extract(data, '$.tokenUsage.total.totalTokens') >= 0
         )
         WHERE rn = 1`,
   );
@@ -426,9 +426,10 @@ export function summarizeLocalProviderUsage(
           if (parsed === null) continue;
           const prevTotal = prevTokenTotals.get(sessionKey) ?? 0;
           const isRepeat =
+            parsed.cumulativeTotalTokens !== null &&
             parsed.cumulativeTotalTokens > 0 &&
             parsed.cumulativeTotalTokens === prevTotal;
-          if (parsed.cumulativeTotalTokens > 0) {
+          if (parsed.cumulativeTotalTokens !== null) {
             prevTokenTotals.set(sessionKey, parsed.cumulativeTotalTokens);
           }
           if (isRepeat || parsed.lastTotalTokens <= 0) continue;

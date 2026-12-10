@@ -1021,6 +1021,109 @@ describe("GET /api/v1/system/usage-limits", () => {
         data: { providerThreadId: "agy-base-1", status: "completed" },
       });
 
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 8,
+        createdAt: eightDaysAgo + 2_000,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-pre-reset-1"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            total: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 9,
+        createdAt: eightDaysAgo + 2_500,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-pre-reset-2"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              reasoningOutputTokens: 0,
+              totalTokens: 0,
+            },
+            total: {
+              inputTokens: 0,
+              cachedInputTokens: 0,
+              outputTokens: 0,
+              reasoningOutputTokens: 0,
+              totalTokens: 0,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 10,
+        createdAt: eightDaysAgo + 3_000,
+        type: "turn/completed",
+        scope: turnScope("turn-pre-reset-2"),
+        data: { providerThreadId: "agy-reset-1", status: "completed" },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 11,
+        createdAt: recentAt + 4_000,
+        type: "thread/tokenUsage/updated",
+        scope: turnScope("turn-post-reset"),
+        data: {
+          providerThreadId: "agy-reset-1",
+          tokenUsage: {
+            last: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            total: {
+              inputTokens: 4_000,
+              cachedInputTokens: 0,
+              outputTokens: 1_000,
+              reasoningOutputTokens: 0,
+              totalTokens: 5_000,
+            },
+            modelContextWindow: 1_048_576,
+          },
+        },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        providerThreadId: "agy-reset-1",
+        sequence: 12,
+        createdAt: recentAt + 5_000,
+        type: "turn/completed",
+        scope: turnScope("turn-post-reset"),
+        data: { providerThreadId: "agy-reset-1", status: "completed" },
+      });
+
       try {
         const response = await harness.app.request(
           `/api/v1/system/usage-limits?hostId=${host.id}&providerId=acp-antigravity-acp`,
@@ -1035,19 +1138,19 @@ describe("GET /api/v1/system/usage-limits", () => {
           localUsage: {
             source: "local-events",
             estimated: true,
-            lastActivityAt: recentAt + 3_000,
+            lastActivityAt: recentAt + 5_000,
             windows: [
               {
                 label: "5 hour",
                 windowMinutes: 300,
-                tokens: 4_000,
-                turns: 2,
+                tokens: 9_000,
+                turns: 3,
               },
               {
                 label: "7 day",
                 windowMinutes: 10_080,
-                tokens: 4_000,
-                turns: 2,
+                tokens: 9_000,
+                turns: 3,
               },
             ],
           },

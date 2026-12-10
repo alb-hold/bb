@@ -865,61 +865,81 @@ describe("NativeActivityReader", () => {
 
   it("expands the tail scan window when a single turn exceeds the initial window", () => {
     const home = tempHome();
-    const transcript = path.join(home, `${SESSION_ID}.jsonl`);
+    const quiescentTranscript = path.join(home, `${SESSION_ID}-ok.jsonl`);
+    const unmatchedTranscript = path.join(home, `${SESSION_ID}-open.jsonl`);
     const timestamp = "2026-10-11T10:05:00.000Z";
+    const stopStartedAt = Date.parse("2026-10-11T10:04:00.000Z");
     const padding = "y".repeat(6_000);
-    writeFileSync(
-      transcript,
-      jsonl([
-        {
-          type: "user",
-          sessionId: SESSION_ID,
-          message: { content: "turn 1" },
-        },
-        {
-          type: "system",
-          subtype: "stop_hook_summary",
-          timestamp: "2026-10-11T10:00:00.000Z",
-          preventedContinuation: false,
-        },
-        {
-          type: "system",
-          subtype: "turn_duration",
-          timestamp: "2026-10-11T10:00:00.000Z",
-        },
-        {
-          type: "user",
-          sessionId: SESSION_ID,
-          message: { content: "turn 2" },
-        },
-        {
-          type: "assistant",
-          sessionId: SESSION_ID,
-          message: { content: [{ type: "tool_use", id: "early-tool" }] },
-        },
-        {
-          type: "assistant",
-          sessionId: SESSION_ID,
-          message: { content: [{ type: "text", text: padding }] },
-        },
-        {
-          type: "system",
-          subtype: "stop_hook_summary",
-          timestamp,
-          preventedContinuation: false,
-        },
-        {
-          type: "system",
-          subtype: "turn_duration",
-          timestamp,
-        },
-      ]),
-    );
+    const buildRecords = (includeToolResult: boolean): unknown[] => [
+      {
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "turn 1" },
+      },
+      {
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp: "2026-10-11T10:00:00.000Z",
+        preventedContinuation: false,
+      },
+      {
+        type: "system",
+        subtype: "turn_duration",
+        timestamp: "2026-10-11T10:00:00.000Z",
+      },
+      {
+        type: "user",
+        sessionId: SESSION_ID,
+        message: { content: "turn 2" },
+      },
+      {
+        type: "assistant",
+        sessionId: SESSION_ID,
+        message: { content: [{ type: "tool_use", id: "early-tool" }] },
+      },
+      ...(includeToolResult
+        ? [
+            {
+              type: "user",
+              sessionId: SESSION_ID,
+              message: {
+                content: [{ type: "tool_result", tool_use_id: "early-tool" }],
+              },
+            },
+          ]
+        : []),
+      {
+        type: "assistant",
+        sessionId: SESSION_ID,
+        message: { content: [{ type: "text", text: padding }] },
+      },
+      {
+        type: "system",
+        subtype: "stop_hook_summary",
+        timestamp,
+        preventedContinuation: false,
+      },
+      {
+        type: "system",
+        subtype: "turn_duration",
+        timestamp,
+      },
+    ];
+    writeFileSync(quiescentTranscript, jsonl(buildRecords(true)));
+    writeFileSync(unmatchedTranscript, jsonl(buildRecords(false)));
     expect(
       claudeTranscriptFileIsQuiescent(
-        transcript,
+        quiescentTranscript,
         SESSION_ID,
-        Date.parse("2026-10-11T10:04:00.000Z"),
+        stopStartedAt,
+        4_096,
+      ),
+    ).toBe(true);
+    expect(
+      claudeTranscriptFileIsQuiescent(
+        unmatchedTranscript,
+        SESSION_ID,
+        stopStartedAt,
         4_096,
       ),
     ).toBe(false);

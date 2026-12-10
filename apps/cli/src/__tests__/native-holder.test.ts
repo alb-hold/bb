@@ -3079,7 +3079,9 @@ describe("checking whether bb closed a native terminal for good", () => {
   it("reaps an abandoned detached CLI once bb stays unreachable past unreachableReapAfterMs", async () => {
     const deadUrl = await closedPort();
     const socketPath = socketIn();
+    const logPath = socketPath.replace(/\.sock$/u, ".log");
     const marker = claimTestHolderMarker(socketPath);
+    const detachedAt = Date.now();
     const held = runNativeHolder({
       socketPath,
       holderMarkerGeneration: marker.generation,
@@ -3087,7 +3089,7 @@ describe("checking whether bb closed a native terminal for good", () => {
       cwd: os.tmpdir(),
       env: { ...process.env, PS1: "" },
       reapAfterMs: 50,
-      unreachableReapAfterMs: 250,
+      unreachableReapAfterMs: 300,
       detachedCheckIntervalMs: 25,
       checkTerminal: () => check(deadUrl, 50),
       prepare: async () => ECHO_LOOP,
@@ -3103,9 +3105,21 @@ describe("checking whether bb closed a native terminal for good", () => {
     const client = await attach(socketPath);
     await client.waitFor(/started:(\d+)/u);
     client.socket.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 120));
     await expect(nativeHolderIsAlive(socketPath)).resolves.toBe(true);
     expect(await held).not.toBe(7);
+    expect(Date.now() - detachedAt).toBeGreaterThanOrEqual(250);
+    await expect(nativeHolderIsAlive(socketPath)).resolves.toBe(false);
+    const events = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "holder-finish",
+        reason: "reap after unreachable",
+      }),
+    );
   });
 
   it("keeps the same shell PID and replays output across a daemon restart", async () => {
