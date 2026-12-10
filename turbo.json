@@ -865,7 +865,7 @@
     // serves it through the daemon's artifact cache, so it needs the SDK dist
     // for the same reason as @bb/server#test.
     "@bb/host-daemon#test": {
-      "env": ["VITEST_MAX_WORKERS"],
+      "env": ["TMPDIR", "VITEST_MAX_WORKERS"],
       "dependsOn": [
         "//#ensure-native-modules",
         "@get-bb/plugin-sdk#build",
