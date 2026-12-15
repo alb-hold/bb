@@ -264,9 +264,6 @@ export const REORDER_PLACEMENT_CLASS: Record<SidebarReorderPlacement, string> =
 const HOVER_CAPABLE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:inset-y-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
 
-const PHONE_ROW_ACTIONS_REVEAL_CLASS =
-  "max-md:pointer-coarse:absolute max-md:pointer-coarse:inset-y-0 max-md:pointer-coarse:right-1 max-md:pointer-coarse:z-30 max-md:pointer-coarse:bg-sidebar max-md:pointer-coarse:group-focus-within/thread-row:pointer-events-auto! max-md:pointer-coarse:group-focus-within/thread-row:opacity-100! max-md:pointer-coarse:group-active/thread-row:pointer-events-auto! max-md:pointer-coarse:group-active/thread-row:opacity-100!";
-
 const ROW_STATE_ACTIONS_OVERLAY_CLASS =
   "[@media(hover:hover)]:absolute [@media(hover:hover)]:top-0 [@media(hover:hover)]:right-1 [@media(hover:hover)]:z-30";
 
@@ -539,7 +536,6 @@ function renderThreadActionsTrigger(props: PluginThreadActionsTriggerProps) {
         "rounded-md p-0",
         "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
         SIDEBAR_CONTROL_BUTTON_CLASS,
-        "max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:min-w-11",
       )}
       aria-label="Thread actions"
       data-thread-actions-trigger=""
@@ -1342,28 +1338,23 @@ function ThreadRowComponent({
           <div
             data-sidebar-hover-actions-open={isActionsOpen ? "true" : undefined}
             data-sidebar-hover-actions-mobile={
-              isCompactViewport
-                ? undefined
-                : SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
+              SIDEBAR_HOVER_ACTIONS_MOBILE_ALWAYS_VALUE
             }
             className={cn(
               SIDEBAR_HOVER_ACTIONS_CLASS,
               "flex shrink-0 items-center justify-end gap-1",
               rowActionsOverlayClass,
-              PHONE_ROW_ACTIONS_REVEAL_CLASS,
-            "md:static! md:inset-auto! md:w-0 md:overflow-hidden md:group-hover/thread-row:w-auto md:group-has-[:focus-visible]/thread-row:w-auto md:data-[sidebar-hover-actions-open=true]:w-auto",
+              "md:static! md:inset-auto! md:[@media(hover:hover)]:w-0 md:[@media(hover:hover)]:overflow-hidden md:group-hover/thread-row:w-auto md:group-has-[:focus-visible]/thread-row:w-auto md:data-[sidebar-hover-actions-open=true]:w-auto",
               isEditing && "invisible pointer-events-none",
             )}
           >
             <SidebarRowControls
               primaryAction={
-                isCompactViewport ? null : (
-                  <ThreadRowQuickActions
-                    entries={quickActions}
-                    className={SIDEBAR_CONTROL_BUTTON_CLASS}
-                    onMenuOpenChange={setIsDropdownActionsOpen}
-                  />
-                )
+                <ThreadRowQuickActions
+                  entries={quickActions}
+                  className={SIDEBAR_CONTROL_BUTTON_CLASS}
+                  onMenuOpenChange={setIsDropdownActionsOpen}
+                />
               }
             >
               <ThreadActionsMenu

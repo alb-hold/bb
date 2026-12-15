@@ -2,7 +2,7 @@
 
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -10,9 +10,15 @@ import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest"
 import type {
   PluginBrowserBbSdk,
   PluginProvidersState,
+  PluginSidebarThread,
+  PluginThreadActionEntry,
   PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
-import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import {
+  loadPluginApp,
+  renderSlot,
+  type TestThreadActionsResolver,
+} from "@get-bb/plugin-sdk/testing/app";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { withChromiumTouchPage } from "./chromiumTouchHarness.js";
@@ -119,6 +125,27 @@ const SEAHAVEN_THREAD = makeSidebarThread({
   }),
 });
 
+const ROW_STATE_THREAD = makeSidebarThread({
+  id: "thr_row_state",
+  projectId: SEAHAVEN_PROJECT.id,
+  providerId: "claude",
+  title: "Archive long row-state phone thread without tapping first",
+  displayTitle: "Archive long row-state phone thread without tapping first",
+  status: "active",
+  runtimeStatus: "active",
+  updatedAt: 65_000,
+  createdAt: 65_000,
+  latestAttentionAt: 65_000,
+  environment: makeSidebarEnvironment({
+    id: "env_row_state",
+    branchName: "fix/phone-row-state",
+  }),
+  experimental_rowState: {
+    statuses: { task: { value: "Running checks" } },
+    progress: { value: 0.6 },
+  },
+});
+
 const CLAUDE_PROVIDER: PluginProvidersState["providers"][number] = {
   id: "claude",
   pluginId: "claude-code",
@@ -162,6 +189,55 @@ const SEAHAVEN_PR: ThreadListPullRequest = {
   state: "open",
 };
 
+const ROW_STATE_PR: ThreadListPullRequest = {
+  number: 812,
+  title: "Phone row-state PR",
+  url: "https://github.com/albrand/bb/pull/812",
+  state: "open",
+};
+
+interface RanPhoneThreadAction {
+  key: string;
+  threadId: string;
+}
+
+function createPhoneThreadActions(
+  ran: RanPhoneThreadAction[] = [],
+): TestThreadActionsResolver {
+  return (thread, { requestRename }) => {
+    const entry = (
+      key: string,
+      label: string,
+      icon: string,
+      run: () => Promise<void> = async () => {
+        ran.push({ key, threadId: thread.id });
+      },
+    ): PluginThreadActionEntry => ({
+      key,
+      pluginId: "bb--core",
+      group: "2_organize",
+      action: { label, icon, run },
+    });
+    const isArchived = thread.archivedAt !== null;
+    return [
+      entry("bb--core/copyLink", "Copy link", "Copy"),
+      entry(
+        "bb--core/pin",
+        thread.pinnedAt === null ? "Pin" : "Unpin",
+        thread.pinnedAt === null ? "Pin" : "PinOff",
+      ),
+      entry("bb--core/rename", "Rename", "Edit", async () => {
+        requestRename(thread.id);
+      }),
+      entry(
+        "bb--core/archive",
+        isArchived ? "Unarchive" : "Archive",
+        isArchived ? "ArchiveRestore" : "Archive",
+      ),
+    ];
+  };
+}
+
 interface MockIntersectionObserverInstance {
   callback: IntersectionObserverCallback;
   observed: Set<Element>;
@@ -198,6 +274,7 @@ function createDeferredPullRequestRpc(
   pullRequestsByEnv: Record<string, ThreadListPullRequest> = {
     env_pallium: PALLIUM_PR,
     env_seahaven: SEAHAVEN_PR,
+    env_row_state: ROW_STATE_PR,
   },
 ) {
   let resolved = false;
@@ -253,14 +330,18 @@ async function renderPhoneHomeSidebar({
   providers,
   pullRequestsByEnv,
   isCompactViewport = true,
+  extraThreads = [],
 }: {
   providers: Partial<PluginProvidersState>;
   pullRequestsByEnv?: Record<string, ThreadListPullRequest>;
   isCompactViewport?: boolean;
+  extraThreads?: PluginSidebarThread[];
 }) {
   setPreferencesMirrorStorageForTest(null);
   const deferredPr = createDeferredPullRequestRpc(pullRequestsByEnv);
   const preferences = phoneHomePreferences();
+  const ranActions: RanPhoneThreadAction[] = [];
+  const threadActions = createPhoneThreadActions(ranActions);
   const callRpc = vi.fn().mockResolvedValue({
     automations: [],
   }) as PluginBrowserBbSdk["plugins"]["callRpc"];
@@ -285,8 +366,10 @@ async function renderPhoneHomeSidebar({
             PALLIUM_CHILD_1,
             PALLIUM_CHILD_2,
             SEAHAVEN_THREAD,
+            ...extraThreads,
           ],
         },
+        threadActions,
         sdk: { plugins: { callRpc } },
         rpc: {
           listPreferences: () => ({ preferences }),
@@ -300,10 +383,10 @@ async function renderPhoneHomeSidebar({
   await waitFor(() => {
     expect(
       slot.container.querySelectorAll("[data-sidebar-windowed-item]"),
-    ).toHaveLength(2);
+    ).toHaveLength(2 + extraThreads.length);
   });
 
-  return { slot, deferredPr };
+  return { slot, deferredPr, ranActions };
 }
 
 function findThreadRow(container: HTMLElement, threadId: string): HTMLElement {
@@ -488,14 +571,33 @@ interface BoxSnapshot {
   height: number;
 }
 
+interface TitleSnapshot extends BoxSnapshot {
+  clientWidth: number;
+  scrollWidth: number;
+  textOverflow: string;
+  overflowX: string;
+}
+
 interface PrChipSnapshot extends BoxSnapshot {
   labelClientWidth: number;
   labelScrollWidth: number;
 }
 
+interface ActionControlSnapshot {
+  label: string | null;
+  actionKey: string | null;
+  isTrigger: boolean;
+  box: BoxSnapshot;
+  opacity: string;
+  pointerEvents: string;
+  visibility: string;
+  hitSelf: boolean;
+}
+
 interface PhoneRowSnapshot {
   row: BoxSnapshot;
   leadingWidth: number;
+  title: TitleSnapshot;
   titleLeft: number;
   titleWidth: number;
   statusSlot: BoxSnapshot | null;
@@ -504,6 +606,7 @@ interface PhoneRowSnapshot {
   trailingWidth: number;
   prChip: PrChipSnapshot | null;
   statusIndicator: BoxSnapshot | null;
+  rowStateChip: BoxSnapshot | null;
   actions: ActionsSnapshot | null;
   metadataText: string;
   metadataOverflowing: boolean;
@@ -514,6 +617,8 @@ interface ActionsSnapshot {
   position: string;
   restingOpacity: string;
   restingPointerEvents: string;
+  restingWidth: number;
+  controls: ActionControlSnapshot[];
   focusedOpacity: string;
   focusedPointerEvents: string;
   focusedWidth: number;
@@ -524,10 +629,13 @@ interface PhoneSidebarSnapshot {
   coarse: boolean;
   fine: boolean;
   pointerNone: boolean;
+  hoverNone: boolean;
+  hoverHover: boolean;
   seahavenSectionTop: number;
   placeholderHeights: number[];
   pallium: PhoneRowSnapshot | null;
   seahaven: PhoneRowSnapshot | null;
+  rowState: PhoneRowSnapshot | null;
 }
 
 const PHONE_MEASURE_SCRIPT = `
@@ -543,18 +651,43 @@ const measureSection = (section) => {
     const row = link.closest('[data-sidebar-rename-row]');
     const leading = row.querySelector('[data-sidebar-thread-leading]');
     const title = row.querySelector('.bb-thread-title');
+    const titleTextEl = row.querySelector('[data-thread-title]') || title;
+    const titleStyle = getComputedStyle(titleTextEl);
     const statusSlot = row.querySelector('[data-sidebar-thread-trailing-badges]');
     const trailing = row.querySelector('[data-sidebar-thread-trailing]');
     const prChipEl = row.querySelector('[data-sidebar-thread-pull-request]');
     const prLabelEl = prChipEl ? (prChipEl.firstElementChild || prChipEl) : null;
     const statusSlotEl = row.querySelector('[data-sidebar-status-slot]');
     const statusWrapperEl = statusSlotEl ? statusSlotEl.parentElement : null;
+    const rowStateChipEl = row.querySelector('[data-sidebar-thread-status-chip]');
     const actionsEl = row.querySelector('[data-sidebar-thread-trailing] .bb-sidebar-hover-actions');
     let actions = null;
     if (actionsEl) {
       const resting = getComputedStyle(actionsEl);
       const restingOpacity = resting.opacity;
       const restingPointerEvents = resting.pointerEvents;
+      const restingWidth = box(actionsEl).width;
+      const controls = [...actionsEl.querySelectorAll('button')].map((btn) => {
+        const btnBox = box(btn);
+        const btnStyle = getComputedStyle(btn);
+        const hit =
+          btnBox.width > 0 && btnBox.height > 0
+            ? document.elementFromPoint(
+                btnBox.left + btnBox.width / 2,
+                btnBox.top + btnBox.height / 2,
+              )
+            : null;
+        return {
+          label: btn.getAttribute('aria-label'),
+          actionKey: btn.getAttribute('data-thread-action'),
+          isTrigger: btn.hasAttribute('data-thread-actions-trigger'),
+          box: btnBox,
+          opacity: btnStyle.opacity,
+          pointerEvents: btnStyle.pointerEvents,
+          visibility: btnStyle.visibility,
+          hitSelf: hit !== null && btn.contains(hit),
+        };
+      });
       const focusable = actionsEl.querySelector('button');
       focusable.focus();
       const focused = getComputedStyle(actionsEl);
@@ -563,6 +696,8 @@ const measureSection = (section) => {
         position: resting.position,
         restingOpacity,
         restingPointerEvents,
+        restingWidth,
+        controls,
         focusedOpacity: focused.opacity,
         focusedPointerEvents: focused.pointerEvents,
         focusedWidth: box(actionsEl).width,
@@ -573,14 +708,22 @@ const measureSection = (section) => {
     const metadataOverflowing = contextEl
       ? [contextEl, ...contextEl.querySelectorAll('*')].some((el) => el.scrollWidth > el.clientWidth + 1)
       : false;
+    const titleBox = box(title);
     return {
       actions,
       metadataText: contextEl ? contextEl.textContent : '',
       metadataOverflowing,
       row: box(row),
       leadingWidth: leading ? box(leading).width : 0,
-      titleLeft: box(title).left,
-      titleWidth: box(title).width,
+      title: {
+        ...titleBox,
+        clientWidth: titleTextEl.clientWidth,
+        scrollWidth: titleTextEl.scrollWidth,
+        textOverflow: titleStyle.textOverflow,
+        overflowX: titleStyle.overflowX,
+      },
+      titleLeft: titleBox.left,
+      titleWidth: titleBox.width,
       statusSlot: statusSlot ? box(statusSlot) : null,
       statusSlotWidth: statusSlot ? box(statusSlot).width : 0,
       trailingLeft: box(trailing).left,
@@ -593,6 +736,7 @@ const measureSection = (section) => {
           }
         : null,
       statusIndicator: statusWrapperEl ? box(statusWrapperEl) : null,
+      rowStateChip: rowStateChipEl ? box(rowStateChipEl) : null,
     };
   };
   const seahavenSection = section.querySelector('[data-sidebar-sticky-project-item][data-sidebar-project-id="proj_seahaven"]');
@@ -602,10 +746,13 @@ const measureSection = (section) => {
     coarse: matchMedia('(pointer: coarse)').matches,
     fine: matchMedia('(pointer: fine)').matches,
     pointerNone: matchMedia('(pointer: none)').matches,
+    hoverNone: matchMedia('(hover: none)').matches,
+    hoverHover: matchMedia('(hover: hover)').matches,
     seahavenSectionTop: box(seahavenSection).top - originTop,
     placeholderHeights: placeholders,
     pallium: rowSnapshot('thr_pallium'),
     seahaven: rowSnapshot('thr_seahaven'),
+    rowState: rowSnapshot('thr_row_state'),
   };
 };
 const sections = [...document.querySelectorAll('section[data-snapshot]')];
@@ -692,11 +839,12 @@ describe.skipIf(
   pluginCss === null || (chromiumPath === null && !process.env.CI),
 )("phone home sidebar reserved geometry in Chromium 390x844", () => {
   it.each([335, 390])(
-    "gives the title most of the row, hides row actions until focus, and keeps metadata whole at %spx drawer width",
+    "shows Archive and Thread actions without a tap while truncating title and keeping metadata whole at %spx drawer width",
     async (sidebarWidth) => {
       stubPointerMatchMedia("coarse");
-      const { slot, deferredPr } = await renderPhoneHomeSidebar({
+      const { slot, deferredPr, ranActions } = await renderPhoneHomeSidebar({
         providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+        extraThreads: [ROW_STATE_THREAD],
       });
       await act(async () => {
         realizeObservedWindowedItems();
@@ -710,8 +858,9 @@ describe.skipIf(
       await waitFor(() => {
         expect(
           slot.container.querySelectorAll("[data-sidebar-thread-pull-request]"),
-        ).toHaveLength(2);
+        ).toHaveLength(3);
       });
+      expect(ranActions).toEqual([]);
 
       const measured = await measurePhoneSidebarSnapshots(
         { phone: slot.container.innerHTML },
@@ -719,19 +868,65 @@ describe.skipIf(
         "coarse",
       );
       const phone = measured.phone!;
-      for (const row of [phone.pallium!, phone.seahaven!]) {
-        expect(row.titleWidth / row.row.width).toBeGreaterThanOrEqual(0.55);
+      expect(phone.coarse).toBe(true);
+      expect(phone.hoverNone).toBe(true);
+      expect(phone.hoverHover).toBe(false);
+
+      for (const row of [phone.pallium!, phone.seahaven!, phone.rowState!]) {
         expect(row.actions).not.toBeNull();
-        expect(row.actions!.mobileAttribute).toBeNull();
-        expect(row.actions!.restingOpacity).toBe("0");
-        expect(row.actions!.restingPointerEvents).toBe("none");
-        expect(row.actions!.focusedOpacity).toBe("1");
-        expect(row.actions!.focusedPointerEvents).toBe("auto");
-        expect(row.actions!.focusedWidth).toBeGreaterThanOrEqual(44);
+        expect(row.actions!.mobileAttribute).toBe("always");
+        expect(row.actions!.position).toBe("static");
+        expect(row.actions!.restingOpacity).toBe("1");
+        expect(row.actions!.restingPointerEvents).toBe("auto");
+        expect(row.actions!.restingWidth).toBeGreaterThanOrEqual(72);
+
+        const controls = row.actions!.controls;
+        expect(controls.map((control) => control.label)).toEqual([
+          "Archive",
+          "Thread actions",
+        ]);
+        expect(controls[0]?.actionKey).toBe("bb--core/archive");
+        expect(controls[1]?.isTrigger).toBe(true);
+        for (const control of controls) {
+          expect(control.opacity).toBe("1");
+          expect(control.pointerEvents).toBe("auto");
+          expect(control.visibility).toBe("visible");
+          expect(control.box.width).toBeGreaterThanOrEqual(24);
+          expect(control.box.height).toBeGreaterThanOrEqual(24);
+          expect(control.hitSelf).toBe(true);
+        }
+        expect(controls[0]!.box.right).toBeLessThanOrEqual(
+          controls[1]!.box.left + 0.5,
+        );
+
+        expect(row.titleWidth).toBeGreaterThanOrEqual(
+          sidebarWidth >= 390 ? 160 : 105,
+        );
+        expect(row.title.right).toBeLessThanOrEqual(row.trailingLeft + 0.5);
+        expect(row.statusSlot).not.toBeNull();
+        expect(row.statusSlot!.right).toBeLessThanOrEqual(
+          controls[0]!.box.left + 0.5,
+        );
         expect(row.metadataOverflowing).toBe(false);
         expect(row.metadataText).not.toContain("…");
         expect(row.metadataText).not.toMatch(/feat\/|fix\//);
       }
+
+      for (const truncatedRow of [phone.seahaven!, phone.rowState!]) {
+        expect(truncatedRow.title.scrollWidth).toBeGreaterThan(
+          truncatedRow.title.clientWidth,
+        );
+        expect(truncatedRow.title.textOverflow).toBe("ellipsis");
+        expect(truncatedRow.title.overflowX).toBe("hidden");
+      }
+
+      const rowStateChip = phone.rowState!.rowStateChip;
+      expect(rowStateChip).not.toBeNull();
+      expect(rowStateChip!.width).toBeGreaterThan(0);
+      expect(rowStateChip!.height).toBeGreaterThan(0);
+      expect(rowStateChip!.top).toBeGreaterThanOrEqual(
+        phone.rowState!.actions!.controls[0]!.box.bottom - 2,
+      );
     },
     40_000,
   );
@@ -755,11 +950,17 @@ describe.skipIf(
       1440,
     );
     const desktop = measured.desktop!;
+    expect(desktop.hoverHover).toBe(true);
     for (const row of [desktop.pallium!, desktop.seahaven!]) {
       expect(row.actions).not.toBeNull();
       expect(row.actions!.mobileAttribute).toBe("always");
       expect(row.actions!.position).toBe("static");
       expect(row.actions!.restingOpacity).toBe("0");
+      expect(row.actions!.restingPointerEvents).toBe("none");
+      expect(row.actions!.controls.map((control) => control.label)).toEqual([
+        "Archive",
+        "Thread actions",
+      ]);
       expect(row.statusSlotWidth).not.toBe(72);
       expect(row.statusSlotWidth).not.toBe(84);
     }
@@ -1043,7 +1244,10 @@ interface TouchClick {
   toggle: boolean;
 }
 
-async function buildTouchPageHtml(html: string): Promise<string> {
+async function buildTouchPageHtml(
+  html: string,
+  sidebarWidth = 335,
+): Promise<string> {
   const themeCss = await readFile(
     join(process.cwd(), "../../apps/app/src/components/ui/theme.css"),
     "utf8",
@@ -1056,24 +1260,27 @@ body{margin:0}
 [data-thread-status-glyph]{display:inline-block;width:16px;height:16px}
 ${pluginCss ?? ""}
 ${themeCss}
-</style></head><body><div data-bb-plugin-root style="width:335px">${withHostThreadTitleMarkup(html)}</div></body></html>`;
+</style></head><body><div data-bb-plugin-root style="width:${sidebarWidth}px">${withHostThreadTitleMarkup(html)}</div></body></html>`;
 }
+
+const THREAD_ROW_CONTROL_LABELS = ["Archive", "Thread actions"];
 
 const SECTION_CONTROL_LABELS = [
   "New thread in Nested work section",
   "Nested work section actions",
 ];
 
-const CENTER_OF = (selector: string) => `(() => {
-  const el = document.querySelector(${JSON.stringify(selector)});
-  const r = el.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-})()`;
-
-async function renderRealizedPhoneHomeHtml(): Promise<string> {
-  stubPointerMatchMedia("coarse");
+async function renderRealizedPhoneHomeHtml({
+  pointerMode = "coarse",
+  isCompactViewport = true,
+}: {
+  pointerMode?: TestPointerMode;
+  isCompactViewport?: boolean;
+} = {}): Promise<string> {
+  stubPointerMatchMedia(pointerMode);
   const { slot, deferredPr } = await renderPhoneHomeSidebar({
     providers: { status: "ready", providers: [CLAUDE_PROVIDER] },
+    isCompactViewport,
   });
   await act(async () => {
     realizeObservedWindowedItems();
@@ -1126,7 +1333,7 @@ async function renderPhoneSectionRowHtml(): Promise<string> {
 describe.skipIf(
   pluginCss === null || (chromiumPath === null && !process.env.CI),
 )("phone drawer row actions with real touch and keyboard input in Chromium 390px", () => {
-  it("lands a real touch tap on the thread-row actions trigger instead of the row link, and keeps keyboard access", async () => {
+  it("lands real touch taps on Archive and Thread actions without a prior tap, instead of the row link, and keeps keyboard access", async () => {
     const html = await buildTouchPageHtml(await renderRealizedPhoneHomeHtml());
     await withChromiumTouchPage(
       {
@@ -1137,44 +1344,313 @@ describe.skipIf(
       },
       async (page) => {
         await page.evaluate<void>(TOUCH_PAGE_SCRIPT);
-        const rowSelector =
-          '[data-sidebar-thread-id="thr_pallium"]';
-        const triggerSelector =
-          '[data-sidebar-rename-row]:has([data-sidebar-thread-id="thr_pallium"]) [data-thread-actions-trigger]';
-        const point = await page.evaluate<{ x: number; y: number }>(
-          CENTER_OF(triggerSelector),
+        const rowAnchorSelector = '[data-sidebar-thread-id="thr_pallium"]';
+        const controls = await page.evaluate<
+          {
+            label: string | null;
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            opacity: string;
+            pointerEvents: string;
+            hitSelf: boolean;
+          }[]
+        >(`(() => {
+          const row = document.querySelector(${JSON.stringify(rowAnchorSelector)}).closest("[data-sidebar-rename-row]");
+          return [...row.querySelectorAll("[data-sidebar-thread-trailing] .bb-sidebar-hover-actions button")].map((el) => {
+            const r = el.getBoundingClientRect();
+            const s = getComputedStyle(el);
+            const x = r.left + r.width / 2;
+            const y = r.top + r.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            return {
+              label: el.getAttribute("aria-label"),
+              x,
+              y,
+              width: r.width,
+              height: r.height,
+              opacity: s.opacity,
+              pointerEvents: s.pointerEvents,
+              hitSelf: hit !== null && el.contains(hit),
+            };
+          });
+        })()`);
+        expect(controls.map((control) => control.label)).toEqual(
+          THREAD_ROW_CONTROL_LABELS,
         );
-        await page.tap(point.x, point.y);
-        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
-        expect(taps).toHaveLength(1);
-        expect(taps[0]?.inActions).toBe(true);
-        expect(taps[0]?.link).toBe(false);
-        expect(taps[0]?.label).toBe("Thread actions");
-
-        await page.evaluate<void>(
-          `window.__clicks.length = 0; document.querySelector(${JSON.stringify(rowSelector)}).focus();`,
-        );
-        let reached = false;
-        for (let presses = 0; presses < 8 && !reached; presses++) {
-          await page.key("Tab");
-          reached = await page.evaluate<boolean>(
-            'document.activeElement?.matches("[data-thread-actions-trigger]") === true',
+        expect(controls[0]?.x).not.toBe(controls[1]?.x);
+        const evidenceDir = process.env.BB_PHONE_ROW_EVIDENCE_DIR;
+        if (evidenceDir) {
+          const domMeasurement = await page.evaluate<Record<string, unknown>>(`(() => {
+            const row = document.querySelector('[data-sidebar-thread-id="thr_pallium"]').closest("[data-sidebar-rename-row]");
+            const title = row.querySelector("[data-sidebar-thread-title]");
+            const pr = row.querySelector("[data-sidebar-thread-pull-request]");
+            const glyph = row.querySelector("[data-thread-status-glyph]");
+            const actions = row.querySelector("[data-sidebar-thread-trailing] .bb-sidebar-hover-actions");
+            const rect = (el) => {
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+            };
+            return {
+              viewport: { width: window.innerWidth, height: window.innerHeight },
+              media: {
+                hoverNone: matchMedia("(hover: none)").matches,
+                pointerCoarse: matchMedia("(pointer: coarse)").matches,
+              },
+              row: rect(row),
+              title: {
+                ...rect(title),
+                clientWidth: title?.clientWidth ?? null,
+                scrollWidth: title?.scrollWidth ?? null,
+                truncated: title ? title.scrollWidth > title.clientWidth : false,
+              },
+              prChip: { ...rect(pr), text: pr?.textContent ?? null },
+              statusGlyph: rect(glyph),
+              actionsContainer: {
+                ...rect(actions),
+                mobileAttr: actions?.getAttribute("data-sidebar-hover-actions-mobile") ?? null,
+                opacity: actions ? getComputedStyle(actions).opacity : null,
+                pointerEvents: actions ? getComputedStyle(actions).pointerEvents : null,
+              },
+            };
+          })()`);
+          await mkdir(evidenceDir, { recursive: true });
+          const pngBase64 = await page.screenshotPng();
+          await writeFile(
+            join(evidenceDir, "phone-row-actions-390x844.png"),
+            Buffer.from(pngBase64, "base64"),
+          );
+          await writeFile(
+            join(evidenceDir, "phone-row-actions-390x844.json"),
+            JSON.stringify({ ...domMeasurement, controls }, null, 2),
           );
         }
-        expect(reached).toBe(true);
-        expect(
-          await page.evaluate<string>(
-            'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
-          ),
-        ).toBe("1");
-        await page.key("Enter");
-        await page.key(" ");
-        const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
-        expect(keyed).toHaveLength(2);
-        for (const click of keyed) {
-          expect(click.label).toBe("Thread actions");
+        for (const control of controls) {
+          expect(control.opacity).toBe("1");
+          expect(control.pointerEvents).toBe("auto");
+          expect(control.width).toBeGreaterThanOrEqual(24);
+          expect(control.height).toBeGreaterThanOrEqual(24);
+          expect(control.hitSelf).toBe(true);
+          await page.tap(control.x, control.y);
+        }
+        const taps = await page.evaluate<TouchClick[]>("window.__clicks");
+        expect(taps.map((click) => click.label)).toEqual(
+          THREAD_ROW_CONTROL_LABELS,
+        );
+        for (const click of taps) {
+          expect(click.inActions).toBe(true);
           expect(click.link).toBe(false);
         }
+
+        await page.evaluate<void>(
+          `document.querySelector(${JSON.stringify(rowAnchorSelector)}).focus();`,
+        );
+        for (const expectedLabel of THREAD_ROW_CONTROL_LABELS) {
+          await page.evaluate<void>("window.__clicks.length = 0");
+          let reached = false;
+          for (let presses = 0; presses < 8 && !reached; presses++) {
+            await page.key("Tab");
+            reached = await page.evaluate<boolean>(
+              `document.activeElement?.getAttribute("aria-label") === ${JSON.stringify(expectedLabel)}`,
+            );
+          }
+          expect(reached).toBe(true);
+          expect(
+            await page.evaluate<string>(
+              'getComputedStyle(document.activeElement.closest(".bb-sidebar-hover-actions")).opacity',
+            ),
+          ).toBe("1");
+          await page.key("Enter");
+          await page.key(" ");
+          const keyed = await page.evaluate<TouchClick[]>("window.__clicks");
+          expect(keyed.map((click) => click.label)).toEqual([
+            expectedLabel,
+            expectedLabel,
+          ]);
+          for (const click of keyed) {
+            expect(click.inActions).toBe(true);
+            expect(click.link).toBe(false);
+          }
+        }
+      },
+    );
+  }, 60_000);
+
+  it("keeps Archive and Thread actions visible and hit-testable at rest on an 820px coarse/no-hover tablet (>= md)", async () => {
+    const html = await buildTouchPageHtml(
+      await renderRealizedPhoneHomeHtml({
+        pointerMode: "coarse",
+        isCompactViewport: false,
+      }),
+      360,
+    );
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.coarse,
+        windowWidth: 820,
+      },
+      async (page) => {
+        const state = await page.evaluate<{
+          hoverNone: boolean;
+          hoverHover: boolean;
+          actionsWidth: number;
+          opacity: string;
+          pointerEvents: string;
+          controls: {
+            label: string | null;
+            width: number;
+            height: number;
+            opacity: string;
+            pointerEvents: string;
+            hitSelf: boolean;
+          }[];
+        }>(`(() => {
+          const row = document.querySelector('[data-sidebar-thread-id="thr_pallium"]').closest("[data-sidebar-rename-row]");
+          const actions = row.querySelector("[data-sidebar-thread-trailing] .bb-sidebar-hover-actions");
+          const as = getComputedStyle(actions);
+          const ar = actions.getBoundingClientRect();
+          const controls = [...actions.querySelectorAll("button")].map((el) => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return {
+              label: el.getAttribute("aria-label"),
+              width: r.width,
+              height: r.height,
+              opacity: cs.opacity,
+              pointerEvents: cs.pointerEvents,
+              hitSelf: hit !== null && el.contains(hit),
+            };
+          });
+          return {
+            hoverNone: matchMedia("(hover: none)").matches,
+            hoverHover: matchMedia("(hover: hover)").matches,
+            actionsWidth: ar.width,
+            opacity: as.opacity,
+            pointerEvents: as.pointerEvents,
+            controls,
+          };
+        })()`);
+        expect(state.hoverNone).toBe(true);
+        expect(state.hoverHover).toBe(false);
+        expect(state.opacity).toBe("1");
+        expect(state.pointerEvents).toBe("auto");
+        expect(state.actionsWidth).toBeGreaterThanOrEqual(56);
+        expect(state.controls.map((control) => control.label)).toEqual(
+          THREAD_ROW_CONTROL_LABELS,
+        );
+        for (const control of state.controls) {
+          expect(control.opacity).toBe("1");
+          expect(control.pointerEvents).toBe("auto");
+          expect(control.width).toBeGreaterThanOrEqual(24);
+          expect(control.height).toBeGreaterThanOrEqual(24);
+          expect(control.hitSelf).toBe(true);
+        }
+      },
+    );
+  }, 60_000);
+
+    it("keeps fine-pointer (@media(hover:hover)) hover and focus-visible reveal unchanged while hiding actions at rest", async () => {
+    const html = await buildTouchPageHtml(
+      await renderRealizedPhoneHomeHtml({
+        pointerMode: "fine",
+        isCompactViewport: false,
+      }),
+      360,
+    );
+    await withChromiumTouchPage(
+      {
+        chromiumPath: chromiumPath ?? "",
+        html,
+        blinkSettings: BLINK_POINTER_SETTINGS.fine,
+        windowWidth: 1440,
+        touchEmulation: false,
+      },
+      async (page) => {
+        const rowAnchorSelector = '[data-sidebar-thread-id="thr_pallium"]';
+
+        const readActionsState = () =>
+          page.evaluate<{
+            hoverHover: boolean;
+            opacity: string;
+            pointerEvents: string;
+            width: number;
+            rowCenter: { x: number; y: number };
+            controls: {
+              label: string | null;
+              width: number;
+              height: number;
+              hitSelf: boolean;
+            }[];
+          }>(`(() => {
+            const row = document.querySelector(${JSON.stringify(rowAnchorSelector)}).closest("[data-sidebar-rename-row]");
+            const rr = row.getBoundingClientRect();
+            const el = row.querySelector("[data-sidebar-thread-trailing] .bb-sidebar-hover-actions");
+            const s = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            const controls = [...el.querySelectorAll("button")].map((btn) => {
+              const br = btn.getBoundingClientRect();
+              const hit =
+                br.width > 0 && br.height > 0
+                  ? document.elementFromPoint(
+                      br.left + br.width / 2,
+                      br.top + br.height / 2,
+                    )
+                  : null;
+              return {
+                label: btn.getAttribute("aria-label"),
+                width: br.width,
+                height: br.height,
+                hitSelf: hit !== null && btn.contains(hit),
+              };
+            });
+            return {
+              hoverHover: matchMedia("(hover: hover)").matches,
+              opacity: s.opacity,
+              pointerEvents: s.pointerEvents,
+              width: r.width,
+              rowCenter: { x: rr.left + rr.width / 2, y: rr.top + rr.height / 2 },
+              controls,
+            };
+          })()`);
+
+        const resting = await readActionsState();
+        expect(resting.hoverHover).toBe(true);
+        expect(resting.opacity).toBe("0");
+        expect(resting.pointerEvents).toBe("none");
+        expect(resting.width).toBe(0);
+        expect(resting.controls.map((c) => c.label)).toEqual(
+          THREAD_ROW_CONTROL_LABELS,
+        );
+
+        await page.hover(resting.rowCenter.x, resting.rowCenter.y);
+        const hovered = await readActionsState();
+        expect(hovered.opacity).toBe("1");
+        expect(hovered.pointerEvents).toBe("auto");
+        expect(hovered.width).toBeGreaterThanOrEqual(56);
+        for (const control of hovered.controls) {
+          expect(control.width).toBeGreaterThanOrEqual(24);
+          expect(control.height).toBeGreaterThanOrEqual(24);
+          expect(control.hitSelf).toBe(true);
+        }
+
+        await page.hover(10, 820);
+        const unhovered = await readActionsState();
+        expect(unhovered.opacity).toBe("0");
+        expect(unhovered.pointerEvents).toBe("none");
+
+        await page.evaluate<void>(
+          `document.querySelector(${JSON.stringify(rowAnchorSelector)}).focus();`,
+        );
+        await page.key("Tab");
+        const focused = await readActionsState();
+        expect(focused.opacity).toBe("1");
+        expect(focused.pointerEvents).toBe("auto");
+        expect(focused.width).toBeGreaterThanOrEqual(56);
       },
     );
   }, 60_000);

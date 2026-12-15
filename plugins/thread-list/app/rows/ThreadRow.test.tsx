@@ -1415,7 +1415,7 @@ describe("ThreadRow", () => {
       state: { indicator: "check-terminal", experimental_nativeTerminal: true },
     },
   ] as const)(
-    "keeps $label visible with one compact action and reachable Archive",
+    "keeps $label visible alongside compact Archive and Thread actions controls",
     async ({ label, state }) => {
       const ran: RanThreadAction[] = [];
       const { container } = renderThreadRow({
@@ -1423,14 +1423,27 @@ describe("ThreadRow", () => {
         thread: createThread(state),
         threadActions: hostThreadActions({ ran }),
       });
-      expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+      expect(ran).toEqual([]);
+      const archive = screen.getByRole("button", { name: "Archive" });
+      const menu = screen.getByRole("button", { name: "Thread actions" });
       const controls = container.querySelector("[data-sidebar-row-controls]")!;
-      expect(controls.querySelectorAll("button")).toHaveLength(1);
+      expect(
+        Array.from(controls.querySelectorAll("button"), (button) =>
+          button.getAttribute("aria-label"),
+        ),
+      ).toEqual(["Archive", "Thread actions"]);
       expectPersistentRowMetadata(screen.getByRole("img", { name: label }));
-      fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
+      fireEvent.click(archive);
+      await waitFor(() =>
+        expect(ran).toEqual([
+          { key: "bb--core/archive", threadId: "thr_test" },
+        ]),
+      );
+      fireEvent.click(menu);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
       await waitFor(() =>
         expect(ran).toEqual([
+          { key: "bb--core/archive", threadId: "thr_test" },
           { key: "bb--core/archive", threadId: "thr_test" },
         ]),
       );
@@ -1467,16 +1480,14 @@ describe("ThreadRow", () => {
       const row = container.querySelector<HTMLElement>(
         "[data-sidebar-rename-row]",
       )!;
-      const archive = screen.queryByRole("button", { name: "Archive" });
-      expect(archive === null).toBe(isCompactViewport);
+      const archive = screen.getByRole("button", { name: "Archive" });
       const menu = screen.getByRole("button", { name: "Thread actions" });
       if (state === "hover") {
         fireEvent.pointerEnter(row, { pointerType: "mouse" });
         fireEvent.mouseOver(row);
       } else if (state === "focus") {
-        const target = archive ?? menu;
-        act(() => target.focus());
-        expect(document.activeElement).toBe(target);
+        act(() => archive.focus());
+        expect(document.activeElement).toBe(archive);
       } else if (state === "menu-open") {
         fireEvent.click(menu);
         await screen.findByRole("menuitem", { name: "Rename" });
@@ -1521,7 +1532,7 @@ describe("ThreadRow", () => {
         menu
           .closest(".bb-sidebar-hover-actions")
           ?.getAttribute("data-sidebar-hover-actions-mobile"),
-      ).toBe(isCompactViewport ? null : "always");
+      ).toBe("always");
     },
   );
 
@@ -2104,12 +2115,8 @@ describe("ThreadRow", () => {
       fireEvent.click(screen.getByRole("button", { name: "Thread actions" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
       await expectRenamePresentation(menu);
-      if (compact) {
-        expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-      } else {
-        fireEvent.click(screen.getByRole("button", { name: "Rename" }));
-        await expectRenamePresentation(direct);
-      }
+      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      await expectRenamePresentation(direct);
       fireEvent.doubleClick(screen.getByText("Thread"));
       await expectRenamePresentation(doubleClick);
     },
