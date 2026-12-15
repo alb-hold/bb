@@ -54,7 +54,7 @@ describe("TerminalMobileControls", () => {
     [360, 5],
     [375, 5],
     [390, 5],
-    [600, 6],
+    [600, 7],
   ])(
     "keeps every key reachable with uniform targets at %i px",
     (width, count) => {
@@ -70,6 +70,7 @@ describe("TerminalMobileControls", () => {
         "Escape",
         "Tab",
         "Enter",
+        "Shift Arrow left",
         "Arrow up",
         "Arrow down",
       ];
@@ -137,6 +138,20 @@ describe("TerminalMobileControls", () => {
     expect(onInput).toHaveBeenCalledExactlyOnceWith("\r");
   });
 
+  it("shows Shift Arrow left (⇧←) on the mobile bar without a prior tap and sends \\x1b[1;2D without CR", () => {
+    const { onInput, onArrow } = renderControls();
+    const shiftLeft = screen.getByRole("button", { name: "Shift Arrow left" });
+    expect(shiftLeft.textContent).toBe("⇧←");
+    expect(shiftLeft.closest("[data-terminal-key-scroller]")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Shift Tab" })).toBeNull();
+
+    fireEvent.click(shiftLeft);
+
+    expect(onInput).toHaveBeenCalledExactlyOnceWith("\x1b[1;2D");
+    expect(onInput.mock.calls[0]?.[0]).not.toContain("\r");
+    expect(onArrow).not.toHaveBeenCalled();
+  });
+
   it("interrupts without expanding or scrolling the key bar", () => {
     const { onInput } = renderControls();
     const interrupt = screen.getByRole("button", {
@@ -166,6 +181,7 @@ describe("TerminalMobileControls", () => {
   });
 
   it.each([
+    ["Shift Arrow left", "\x1b[1;2D"],
     ["Shift Tab", "\x1b[Z"],
     ["Function key F2", "\x1bOQ"],
     ["Interrupt (Control C)", "\x03"],
@@ -218,6 +234,7 @@ describe("TerminalMobileControls", () => {
     expect(buttonDisabled("Tab")).toBe(true);
     expect(buttonDisabled("Control for next key")).toBe(true);
     expect(buttonDisabled("Arrow left")).toBe(true);
+    expect(buttonDisabled("Shift Arrow left")).toBe(true);
     expect(buttonDisabled("Enter")).toBe(true);
     expect(buttonDisabled("More terminal keys")).toBe(true);
   });
@@ -254,6 +271,7 @@ describe("TerminalMobileControls", () => {
       "Escape",
       "Tab",
       "Enter",
+      "Shift Arrow left",
       "Control for next key",
       "Arrow left",
       "Arrow right",
@@ -268,13 +286,16 @@ describe("TerminalMobileControls", () => {
 
 it("keeps the overflowed vertical arrow reachable through Keys", () => {
   const { onArrow } = renderControls();
+  expect(screen.queryByRole("button", { name: "Arrow up" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Arrow down" })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Control for next key" }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More terminal keys" }));
+  fireEvent.click(screen.getByRole("button", { name: "Arrow up" }));
   fireEvent.click(screen.getByRole("button", { name: "Arrow down" }));
-  expect(onArrow).toHaveBeenCalledExactlyOnceWith("down");
+  expect(onArrow).toHaveBeenNthCalledWith(1, "up");
+  expect(onArrow).toHaveBeenNthCalledWith(2, "down");
   expect(
     screen.getByRole("button", { name: "Control for next key" }),
   ).toBeTruthy();

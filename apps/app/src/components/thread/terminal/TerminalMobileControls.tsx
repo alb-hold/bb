@@ -97,13 +97,13 @@ export function TerminalMobileControls({
     const width = controlsRef.current?.clientWidth ?? 0;
     let remaining = width - 16 - 80;
     let count = 0;
-    for (const keyWidth of [44, 44, 44, 56, 44, 44]) {
+    for (const keyWidth of [44, 44, 44, 56, 44, 44, 44]) {
       remaining -= keyWidth + 4;
       if (remaining < 0) break;
       count++;
     }
     setPrimaryKeyCount(count);
-    setSecondaryKeysInline(width >= (searchAvailable ? 588 : 540));
+    setSecondaryKeysInline(width >= (searchAvailable ? 636 : 588));
   }, [searchAvailable]);
   useLayoutEffect(() => {
     if (!typingKeys) return;
@@ -185,6 +185,15 @@ export function TerminalMobileControls({
       onPress={() => onInput("\r")}
     >
       Enter
+    </Key>,
+    <Key
+      key="shift-left"
+      {...keyProps}
+      label="Shift Arrow left"
+      className="w-11"
+      onPress={() => onInput("\x1b[1;2D")}
+    >
+      ⇧←
     </Key>,
     <Key
       key="up"
