@@ -111,7 +111,7 @@ export async function withChromiumTouchPage<T>(
   };
   try {
     const created = readRecord(
-      await send("Target.createTarget", { url: `file://${pagePath}` }),
+      await send("Target.createTarget", { url: "about:blank" }),
     );
     const attached = readRecord(
       await send("Target.attachToTarget", {
@@ -122,6 +122,8 @@ export async function withChromiumTouchPage<T>(
     const sessionId = String(attached.sessionId);
     const session = (method: string, params: Record<string, unknown> = {}) =>
       send(method, params, sessionId);
+    await session("Page.enable");
+    await session("Page.navigate", { url: `file://${pagePath}` });
     const evaluate = async <R>(expression: string): Promise<R> => {
       const response = readRecord(
         await session("Runtime.evaluate", {
@@ -136,9 +138,24 @@ export async function withChromiumTouchPage<T>(
       const result = readRecord(response.result);
       return result.value as R;
     };
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if ((await evaluate<string>("document.readyState")) === "complete") break;
-      await delay(100);
+    let pageLoaded = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      let ready = false;
+      try {
+        ready = await evaluate<boolean>(
+          'location.protocol === "file:" && document.readyState === "complete" && (document.body?.children.length ?? 0) > 0',
+        );
+      } catch {
+        ready = false;
+      }
+      if (ready) {
+        pageLoaded = true;
+        break;
+      }
+      await delay(50);
+    }
+    if (!pageLoaded) {
+      throw new Error(`Timed out waiting for ${pagePath} to load in Chromium`);
     }
     if (options.touchEmulation ?? true) {
       await session("Emulation.setTouchEmulationEnabled", {
