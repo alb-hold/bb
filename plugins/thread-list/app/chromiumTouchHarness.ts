@@ -7,7 +7,9 @@ import { join } from "node:path";
 export interface ChromiumTouchPage {
   evaluate<T>(expression: string): Promise<T>;
   tap(x: number, y: number): Promise<void>;
+  hover(x: number, y: number): Promise<void>;
   key(key: "Tab" | "Enter" | " "): Promise<void>;
+  screenshotPng(): Promise<string>;
 }
 
 interface CdpResponse {
@@ -40,6 +42,7 @@ export async function withChromiumTouchPage<T>(
     html: string;
     blinkSettings: string;
     windowWidth: number;
+    touchEmulation?: boolean;
   },
   run: (page: ChromiumTouchPage) => Promise<T>,
 ): Promise<T> {
@@ -108,7 +111,7 @@ export async function withChromiumTouchPage<T>(
   };
   try {
     const created = readRecord(
-      await send("Target.createTarget", { url: `file://${pagePath}` }),
+      await send("Target.createTarget", { url: "about:blank" }),
     );
     const attached = readRecord(
       await send("Target.attachToTarget", {
@@ -119,6 +122,8 @@ export async function withChromiumTouchPage<T>(
     const sessionId = String(attached.sessionId);
     const session = (method: string, params: Record<string, unknown> = {}) =>
       send(method, params, sessionId);
+    await session("Page.enable");
+    await session("Page.navigate", { url: `file://${pagePath}` });
     const evaluate = async <R>(expression: string): Promise<R> => {
       const response = readRecord(
         await session("Runtime.evaluate", {
@@ -133,14 +138,31 @@ export async function withChromiumTouchPage<T>(
       const result = readRecord(response.result);
       return result.value as R;
     };
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if ((await evaluate<string>("document.readyState")) === "complete") break;
-      await delay(100);
+    let pageLoaded = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      let ready = false;
+      try {
+        ready = await evaluate<boolean>(
+          'location.protocol === "file:" && document.readyState === "complete" && (document.body?.children.length ?? 0) > 0',
+        );
+      } catch {
+        ready = false;
+      }
+      if (ready) {
+        pageLoaded = true;
+        break;
+      }
+      await delay(50);
     }
-    await session("Emulation.setTouchEmulationEnabled", {
-      enabled: true,
-      maxTouchPoints: 1,
-    });
+    if (!pageLoaded) {
+      throw new Error(`Timed out waiting for ${pagePath} to load in Chromium`);
+    }
+    if (options.touchEmulation ?? true) {
+      await session("Emulation.setTouchEmulationEnabled", {
+        enabled: true,
+        maxTouchPoints: 1,
+      });
+    }
     return await run({
       evaluate,
       async tap(x, y) {
@@ -154,6 +176,20 @@ export async function withChromiumTouchPage<T>(
           touchPoints: [],
         });
         await delay(60);
+      },
+      async hover(x, y) {
+        await session("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x,
+          y,
+        });
+        await delay(40);
+      },
+      async screenshotPng() {
+        const shot = readRecord(
+          await session("Page.captureScreenshot", { format: "png" }),
+        );
+        return String(shot.data);
       },
       async key(key) {
         const spec = KEY_EVENTS[key];

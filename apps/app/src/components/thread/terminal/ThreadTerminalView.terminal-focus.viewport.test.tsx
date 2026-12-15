@@ -516,6 +516,7 @@ describe("ThreadTerminalView terminal viewport and focus", () => {
           "Escape",
           "Tab",
           "Enter",
+          "Shift Arrow left",
           "Control for next key",
           "Arrow left",
           "Arrow right",
@@ -609,6 +610,112 @@ describe("ThreadTerminalView terminal viewport and focus", () => {
         screen.queryByRole("button", { name: "Select terminal text" }),
       ).toBeNull();
     }
+  });
+
+  it("shows Shift Arrow left (⇧←) on mobile without a prior tap and writes \\x1b[1;2D only to the active session without CR", async () => {
+    prepareMobileTerminal();
+    const activeSession = makeTerminalSession({
+      id: "term_mobile_shift_left_active",
+      status: "running",
+    });
+    const otherSession = makeTerminalSession({
+      id: "term_mobile_shift_left_other",
+      status: "running",
+    });
+    const view = (activeId: string) => (
+      <MemoryRouter>
+        <AppCommandProvider>
+          {[activeSession, otherSession].map((session) => (
+            <div key={session.id} hidden={activeId !== session.id}>
+              <ThreadTerminalView
+                autoFocus={false}
+                isPanelOpen={activeId === session.id}
+                parked={activeId !== session.id}
+                session={session}
+              />
+            </div>
+          ))}
+        </AppCommandProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(otherSession.id));
+    await waitForReadinessCondition(
+      () =>
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", {
+            name: "Shift Arrow left",
+          }).disabled,
+        ).toBe(false),
+      "other mobile session did not become ready",
+    );
+    rerender(view(activeSession.id));
+    await waitForReadinessCondition(
+      () => {
+        expect(testState.sockets).toHaveLength(2);
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", {
+            name: "Shift Arrow left",
+          }).disabled,
+        ).toBe(false);
+      },
+      "active mobile session did not become ready",
+    );
+
+    const findSocket = (terminalId: string) => {
+      const index = testState.socketUrls.findIndex((url) =>
+        url.includes(encodeURIComponent(terminalId)) || url.includes(terminalId),
+      );
+      if (index < 0 || !testState.sockets[index]) {
+        throw new Error(`missing socket for ${terminalId}`);
+      }
+      return testState.sockets[index]!;
+    };
+    const otherSocket = findSocket(otherSession.id);
+    const activeSocket = findSocket(activeSession.id);
+    otherSocket.receive({
+      type: "attached",
+      session: otherSession,
+      replayStartSeq: 0,
+      nextSeq: 0,
+    });
+    activeSocket.receive({
+      type: "attached",
+      session: activeSession,
+      replayStartSeq: 0,
+      nextSeq: 0,
+    });
+
+    const readInputs = (socket: TestTerminalSocket) =>
+      socket.sent
+        .map(
+          (message) =>
+            JSON.parse(message) as { dataBase64?: string; type?: string },
+        )
+        .filter(
+          (message): message is { dataBase64: string; type: "input" } =>
+            message.type === "input" && typeof message.dataBase64 === "string",
+        )
+        .map((message) =>
+          new TextDecoder().decode(decodeBase64Bytes(message.dataBase64)),
+        );
+
+    expect(readInputs(activeSocket)).toEqual([]);
+    expect(readInputs(otherSocket)).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Shift Tab" })).toBeNull();
+
+    const shiftLeft = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Shift Arrow left",
+    });
+    expect(shiftLeft.textContent).toBe("⇧←");
+    expect(shiftLeft.closest("[data-terminal-key-scroller]")).not.toBeNull();
+
+    fireEvent.click(shiftLeft);
+
+    await waitForReadinessCondition(() => {
+      expect(readInputs(activeSocket)).toEqual(["\x1b[1;2D"]);
+    }, "Shift Arrow left sequence was not sent to the active terminal session");
+    expect(readInputs(activeSocket).join("")).not.toContain("\r");
+    expect(readInputs(otherSocket)).toEqual([]);
   });
 
   it.each([true, false])(

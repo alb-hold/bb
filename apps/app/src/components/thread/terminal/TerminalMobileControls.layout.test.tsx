@@ -43,6 +43,7 @@ const fullKeySet = [
   "Escape",
   "Tab",
   "Enter",
+  "Shift Arrow left",
   "Arrow up",
   "Arrow down",
   "More terminal keys",
@@ -174,10 +175,19 @@ Promise.all(frames.map(async frame => {
           expect(result.closed.dividerGap).toBeCloseTo(6, 1);
           expect(result.closed.topPadding).toBeCloseTo(6, 1);
           expect(result.closed.row.at(-1)?.label).toBe("More terminal keys");
+          if (width >= 360) {
+            const shiftLeft = result.closed.row.find(
+              (key) => key.label === "Shift Arrow left",
+            );
+            expect(shiftLeft?.text).toBe("⇧←");
+          }
           const allKeys = [...result.expanded.row, ...result.expanded.menu];
           expect(allKeys.find((key) => key.label === "Enter")?.text).toBe(
             "Enter",
           );
+          expect(
+            allKeys.find((key) => key.label === "Shift Arrow left")?.text,
+          ).toBe("⇧←");
           expect(allKeys.map((key) => key.label).sort()).toEqual(
             [...fullKeySet].sort(),
           );
