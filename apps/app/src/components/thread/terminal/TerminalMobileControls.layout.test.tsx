@@ -73,7 +73,7 @@ afterEach(() => {
 describe.skipIf(chromiumPath === null && !process.env.CI)(
   "TerminalMobileControls in real Chromium",
   () => {
-    it.each([288, 320, 344, 360, 375, 390])(
+    it.each([288, 320, 344, 347, 348, 360, 375, 390])(
       "fits uniform touch keys and preserves every menu key at %i px",
       async (width) => {
         expect(chromiumPath).not.toBeNull();
@@ -166,7 +166,11 @@ Promise.all(frames.map(async frame => {
               closed: stateSchema,
               expanded: stateSchema,
             })
-            .parse(JSON.parse(raw!.replaceAll("&quot;", '"').replaceAll("&amp;", "&")));
+            .parse(
+              JSON.parse(
+                raw!.replaceAll("&quot;", '"').replaceAll("&amp;", "&"),
+              ),
+            );
           console.log("C28_LAYOUT " + JSON.stringify({ width, ...result }));
           expect(result.coarse).toBe(true);
           expect(result.closed.viewportWidth).toBe(width);
@@ -175,12 +179,13 @@ Promise.all(frames.map(async frame => {
           expect(result.closed.dividerGap).toBeCloseTo(6, 1);
           expect(result.closed.topPadding).toBeCloseTo(6, 1);
           expect(result.closed.row.at(-1)?.label).toBe("More terminal keys");
-          if (width >= 360) {
-            const shiftLeft = result.closed.row.find(
-              (key) => key.label === "Shift Arrow left",
-            );
-            expect(shiftLeft?.text).toBe("⇧←");
-          }
+          const shiftLeft = result.closed.row.find(
+            (key) => key.label === "Shift Arrow left",
+          );
+          expect(shiftLeft?.text).toBe("⇧←");
+          expect(result.closed.row.some((key) => key.label === "Enter")).toBe(
+            width >= 348,
+          );
           const allKeys = [...result.expanded.row, ...result.expanded.menu];
           expect(allKeys.find((key) => key.label === "Enter")?.text).toBe(
             "Enter",

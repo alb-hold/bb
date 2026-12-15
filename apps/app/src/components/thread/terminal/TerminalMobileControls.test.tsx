@@ -48,20 +48,115 @@ describe("TerminalMobileControls", () => {
   });
 
   it.each([
-    [288, 3],
-    [320, 4],
-    [344, 4],
-    [360, 5],
-    [375, 5],
-    [390, 5],
-    [600, 7],
+    [144, ["Shift Arrow left"]],
+    [192, ["Interrupt (Control C)", "Shift Arrow left"]],
+    [240, ["Interrupt (Control C)", "Escape", "Shift Arrow left"]],
+    [287, ["Interrupt (Control C)", "Escape", "Shift Arrow left"]],
+    [288, ["Interrupt (Control C)", "Escape", "Tab", "Shift Arrow left"]],
+    [320, ["Interrupt (Control C)", "Escape", "Tab", "Shift Arrow left"]],
+    [344, ["Interrupt (Control C)", "Escape", "Tab", "Shift Arrow left"]],
+    [347, ["Interrupt (Control C)", "Escape", "Tab", "Shift Arrow left"]],
+    [
+      348,
+      ["Interrupt (Control C)", "Escape", "Tab", "Enter", "Shift Arrow left"],
+    ],
+    [
+      360,
+      ["Interrupt (Control C)", "Escape", "Tab", "Enter", "Shift Arrow left"],
+    ],
+    [
+      375,
+      ["Interrupt (Control C)", "Escape", "Tab", "Enter", "Shift Arrow left"],
+    ],
+    [
+      390,
+      ["Interrupt (Control C)", "Escape", "Tab", "Enter", "Shift Arrow left"],
+    ],
+    [
+      395,
+      ["Interrupt (Control C)", "Escape", "Tab", "Enter", "Shift Arrow left"],
+    ],
+    [
+      396,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+      ],
+    ],
+    [
+      443,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+      ],
+    ],
+    [
+      444,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+        "Arrow down",
+      ],
+    ],
+    [
+      600,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+        "Arrow down",
+      ],
+    ],
+    [
+      635,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+        "Arrow down",
+      ],
+    ],
+    [
+      636,
+      [
+        "Interrupt (Control C)",
+        "Escape",
+        "Tab",
+        "Enter",
+        "Shift Arrow left",
+        "Arrow up",
+        "Arrow down",
+        "Search terminal output",
+        "Control for next key",
+        "Arrow left",
+        "Arrow right",
+      ],
+    ],
   ])(
-    "keeps every key reachable with uniform targets at %i px",
-    (width, count) => {
+    "keeps Shift Arrow left inline and every key reachable with uniform targets at %i px",
+    (width, expectedInline) => {
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
         width,
       );
-      renderControls();
+      const { onInput, onArrow } = renderControls();
       const row = document.querySelector<HTMLElement>(
         "[data-terminal-key-scroller]",
       )!;
@@ -74,28 +169,6 @@ describe("TerminalMobileControls", () => {
         "Arrow up",
         "Arrow down",
       ];
-      const labels = () =>
-        Array.from(row.querySelectorAll("button"), (key) =>
-          key.getAttribute("aria-label"),
-        );
-      expect(labels().slice(0, count)).toEqual(priority.slice(0, count));
-      expect(labels().at(-1)).toBe("More terminal keys");
-      expect(row.classList.contains("pt-1.5")).toBe(true);
-      expect(row.classList.contains("overflow-x-auto")).toBe(false);
-      const more = screen.getByRole("button", { name: "More terminal keys" });
-      expect(more.querySelector('[data-icon="MoreHorizontal"]')).not.toBeNull();
-      expect(more.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
-      expect(more.getAttribute("aria-pressed")).toBe("false");
-      expect(more.querySelector('[data-icon="ChevronUp"]')).toBeNull();
-      for (const label of priority.slice(count)) {
-        expect(screen.queryByRole("button", { name: label })).toBeNull();
-      }
-      fireEvent.click(more);
-      expect(more.getAttribute("aria-pressed")).toBe("true");
-      expect(more.querySelector('[data-icon="ChevronUp"]')).not.toBeNull();
-      expect(more.querySelector('[data-icon="ChevronDown"]')).toBeNull();
-      const allKeys = screen.getAllByRole("button");
-      const allLabels = allKeys.map((key) => key.getAttribute("aria-label"));
       const fullSet = [
         ...priority,
         "More terminal keys",
@@ -114,7 +187,44 @@ describe("TerminalMobileControls", () => {
         "Select terminal text",
         "Show or hide keyboard",
       ];
-      expect(allLabels.sort()).toEqual(fullSet.sort());
+      const labels = () =>
+        Array.from(row.querySelectorAll("button"), (key) =>
+          key.getAttribute("aria-label"),
+        );
+      expect(labels()).toEqual([...expectedInline, "More terminal keys"]);
+      expect(labels()).toContain("Shift Arrow left");
+      expect(labels().at(-1)).toBe("More terminal keys");
+      expect(row.classList.contains("pt-1.5")).toBe(true);
+      expect(row.classList.contains("overflow-x-auto")).toBe(false);
+
+      const shiftLeft = screen.getByRole("button", {
+        name: "Shift Arrow left",
+      });
+      expect(shiftLeft.textContent).toBe("⇧←");
+      expect(shiftLeft.closest("[data-terminal-key-scroller]")).toBe(row);
+      fireEvent.click(shiftLeft);
+      expect(onInput).toHaveBeenCalledExactlyOnceWith("\x1b[1;2D");
+      expect(onInput.mock.calls[0]?.[0]).not.toContain("\r");
+      expect(onArrow).not.toHaveBeenCalled();
+
+      const more = screen.getByRole("button", { name: "More terminal keys" });
+      expect(more.querySelector('[data-icon="MoreHorizontal"]')).not.toBeNull();
+      expect(more.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
+      expect(more.getAttribute("aria-pressed")).toBe("false");
+      expect(more.querySelector('[data-icon="ChevronUp"]')).toBeNull();
+      const inlineSet = new Set([...expectedInline, "More terminal keys"]);
+      for (const label of fullSet) {
+        if (!inlineSet.has(label)) {
+          expect(screen.queryByRole("button", { name: label })).toBeNull();
+        }
+      }
+      fireEvent.click(more);
+      expect(more.getAttribute("aria-pressed")).toBe("true");
+      expect(more.querySelector('[data-icon="ChevronUp"]')).not.toBeNull();
+      expect(more.querySelector('[data-icon="ChevronDown"]')).toBeNull();
+      const allKeys = screen.getAllByRole("button");
+      const allLabels = allKeys.map((key) => key.getAttribute("aria-label"));
+      expect(allLabels.sort()).toEqual([...fullSet].sort());
       for (const key of allKeys) {
         expect(key.classList.contains("min-w-11")).toBe(true);
         expect(key.classList.contains("h-11")).toBe(true);
@@ -126,7 +236,7 @@ describe("TerminalMobileControls", () => {
       expect(more.getAttribute("aria-pressed")).toBe("false");
       expect(more.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
       expect(more.querySelector('[data-icon="ChevronUp"]')).toBeNull();
-      expect(labels().slice(0, count)).toEqual(priority.slice(0, count));
+      expect(labels()).toEqual([...expectedInline, "More terminal keys"]);
     },
   );
 
