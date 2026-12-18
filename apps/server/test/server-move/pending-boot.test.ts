@@ -752,10 +752,14 @@ describe("pending server mode", () => {
 
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverMove: { state: "pending", moveId: "move-1" },
       });
       expect(await readJson(await harness.app.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
       });
 
       const sessionOpen = await pendingApp.request("/internal/session/open", {
@@ -864,6 +868,8 @@ describe("pending server mode", () => {
 
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverMove: { moveId: "move-1", state: "pending" },
       });
       await writeLastServerMoveFile(harness.config.dataDir, {
@@ -878,6 +884,8 @@ describe("pending server mode", () => {
       });
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverMove: { moveId: "move-1", state: "activating" },
       });
 
@@ -886,6 +894,8 @@ describe("pending server mode", () => {
       });
       expect(await readJson(ready)).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverMove: { moveId: "move-1", state: "ready" },
       });
       expect(ready.headers.get("access-control-allow-origin")).toBe("*");
@@ -900,6 +910,8 @@ describe("pending server mode", () => {
       );
       expect(await readJson(await harness.app.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
       });
     }));
 });

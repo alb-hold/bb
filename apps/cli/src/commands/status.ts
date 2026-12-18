@@ -17,7 +17,14 @@ import {
 } from "./environment-helpers.js";
 import { printPendingTodos } from "./thread/pending-todos.js";
 
+interface StatusServerPayload {
+  version: string;
+  commit: string;
+  launchId: string | null;
+}
+
 interface StatusPayload {
+  server: StatusServerPayload | null;
   dataDir: string | null;
   project: { id: string; name: string } | null;
   thread: {
@@ -59,6 +66,7 @@ export function registerStatusCommand(
         const context = getContext();
 
         const payload: StatusPayload = {
+          server: null,
           dataDir: null,
           project: null,
           thread: null,
@@ -69,16 +77,49 @@ export function registerStatusCommand(
 
         let serverAvailable = false;
 
-        try {
-          const response = await cliFetch(`${getUrl()}/api/v1/system/config`);
-          if (response.ok) {
-            const config = (await response.json()) as { dataDir?: unknown };
-            if (typeof config.dataDir === "string") {
-              payload.dataDir = config.dataDir;
-              serverAvailable = true;
-            }
-          }
-        } catch {}
+        await Promise.all([
+          (async () => {
+            try {
+              const response = await cliFetch(`${getUrl()}/health`);
+              if (response.ok) {
+                const health = (await response.json()) as {
+                  ok?: unknown;
+                  version?: unknown;
+                  commit?: unknown;
+                  launchId?: unknown;
+                };
+                if (
+                  health.ok === true &&
+                  typeof health.version === "string" &&
+                  typeof health.commit === "string"
+                ) {
+                  payload.server = {
+                    version: health.version,
+                    commit: health.commit,
+                    launchId:
+                      typeof health.launchId === "string"
+                        ? health.launchId
+                        : null,
+                  };
+                }
+              }
+            } catch {}
+          })(),
+          (async () => {
+            try {
+              const response = await cliFetch(
+                `${getUrl()}/api/v1/system/config`,
+              );
+              if (response.ok) {
+                const config = (await response.json()) as { dataDir?: unknown };
+                if (typeof config.dataDir === "string") {
+                  payload.dataDir = config.dataDir;
+                  serverAvailable = true;
+                }
+              }
+            } catch {}
+          })(),
+        ]);
 
         if (serverAvailable) {
           const { plugins } = await createCliBbSdk(getUrl()).plugins.list();
@@ -186,6 +227,14 @@ export function registerStatusCommand(
           console.log(`Thread: ${context.threadId}`);
         } else {
           console.log("Thread: (not set)");
+        }
+
+        if (payload.server) {
+          console.log("");
+          console.log("Server:");
+          console.log(`  Version: ${payload.server.version}`);
+          console.log(`  Commit: ${payload.server.commit}`);
+          console.log(`  Launch ID: ${payload.server.launchId ?? "(not set)"}`);
         }
 
         if (payload.dataDir) {

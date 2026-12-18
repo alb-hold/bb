@@ -1,6 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["BB_BUILD_TOOLCHAIN"],
+  "globalEnv": ["BB_BUILD_COMMIT", "BB_BUILD_TOOLCHAIN"],
   "globalPassThroughEnv": [
     "BB_TEST_DURATIONS_DIR",
     "npm_config_store_dir",

@@ -483,6 +483,34 @@ describe("consumer-specific config", () => {
     expect(serverConfig.BB_APP_VERSION).toBe("0.1.2");
   });
 
+  it("defaults BB_BUILD_COMMIT to unknown and normalizes 40-hex overrides", () => {
+    const sha = "bec11ae582c712d015c2855a024b488c1cfd7738";
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: undefined,
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe("unknown");
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: sha.toUpperCase(),
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe(sha);
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: "not-a-sha",
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe("unknown");
+  });
+
   it("parses the internal app surface marker for server telemetry", () => {
     const serverConfig = loadServerConfig({
       env: createServerRuntimeEnv({

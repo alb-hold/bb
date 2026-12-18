@@ -36,7 +36,7 @@ Fields beyond those shown exist; these are the ones scripts use. The `--help` of
 the most-parsed commands ends with the same shape.
 
   bb status --json
-    {project: {id, name} | null, thread: {id, status, title, parentThreadId, environment: {hostId, display} | null} | null, childThreads: [{id, status, title}] | null, pendingTodos, pluginsNeedingAttention: [{id, status}], dataDir}
+    {server: {version, commit, launchId} | null, project: {id, name} | null, thread: {id, status, title, parentThreadId, environment: {hostId, display} | null} | null, childThreads: [{id, status, title}] | null, pendingTodos, pluginsNeedingAttention: [{id, status}], dataDir}
 
   bb thread list --json
     [{id, projectId, environmentId, providerId, title, status, parentThreadId, sectionId, visibility, archivedAt, pinnedAt, createdAt, updatedAt, activity}]    (bare array; walks all pages by default, or returns one page with --limit / --cursor; excludes archived by default unless --thread IDs are given, --archived selects archived only, --all includes both; title can be null)

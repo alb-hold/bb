@@ -267,6 +267,7 @@ function createTestStartContext(): BbAppStartContext {
   return {
     appDistDir: "/tmp/bb-app-test/app/dist",
     appVersion: "0.0.0-test",
+    buildCommit: "unknown",
     configFile: "/tmp/bb-app-test/config.json",
     daemonBundleDir: "/tmp/bb-app-test/host-daemon/dist",
     daemonEntry: "/tmp/bb-app-test/host-daemon/dist/daemon-bundle.mjs",
@@ -609,6 +610,7 @@ describe("bb-app launcher", () => {
       resolve("/repo/packages/bb-app/host-daemon/dist/daemon-bundle.mjs"),
     );
     expect(context.appVersion).toBe("0.0.0-dev");
+    expect(context.buildCommit).toBe("unknown");
   });
 
   it("uses workspace build outputs when run from a source checkout", () => {
@@ -2473,6 +2475,24 @@ describe("bb-app launcher", () => {
     expect(serverEnv.BB_APP_INSTALL_KIND).toBe("source");
     expect(serverEnv.BB_APP_SOURCE_ORIGIN).toBe("fork");
     expect(serverEnv).not.toHaveProperty("BB_APP_SOURCE_COMMIT");
+  });
+
+  it("threads buildCommit through resolveBbAppStartContext and createServerEnv", () => {
+    const commitSha = "bec11ae582c712d015c2855a024b488c1cfd7738";
+    const context = resolveBbAppStartContext({
+      entrypointUrl: pathToFileURL("/repo/packages/bb-app/dist/bb-app.js").href,
+      env: { BB_BUILD_COMMIT: commitSha.toUpperCase() },
+      homeDir: "/home/tester",
+    });
+    const serverEnv = createServerEnv({
+      cliLauncherPath: null,
+      context,
+      env: {},
+      install: { kind: "npm" },
+    });
+
+    expect(context.buildCommit).toBe(commitSha);
+    expect(serverEnv.BB_BUILD_COMMIT).toBe(commitSha);
   });
 
   it.each(["server", "host-daemon"] as const)(
