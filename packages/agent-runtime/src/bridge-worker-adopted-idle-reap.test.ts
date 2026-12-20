@@ -165,7 +165,9 @@ const server = createServer((socket) => {
   });
 });
 
-server.listen(socketPath);
+server.listen(socketPath, () => {
+  writeFileSync(join(controlDir, "listening"), "");
+});
 `;
 
 describe("idle reaping of adopted provider sessions", () => {
@@ -316,6 +318,7 @@ describe("idle reaping of adopted provider sessions", () => {
       label: "legacy worker socket listening",
       predicate: () =>
         existsSync(paths.socketPath) &&
+        existsSync(join(controlDir, "listening")) &&
         (childMode === "none" || existsSync(join(controlDir, "ready"))),
       timeoutMs: WORKER_EXIT_TIMEOUT_MS,
     });
