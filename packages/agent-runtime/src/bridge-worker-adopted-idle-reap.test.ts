@@ -83,7 +83,9 @@ setInterval(() => {}, 60_000);
 
 const LEGACY_V2_WORKER_SOURCE = `
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [modulePath, pluginId, dataDir, socketPath, childScriptPath, childMode, controlDir] = process.argv.slice(2);
