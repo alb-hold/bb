@@ -17,6 +17,13 @@ import {
   listActionsCaches,
 } from "../../../scripts/lib/actions-cache.mjs";
 
+const packageManager = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("../../../package.json", import.meta.url)),
+    "utf8",
+  ),
+).packageManager;
+
 it("rejects a missing lockfile snapshot before starting CI jobs", ({
   skip,
 }) => {
@@ -25,7 +32,11 @@ it("rejects a missing lockfile snapshot before starting CI jobs", ({
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(
     join(root, "package.json"),
-    JSON.stringify({ name: "fixture", dependencies: { "is-number": "7.0.0" } }),
+    JSON.stringify({
+      name: "fixture",
+      dependencies: { "is-number": "7.0.0" },
+      packageManager,
+    }),
   );
   writeFileSync(
     join(root, "pnpm-lock.yaml"),
@@ -60,12 +71,6 @@ it("isolates failed cache restores while preserving healthy caches through a rea
   );
   const root = mkdtempSync(join(tmpdir(), "bb-ci-cache-fallback-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const packageManager = JSON.parse(
-    readFileSync(
-      fileURLToPath(new URL("../../../package.json", import.meta.url)),
-      "utf8",
-    ),
-  ).packageManager;
   writeFileSync(
     join(root, "package.json"),
     JSON.stringify({
