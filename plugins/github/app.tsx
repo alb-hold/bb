@@ -26,6 +26,7 @@ import {
 } from "./app-logic.js";
 import type { githubRpcContract } from "./server.js";
 import { toast } from "sonner";
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DelayedLoading } from "@/components/ui/delayed-loading";
@@ -50,6 +51,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "./components/empty-state.js";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 type IssueDetail = PluginRpcResult<
   (typeof githubRpcContract)["getIssue"]
@@ -403,7 +405,7 @@ function FilterBar({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
+    if (isNonImeKey(event, "Escape")) {
       setOpen(false);
       return;
     }
@@ -417,7 +419,7 @@ function FilterBar({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setHighlight((active - 1 + suggestions.length) % suggestions.length);
-    } else if (event.key === "Enter" || event.key === "Tab") {
+    } else if (isNonImeKey(event, "Enter") || event.key === "Tab") {
       event.preventDefault();
       accept(suggestions[active]);
     }
@@ -1292,7 +1294,7 @@ function ReviewDecisionBadge({ decision }: { decision: string }) {
 function checkDotClass(status: PullCheck["status"]): string {
   if (status === "success") return "bg-green-500";
   if (status === "failure") return "bg-red-500";
-  if (status === "pending") return "animate-pulse bg-yellow-500";
+  if (status === "pending") return "bg-yellow-500";
   return "bg-muted-foreground/50";
 }
 
@@ -1309,13 +1311,15 @@ function ChecksSection({ checks }: { checks: PullCheck[] }) {
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span
+        <ActivityMotion
+          motion="pulse"
+          active={failing === 0 && passing !== checks.length}
           className={`size-2 shrink-0 rounded-full ${
             failing > 0
               ? "bg-red-500"
               : passing === checks.length
                 ? "bg-green-500"
-                : "animate-pulse bg-yellow-500"
+                : "bg-yellow-500"
           }`}
         />
         <span className="font-medium text-foreground">Checks</span>
@@ -1334,7 +1338,9 @@ function ChecksSection({ checks }: { checks: PullCheck[] }) {
               key={`${check.name}-${index}`}
               className="flex items-center gap-2 px-3 py-1.5 text-xs"
             >
-              <span
+              <ActivityMotion
+                motion="pulse"
+                active={check.status === "pending"}
                 className={`size-2 shrink-0 rounded-full ${checkDotClass(check.status)}`}
               />
               <span className="min-w-0 flex-1 truncate text-foreground">
@@ -1799,27 +1805,132 @@ function PullDetailView({
   );
 }
 
-function PullPickerList({
+const ALL_REPOS = "all";
+const PROJECT_REPOS = "project";
+
+function defaultPullScope(projectRepos: string[]): string {
+  if (projectRepos.length === 0) return ALL_REPOS;
+  if (projectRepos.length === 1) return projectRepos[0]!;
+  return PROJECT_REPOS;
+}
+
+function scopeIncludes(
+  scope: string,
+  projectRepos: string[],
+  repo: string,
+): boolean {
+  if (scope === ALL_REPOS) return true;
+  if (scope === PROJECT_REPOS) return projectRepos.includes(repo);
+  return scope === repo;
+}
+
+function scopeLabel(scope: string): string {
+  if (scope === ALL_REPOS) return "the tracked repos";
+  if (scope === PROJECT_REPOS) return "this project's repos";
+  return scope;
+}
+
+function PullScopeSelect({
+  status,
+  scope,
+  projectRepos,
+  onScopeChange,
+}: {
+  status: Status | null;
+  scope: string;
+  projectRepos: string[];
+  onScopeChange: (scope: string) => void;
+}) {
+  const repos = useMemo(() => {
+    const tracked = status?.repos.map((entry) => entry.repo) ?? [];
+    return [
+      ...projectRepos,
+      ...tracked.filter((repo) => !projectRepos.includes(repo)),
+    ];
+  }, [status, projectRepos]);
+  if (repos.length <= 1) return null;
+  return (
+    <Select value={scope} onValueChange={onScopeChange}>
+      <SelectTrigger aria-label="Repository" className="h-8 w-full text-sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {projectRepos.length > 1 ? (
+          <SelectItem value={PROJECT_REPOS}>
+            This project ({projectRepos.length} repos)
+          </SelectItem>
+        ) : null}
+        {repos.map((repo) => (
+          <SelectItem key={repo} value={repo}>
+            {repo}
+          </SelectItem>
+        ))}
+        <SelectItem value={ALL_REPOS}>All repositories</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function PullPicker({
+  scope,
+  projectRepos,
+  onScopeChange,
   onPick,
 }: {
+  scope: string;
+  projectRepos: string[];
+  onScopeChange: (scope: string) => void;
   onPick: (repo: string, number: number) => void;
 }) {
   const { items, error } = useItems("pr");
-  if (error !== null) return <EmptyState message={error} />;
-  if (items === null) {
-    return (
-      <DelayedLoading>
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-5 w-full" />
-          <Skeleton className="h-5 w-5/6" />
-          <Skeleton className="h-5 w-2/3" />
-        </div>
-      </DelayedLoading>
-    );
-  }
-  const open = items.filter((item) => item.state === "OPEN");
+  const { status } = useStatus();
+  if (items === null && error === null) return <DetailSkeleton />;
+  return (
+    <div className="flex flex-col">
+      <div className="sticky -top-4 z-10 -mt-4 flex flex-col gap-3 bg-sidebar pt-4 pb-3">
+        <p className="text-xs text-muted-foreground">
+          No pull request is linked to this thread yet — pick one:
+        </p>
+        <PullScopeSelect
+          status={status}
+          scope={scope}
+          projectRepos={projectRepos}
+          onScopeChange={onScopeChange}
+        />
+      </div>
+      {error !== null ? (
+        <EmptyState message={error} />
+      ) : items !== null ? (
+        <PullPickerList
+          items={items}
+          scope={scope}
+          projectRepos={projectRepos}
+          onPick={onPick}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function PullPickerList({
+  items,
+  scope,
+  projectRepos,
+  onPick,
+}: {
+  items: Item[];
+  scope: string;
+  projectRepos: string[];
+  onPick: (repo: string, number: number) => void;
+}) {
+  const open = items.filter(
+    (item) =>
+      item.state === "OPEN" && scopeIncludes(scope, projectRepos, item.repo),
+  );
   if (open.length === 0) {
-    return <EmptyState message="No open pull requests in the tracked repos." />;
+    return (
+      <EmptyState message={`No open pull requests in ${scopeLabel(scope)}.`} />
+    );
   }
   return (
     <div className="@container/github-picker overflow-hidden rounded-lg border border-border bg-card">
@@ -1850,6 +1961,8 @@ function PullPickerList({
 function PullPanelTab({ threadId }: ExperimentalThreadActionTabProps) {
   const rpc = useRpc<typeof githubRpcContract>();
   const [resolved, setResolved] = useState(false);
+  const [projectRepos, setProjectRepos] = useState<string[] | null>(null);
+  const [chosenScope, setChosenScope] = useState<string | null>(null);
   const [selected, setSelected] = useState<{
     repo: string;
     number: number;
@@ -1868,26 +1981,34 @@ function PullPanelTab({ threadId }: ExperimentalThreadActionTabProps) {
         if (!cancelled) setResolved(true);
       },
     );
+    rpc.call("threadRepos", { threadId }).then(
+      (result) => {
+        if (!cancelled) setProjectRepos(result.repos);
+      },
+      () => {
+        if (!cancelled) setProjectRepos([]);
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [rpc, threadId]);
 
-  if (!resolved) {
+  if (!resolved || (selected === null && projectRepos === null)) {
     return <DetailSkeleton />;
   }
   if (selected === null) {
+    const repos = projectRepos ?? [];
+    const scope = chosenScope ?? defaultPullScope(repos);
     return (
-      <div className="flex flex-col gap-3">
-        <p className="text-xs text-muted-foreground">
-          No pull request is linked to this thread yet — pick one:
-        </p>
-        <PullPickerList
-          onPick={(repo, number) =>
-            setSelected({ repo, number, environmentId: null })
-          }
-        />
-      </div>
+      <PullPicker
+        scope={scope}
+        projectRepos={repos}
+        onScopeChange={setChosenScope}
+        onPick={(repo, number) =>
+          setSelected({ repo, number, environmentId: null })
+        }
+      />
     );
   }
   return (
@@ -2027,7 +2148,9 @@ function PanelHeader() {
         onClick={refresh}
         aria-label={syncing ? "Syncing GitHub data" : "Refresh GitHub data"}
       >
-        <RefreshIcon className={syncing ? "animate-spin" : undefined} />
+        <ActivityMotion motion="spin" active={syncing} className="inline-flex">
+          <RefreshIcon />
+        </ActivityMotion>
         <span className="hidden @min-[32rem]/page-header:inline">
           {syncing ? "Syncing…" : "Refresh"}
         </span>

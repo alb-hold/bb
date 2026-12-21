@@ -11,10 +11,10 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { render } from "@/test/render-with-query-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectPluginAppRegistrations,
@@ -24,7 +24,6 @@ import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
-import { registerComposerMenuPlugins } from "@/test/fixtures/composer-menu";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { ComposerRendererTestHost } from "@/test/fixtures/composer-renderer";
 import { installPluginRuntime } from "@/lib/plugin-frontend";

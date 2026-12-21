@@ -119,7 +119,7 @@ it.each([
   { name: "composer", Surface: Composer },
   { name: "conversation", Surface: Conversation },
 ])(
-  "test-change-reason: upstream holds the lazy lightbox import, so the dialog is awaited; opens video attachments and preserves playback keyboard controls in $name",
+  "opens video attachments and preserves playback keyboard controls in $name",
   async ({ Surface }) => {
     const view = render(<Surface />);
     const trigger = view.getByRole("button", { name: "Recording" });

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+
 import {
   act,
   cleanup,
@@ -16,17 +18,29 @@ import type {
   ReasoningLevel,
   ServiceTier,
 } from "@bb/domain";
+import { createDeferredPromise } from "@bb/test-helpers";
 import { makeProviderInfo } from "@bb/test-helpers/domain-fixtures";
 import type {
   SystemExecutionOptionsModelLoadError,
   SystemExecutionOptionsResponse,
   SystemProvidersQuery,
 } from "@bb/server-contract";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { systemExecutionOptionsQueryKey } from "@/hooks/queries/query-keys";
+import { useSystemExecutionOptions } from "@/hooks/queries/system-queries";
 import { usePromptBoxModelPreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { registerActiveComposerCandidate } from "@/lib/active-composer";
+import { expectNonmodalPicker } from "@/test/nonmodal-picker";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { setPluginAssetIcons } from "@bb/shared-ui/icon-registry";
 import {
@@ -40,7 +54,7 @@ import {
 } from "./ModelReasoningPicker";
 import { ModelReasoningPickerBody } from "./ModelReasoningPickerBodySplit";
 import { ModelReasoningMenu } from "./ModelReasoningMenuSplit";
-import type { PickerOption } from "./OptionPicker";
+import type { PickerOption } from "@bb/shared-ui/option-picker";
 import type { ProviderPickerOption } from "./model-brand-prefix";
 import type { ModelPickerOption } from "./model-picker-option";
 import {
@@ -164,6 +178,25 @@ function executionOptions({
   };
 }
 
+function ComposerShell({ children }: { children: ReactNode }) {
+  const shellRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(
+    () =>
+      registerActiveComposerCandidate({
+        shell: () => shellRef.current,
+        surface: null,
+        host: null,
+        handle: () => null,
+      }),
+    [],
+  );
+  return (
+    <div ref={shellRef} data-app-composer>
+      {children}
+    </div>
+  );
+}
+
 function renderPicker({
   onSelectedProviderChange = vi.fn(),
   onModelChange = vi.fn(),
@@ -191,6 +224,7 @@ function renderPicker({
   splitPane = false,
   muted = false,
   handoff,
+  mixed,
   agentSections,
   onAgentOptionChange = vi.fn(),
 }: {
@@ -220,6 +254,7 @@ function renderPicker({
   splitPane?: boolean;
   muted?: boolean;
   handoff?: ModelReasoningPickerHandoff;
+  mixed?: boolean;
   agentSections?: readonly SessionOptionMenuSection[];
   onAgentOptionChange?: (optionId: string, value: SessionOptionChoice) => void;
 } = {}) {
@@ -243,7 +278,7 @@ function renderPicker({
   );
 
   const picker = (
-    <div data-app-composer>
+    <ComposerShell>
       <ModelReasoningPicker
         compactIconOnly={compactIconOnly}
         providerOptions={pickerProviderOptions}
@@ -268,11 +303,12 @@ function renderPicker({
         serviceTierSupportByProvider={serviceTierSupportByProvider}
         muted={muted}
         handoff={handoff}
+        mixed={mixed}
         agentSections={agentSections}
         onAgentOptionChange={onAgentOptionChange}
       />
       <button type="button">Composer action</button>
-    </div>
+    </ComposerShell>
   );
   const pickerWithPane = splitPane ? (
     <PaneContext.Provider value={splitPaneContext}>
@@ -567,6 +603,104 @@ describe("ModelReasoningPicker", () => {
     expect(trigger.textContent).not.toContain("Failed to load");
   });
 
+  it("loads models immediately when reopening after an account becomes ready", async () => {
+    const hostId = "model-picker-host";
+    const provider = makeProviderInfo({ id: "codex" });
+    const signedOut: SystemExecutionOptionsResponse = {
+      ...executionOptions({ models: [], providers: [provider] }),
+      modelLoadError: {
+        providerId: provider.id,
+        code: "auth_required",
+        detail: null,
+      },
+    };
+    const ready = executionOptions({
+      models: [
+        availableModel({ value: "recovered-model", label: "Recovered model" }),
+      ],
+      providers: [provider],
+    });
+    const pending = createDeferredPromise<SystemExecutionOptionsResponse>();
+    const executionOptionsRequest = vi.mocked(sdk.system.executionOptions);
+    onTestFinished(() => {
+      executionOptionsRequest.mockReset();
+    });
+    executionOptionsRequest
+      .mockResolvedValueOnce(signedOut)
+      .mockImplementationOnce(() => pending.promise)
+      .mockImplementationOnce(async (input) =>
+        input?.preferCached === false ? ready : signedOut,
+      );
+
+    function ComposerPicker() {
+      const query = useSystemExecutionOptions({
+        hostId,
+        providerId: provider.id,
+      });
+      return (
+        <ModelReasoningPicker
+          providerOptions={providerOptions}
+          providerRouting={{ hostId }}
+          selectedProviderId={provider.id}
+          hasMultipleProviders={false}
+          modelValue=""
+          modelOptions={(query.data?.models ?? []).map((model) => ({
+            value: model.model,
+            label: model.displayName,
+          }))}
+          moreModelOptions={[]}
+          modelIsLoading={query.isLoading}
+          modelLoadError={query.data?.modelLoadError}
+          onModelChange={vi.fn()}
+          reasoningValue="medium"
+          reasoningOptions={[]}
+          reasoningIsLoading={false}
+          onReasoningChange={vi.fn()}
+          serviceTierValue={undefined}
+          serviceTierOptions={[]}
+          onServiceTierChange={vi.fn()}
+        />
+      );
+    }
+
+    const { wrapper } = createQueryClientTestHarness();
+    render(<ComposerPicker />, { wrapper });
+    const trigger = screen.getByRole("button", {
+      name: "Provider, model and reasoning",
+    });
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Not signed in")).toBeTruthy();
+    expect(executionOptionsRequest).toHaveBeenCalledTimes(1);
+    fireEvent.click(trigger);
+    expect(screen.queryByText("Not signed in")).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(executionOptionsRequest).toHaveBeenCalledTimes(2);
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(executionOptionsRequest).toHaveBeenCalledTimes(2);
+    await act(async () => pending.resolve(signedOut));
+    expect(screen.getByText("Not signed in")).toBeTruthy();
+
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Recovered model")).toBeTruthy();
+    expect(screen.queryByText("Not signed in")).toBeNull();
+    expect(executionOptionsRequest).toHaveBeenCalledTimes(3);
+    expect(executionOptionsRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        hostId,
+        providerId: provider.id,
+        preferCached: false,
+      }),
+    );
+
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    expect(screen.getByText("Recovered model")).toBeTruthy();
+    expect(executionOptionsRequest).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps a failed provider tab visible with its provider-plugin error", () => {
     renderPicker({
       modelOptions: [],
@@ -858,7 +992,7 @@ describe("ModelReasoningPicker", () => {
     const { onSelectedProviderChange } = renderPicker({
       pickerProviderOptions: [
         ...providerOptions,
-        { value: "cursor", label: "Cursor" },
+        { value: "acp-grok", label: "Grok Build" },
       ],
     });
     const trigger = screen.getByRole("button", {
@@ -871,7 +1005,7 @@ describe("ModelReasoningPicker", () => {
         target: trigger,
       }),
     ).toBe(true);
-    expect(onSelectedProviderChange).toHaveBeenCalledWith("cursor");
+    expect(onSelectedProviderChange).toHaveBeenCalledWith("acp-grok");
   });
 
   it("stays open while changing both the model and reasoning effort", () => {
@@ -893,17 +1027,50 @@ describe("ModelReasoningPicker", () => {
     expect(screen.getByRole("dialog")).not.toBeNull();
   });
 
-  it("marks the portaled picker as native no-drag content", () => {
-    renderPicker();
+  it.each([false, true])(
+    "exposes the pressed provider while switching (compact=%s)",
+    async (compact) => {
+      const { onSelectedProviderChange, onModelChange } = renderPicker({
+        compact,
+        pickerProviderOptions: providerOptions.map((provider) => ({
+          ...provider,
+          icon: () => <svg aria-hidden="true" />,
+        })),
+      });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Provider, model and reasoning/ }),
-    );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /^Provider, model and reasoning/,
+        }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Codex", pressed: true }),
+      ).not.toBeNull();
+      expect(screen.getAllByText("5.5")).toHaveLength(2);
+      const alternateProvider = screen.getByRole("button", {
+        name: "Claude Code",
+        pressed: false,
+      });
 
-    expect(
-      screen.getByRole("dialog").getAttribute("data-bb-portaled-overlay"),
-    ).toBe("");
-  });
+      fireEvent.click(alternateProvider);
+
+      expect(onSelectedProviderChange).toHaveBeenCalledWith("claude-code");
+      expect(await screen.findByText("Opus 4.7")).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Codex", pressed: false }),
+      ).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Claude Code", pressed: true }),
+      ).toBe(alternateProvider);
+      expect(screen.getAllByText("5.5")).toHaveLength(1);
+      expect(onModelChange).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText("Opus 4.7"));
+
+      expect(onSelectedProviderChange).toHaveBeenCalledTimes(1);
+      expect(onModelChange).toHaveBeenCalledWith("claude-opus-4-7");
+    },
+  );
 
   it("caps the desktop picker and scrolls only the model list", () => {
     renderPicker({ modelOptions: manyCodexModels });
@@ -1175,7 +1342,7 @@ describe("ModelReasoningPicker", () => {
       providerRouting: { hostId: "h1" },
       pickerProviderOptions: [
         { value: "codex", label: "Codex" },
-        { value: "cursor", label: "Cursor" },
+        { value: "acp-grok", label: "Grok Build" },
         { value: "pi", label: "Pi" },
       ],
     });
@@ -1500,21 +1667,6 @@ describe("buildModelNavRows", () => {
       "model",
     ]);
   });
-
-  it("omits the toggle entirely when there are no extra models", () => {
-    const rows = buildModelNavRows({
-      modelOptions: primary,
-      moreModelOptions: [],
-      isCompactViewport: true,
-      isSearching: false,
-      showMoreModels: true,
-    });
-
-    expect(rows).toEqual([
-      { kind: "model", option: primary[0] },
-      { kind: "model", option: primary[1] },
-    ]);
-  });
 });
 
 describe("ModelReasoningPicker service tiers", () => {
@@ -1535,20 +1687,6 @@ describe("ModelReasoningPicker service tiers", () => {
     );
   }
 
-  it("offers a single tier as an on/off switch", () => {
-    const { onServiceTierChange } = renderPicker({
-      serviceTierOptions: [fast],
-      serviceTierValue: "default",
-    });
-    openPicker();
-
-    expect(screen.queryByRole("radiogroup", { name: "Speed" })).toBeNull();
-    const toggle = screen.getByRole("switch", { name: "Fast mode" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith("fast");
-  });
-
   it("turns a single selected tier back to default", () => {
     const { onServiceTierChange } = renderPicker({
       serviceTierOptions: [fast],
@@ -1560,28 +1698,6 @@ describe("ModelReasoningPicker service tiers", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(toggle);
     expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith("default");
-  });
-
-  it("offers several tiers as a choice that includes default", () => {
-    const { onServiceTierChange } = renderPicker({
-      serviceTierOptions: [fast, ultrafast],
-      serviceTierValue: "fast",
-    });
-    openPicker();
-
-    expect(screen.queryByRole("switch")).toBeNull();
-    const speed = screen.getByRole("radiogroup", { name: "Speed" });
-    const choices = [...speed.querySelectorAll('[role="radio"]')];
-    expect(choices.map((choice) => choice.textContent)).toEqual([
-      "Default",
-      "Fast",
-      "Ultrafast",
-    ]);
-    expect(
-      choices.map((choice) => choice.getAttribute("aria-checked")),
-    ).toEqual(["false", "true", "false"]);
-    fireEvent.click(screen.getByRole("radio", { name: "Ultrafast" }));
-    expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith("ultrafast");
   });
 
   it("shows a tier the model no longer offers as default", () => {

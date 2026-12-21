@@ -78,6 +78,7 @@ describe("useSettingsSearchConditions", () => {
             id: "editor",
             title: "Inkwell editor",
             extensions: ["md"],
+            filenames: [],
             component: () => null,
           },
         ],
@@ -96,7 +97,6 @@ describe("useSettingsSearchConditions", () => {
       "localhostLinkRewrite",
       "performanceDiagnostics",
       "sourceCodeRenderers",
-      "threadLists",
     ]);
   });
 });

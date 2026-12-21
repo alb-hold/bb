@@ -46,10 +46,42 @@ describe("toPluginSidebarThread", () => {
     expect(mapped.indicatorLabel).toBe("Woke");
   });
 
-  it.each([true, false])("preserves native terminal mode without live activity (%s)", (nativeTerminal) => {
-    const mapped = toPluginSidebarThread(makeThread({ nativeTerminal }));
-    expect(mapped.experimental_nativeTerminal).toBe(nativeTerminal);
-    expect(mapped.experimental_nativeActivity).toBeUndefined();
+  it.each([true, false])(
+    "preserves native terminal mode without live activity (%s)",
+    (nativeTerminal) => {
+      const mapped = toPluginSidebarThread(makeThread({ nativeTerminal }));
+      expect(mapped.experimental_nativeTerminal).toBe(nativeTerminal);
+      expect(mapped.experimental_nativeActivity).toBeUndefined();
+    },
+  );
+
+  it("exposes child completion activity independently of unread attention", () => {
+    const mapped = toPluginSidebarThread(
+      makeThread({
+        parentThreadId: "parent",
+        latestAttentionAt: 5,
+        lastReadAt: 10,
+        statusChangedAt: 20,
+        updatedAt: 30,
+      }),
+    );
+    expect(mapped.experimental_statusChangedAt).toBe(20);
+    expect(mapped.isUnread).toBe(false);
+    expect(mapped.indicator).toBe("none");
+  });
+
+  it("exposes the environments a thread without its own works in", () => {
+    const mapped = toPluginSidebarThread(
+      makeThread({
+        environmentId: null,
+        workEnvironmentIds: ["env_made", "env_attached"],
+      }),
+    );
+    expect(mapped.environment).toBeNull();
+    expect(mapped.experimental_workEnvironmentIds).toEqual([
+      "env_made",
+      "env_attached",
+    ]);
   });
 
   it("resolves the display title through the same rules bb's row uses", () => {
@@ -79,12 +111,11 @@ describe("toPluginSidebarThread", () => {
     ).toBe("Review Slop Cop in bb");
   });
 
-
   it("maps activity counts onto the plugin-facing names and keeps the retired goals count at 0", () => {
     const mapped = toPluginSidebarThread(
       makeThread({
         activity: {
-      activeGoalCount: 0,
+          activeGoalCount: 0,
           activeWorkflowCount: 2,
           activeBackgroundAgentCount: 3,
           activeBackgroundCommandCount: 4,
@@ -100,8 +131,6 @@ describe("toPluginSidebarThread", () => {
       goals: 0,
     });
   });
-
-
 
   it("resolves the indicator with the host's precedence", () => {
     expect(
@@ -140,8 +169,6 @@ describe("toPluginSidebarThread", () => {
     ).toBe("working");
   });
 
-
-
   it("carries the host's accessible label, and null for none", () => {
     expect(
       toPluginSidebarThread(makeThread({ hasPendingInteraction: true }))
@@ -151,8 +178,6 @@ describe("toPluginSidebarThread", () => {
     expect(idle.indicator).toBe("none");
     expect(idle.indicatorLabel).toBeNull();
   });
-
-
 
   it("reports an unread failure as a completed unread turn", () => {
     const mapped = toPluginSidebarThread(
@@ -175,13 +200,11 @@ describe("toPluginSidebarThread", () => {
     expect(mapped.indicator).toBe("none");
   });
 
-
   it("treats a never-read thread as unread", () => {
     expect(
       toPluginSidebarThread(makeThread({ lastReadAt: null })).isUnread,
     ).toBe(true);
   });
-
 
   it("maps pin, archive, and environment fields", () => {
     const mapped = toPluginSidebarThread(
@@ -216,7 +239,6 @@ describe("toPluginSidebarThread", () => {
     });
   });
 
-
   it("carries status, runtime status, and lineage the list sorts and groups by", () => {
     const mapped = toPluginSidebarThread(
       makeThread({
@@ -235,15 +257,12 @@ describe("toPluginSidebarThread", () => {
     expect(mapped.sourceThreadId).toBe("thr_source");
   });
 
-
   it("exposes hidden threads with a flag instead of dropping them", () => {
     expect(toPluginSidebarThread(makeThread()).isHidden).toBe(false);
     expect(
       toPluginSidebarThread(makeThread({ visibility: "hidden" })).isHidden,
     ).toBe(true);
   });
-
-
   it("reports queued work as its own indicators", () => {
     const failed = toPluginSidebarThread(
       makeThread({ queuedWork: "failed", queuedFailedCount: 3 }),
@@ -265,34 +284,38 @@ describe("toPluginSidebarThread", () => {
     expect(unreadAndFailed.indicator).toBe("done-unread");
   });
 
-
   it("reports no environment when the thread has none", () => {
     expect(toPluginSidebarThread(makeThread()).environment).toBeNull();
   });
-
 
   it("carries the provider so a row can draw an agent glyph", () => {
     expect(toPluginSidebarThread(makeThread()).providerId).toBe("codex");
   });
 
-
   it("resolves the machine name for the thread's host", () => {
     const mapped = toPluginSidebarThread(
       makeThread({ environmentHostId: "host_1" }),
-      new Map([["host_1", "Sawyer's MacBook"]]),
+      new Map([
+        ["host_1", { name: "Sawyer's MacBook", icon: "machine:laptop" }],
+      ]),
     );
-    expect(mapped.host).toEqual({ id: "host_1", name: "Sawyer's MacBook" });
+    expect(mapped.host).toEqual({
+      id: "host_1",
+      name: "Sawyer's MacBook",
+      experimental_icon: "machine:laptop",
+    });
   });
-
-
   it("falls back to the host id when the machine is unknown", () => {
     const mapped = toPluginSidebarThread(
       makeThread({ environmentHostId: "host_gone" }),
       new Map(),
     );
-    expect(mapped.host).toEqual({ id: "host_gone", name: "host_gone" });
+    expect(mapped.host).toEqual({
+      id: "host_gone",
+      name: "host_gone",
+      experimental_icon: "machine:unknown",
+    });
   });
-
 
   it("reports no host when the thread has none", () => {
     expect(toPluginSidebarThread(makeThread()).host).toBeNull();

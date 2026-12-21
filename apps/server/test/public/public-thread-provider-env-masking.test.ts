@@ -40,17 +40,15 @@ const stockDaemonEntries = [
 
 const maskedEntries = [
   { name: "PATH", source: "shell", value: SHELL_PATH },
-  { name: "GH_TOKEN", source: "shell", value: { masked: true } },
+  { name: "GH_TOKEN", source: "shell" },
   {
     name: "FAKE_PLUGIN_TOKEN",
     source: { plugin: "fake-pool" },
-    value: { masked: true },
     reason: "Route the agent through the fake pool",
   },
   {
     name: "FAKE_CORE_TOKEN",
     source: { core: "project-environment" },
-    value: { masked: true },
   },
 ];
 

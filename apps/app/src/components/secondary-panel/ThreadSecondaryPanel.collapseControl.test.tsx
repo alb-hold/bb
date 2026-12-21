@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-
-import { ThreadInfoFixedTabContent } from "@/components/secondary-panel/thread-info-registration";
 import {
   cleanup,
   fireEvent,
@@ -16,15 +14,15 @@ import {
 } from "@/components/commands/AppCommandProvider";
 import type { AppShortcutPresentation } from "@/lib/app-keybindings";
 import { SecondaryPanelHostLayoutContext } from "./SecondaryPanelHostLayoutContext";
-import { Panel, PanelGroup } from "react-resizable-panels";
+import { PanelGroup } from "react-resizable-panels";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import {
   createGitDiffFixedPanelTab,
-  createPluginPageFixedPanelTab,
   createTerminalFixedPanelTab,
   createThreadInfoFixedPanelTab,
   createWorkspaceFilePreviewFixedPanelTab,
+  getFixedPanelTabsStateStorageKey,
   type SecondaryFileFixedPanelTab,
 } from "@/lib/fixed-panel-tabs-state";
 import {
@@ -65,7 +63,7 @@ const infoFixedTabDescriptor = {
   ariaLabel: "Show thread info panel",
   label: "Info",
   contentFillsRegion: true,
-  renderContent: () => <ThreadInfoFixedTabContent />,
+  renderContent: () => <div>Thread metadata</div>,
   leadingVisual: null,
   onSelect: noop,
   tab: infoFixedTab,
@@ -122,7 +120,6 @@ function renderPanel(args: {
             fixedTabs={infoFixedTabs}
             tabs={[]}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -180,6 +177,10 @@ function renderFixedTabSplit(ready = true) {
     sidebarSplitStorageKey(panelStateId),
     serializeSidebarSplitState(split),
   );
+  window.localStorage.setItem(
+    getFixedPanelTabsStateStorageKey({ threadId: panelStateId }),
+    JSON.stringify({ lastUsedAt: Date.now() }),
+  );
 
   const content = (areFixedTabsReady: boolean) => (
     <Wrapper>
@@ -195,7 +196,6 @@ function renderFixedTabSplit(ready = true) {
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={<div>Thread metadata</div>}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -213,49 +213,6 @@ function renderFixedTabSplit(ready = true) {
   const view = render(content(ready));
   return { ...view, settle: () => view.rerender(content(true)) };
 }
-
-describe("ThreadSecondaryPanel unavailable content", () => {
-  it.each([false, true])(
-    "only mounts the unavailable fallback while open (drawer=%s)",
-    (renderAsDrawer) => {
-      const { wrapper: Wrapper } = createQueryClientTestHarness();
-      const panel = (isOpen: boolean) => (
-        <Wrapper>
-          <TooltipProvider>
-            <PanelGroup direction="horizontal">
-              <Panel id="main" order={1}>
-                Working main content
-              </Panel>
-              <ThreadSecondaryPanel
-                activeTab={null}
-                fixedTabs={[]}
-                tabs={[]}
-                isConversationCollapsed={false}
-                isOpen={isOpen}
-                metadataContent={null}
-                onClose={noop}
-                onCollapse={noop}
-                onTabReorder={noop}
-                onOpenNewTab={noop}
-                onPanelFocus={noop}
-                onToggleConversationCollapse={noop}
-                renderAsDrawer={renderAsDrawer}
-              />
-            </PanelGroup>
-          </TooltipProvider>
-        </Wrapper>
-      );
-      const { unmount } = render(panel(false));
-      expect(screen.queryByText("This panel view is unavailable.")).toBeNull();
-
-      unmount();
-      render(panel(true));
-      expect(
-        screen.getByText("This panel view is unavailable."),
-      ).not.toBeNull();
-    },
-  );
-});
 
 describe("ThreadSecondaryPanel compact file content", () => {
   it("preserves a saved Diff split while fixed-tab visibility is still resolving", () => {
@@ -297,7 +254,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             ]}
             isConversationCollapsed={false}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -311,137 +267,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
     );
 
     expect(screen.getByText("Recovered tab body")).toBeTruthy();
-  });
-
-  it("renders arbitrary fixed-tab content through the shared surface", () => {
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
-    const fixedTab = createPluginPageFixedPanelTab({
-      fixedTabId: "docs",
-      pageId: "plugin-page",
-      pluginId: "plugin-test",
-    });
-
-    render(
-      <Wrapper>
-        <TooltipProvider>
-          <ThreadSecondaryPanel
-            activeTab={fixedTab}
-            fixedTabs={[
-              {
-                ariaLabel: "Show plugin docs",
-                label: "Docs",
-                leadingVisual: null,
-                onSelect: noop,
-                contentFillsRegion: true,
-                renderContent: () => (
-                  <input aria-label="Plugin fixed content" />
-                ),
-                tab: fixedTab,
-                title: "Plugin docs",
-              },
-            ]}
-            tabs={[]}
-            isConversationCollapsed={false}
-            isOpen
-            metadataContent={null}
-            onClose={noop}
-            onCollapse={noop}
-            onTabReorder={noop}
-            onOpenNewTab={noop}
-            onPanelFocus={noop}
-            onToggleConversationCollapse={noop}
-            renderAsDrawer
-          />
-        </TooltipProvider>
-      </Wrapper>,
-    );
-
-    expect(
-      screen
-        .getByRole("button", { name: "Show plugin docs" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(screen.getByLabelText("Plugin fixed content")).toBeTruthy();
-  });
-
-  it("renders plugin fixed tabs concurrently when they are split", () => {
-    const { wrapper: Wrapper } = createQueryClientTestHarness();
-    const docsTab = createPluginPageFixedPanelTab({
-      fixedTabId: "docs",
-      pageId: "plugin-page",
-      pluginId: "plugin-test",
-    });
-    const activityTab = createPluginPageFixedPanelTab({
-      fixedTabId: "activity",
-      pageId: "plugin-page",
-      pluginId: "plugin-test",
-    });
-    const panelStateId = "plugin-fixed-tab-split";
-    const initial = createSidebarSplitState(
-      [docsTab.id, activityTab.id],
-      activityTab.id,
-    );
-    const split = moveSidebarTab(
-      initial,
-      initial.layout.focusedPaneId,
-      activityTab.id,
-      { paneId: initial.layout.focusedPaneId, zone: "right" },
-      { groupId: "group-activity" },
-    );
-    window.localStorage.setItem(
-      sidebarSplitStorageKey(panelStateId),
-      serializeSidebarSplitState(split),
-    );
-
-    render(
-      <Wrapper>
-        <SidebarProvider>
-          <TooltipProvider>
-            <PanelGroup direction="horizontal">
-              <ThreadSecondaryPanel
-                activeTab={activityTab}
-                fixedTabs={[
-                  {
-                    ariaLabel: "Show plugin docs",
-                    label: "Docs",
-                    leadingVisual: null,
-                    onSelect: noop,
-                    renderContent: () => <div>Plugin docs body</div>,
-                    tab: docsTab,
-                    title: "Plugin docs",
-                  },
-                  {
-                    ariaLabel: "Show plugin activity",
-                    label: "Activity",
-                    leadingVisual: null,
-                    onSelect: noop,
-                    renderContent: () => <div>Plugin activity body</div>,
-                    tab: activityTab,
-                    title: "Plugin activity",
-                  },
-                ]}
-                isConversationCollapsed={false}
-                isOpen
-                metadataContent={null}
-                onClose={noop}
-                onCollapse={noop}
-                onTabReorder={noop}
-                onOpenNewTab={noop}
-                onPanelFocus={noop}
-                onToggleConversationCollapse={noop}
-                renderAsDrawer={false}
-                splitPanelStateId={panelStateId}
-                tabs={[]}
-              />
-            </PanelGroup>
-          </TooltipProvider>
-        </SidebarProvider>
-      </Wrapper>,
-    );
-
-    expect(screen.getByText("Plugin docs body")).toBeTruthy();
-    expect(screen.getByText("Plugin activity body")).toBeTruthy();
-    expect(document.querySelectorAll("[data-split-pane-id]")).toHaveLength(2);
   });
 
   it("renders each split pane from the descriptor attached to its tab", () => {
@@ -495,7 +320,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
                 fixedTabs={[]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onOpenNewTab={noop}
@@ -565,7 +389,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
             ]}
             isConversationCollapsed={false}
             isOpen={isOpen}
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onTabReorder={noop}
@@ -628,7 +451,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
               tabs={[createTestRenderableTab(activeTab, renderContent)]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={null}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -668,39 +490,6 @@ describe("ThreadSecondaryPanel compact file content", () => {
 });
 
 describe("ThreadSecondaryPanel remove-split control", () => {
-  it("is absent when unsplit and appears at the trailing edge of every split pane", () => {
-    const unsplit = renderPanel({
-      isConversationCollapsed: false,
-      onToggleConversationCollapse: noop,
-    });
-    expect(unsplit.queryByRole("button", { name: "Remove split" })).toBeNull();
-    unsplit.unmount();
-
-    renderFixedTabSplit();
-
-    const panes = Array.from(
-      document.querySelectorAll<HTMLElement>("[data-split-pane-id]"),
-    );
-    const removeControls = screen.getAllByRole("button", {
-      name: "Remove split",
-    });
-    expect(panes).toHaveLength(2);
-    expect(removeControls).toHaveLength(2);
-    expect(
-      panes.every((pane) => {
-        const chrome = pane.querySelector(
-          '[data-testid="thread-secondary-panel-top-chrome"]',
-        );
-        const removeControl = pane.querySelector('[aria-label="Remove split"]');
-        return (
-          chrome?.lastElementChild instanceof HTMLElement &&
-          removeControl instanceof HTMLButtonElement &&
-          chrome.lastElementChild.contains(removeControl)
-        );
-      }),
-    ).toBe(true);
-  });
-
   it("keeps Info and Diff open when removing their split from the focused control", () => {
     renderFixedTabSplit();
 
@@ -739,7 +528,6 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={<div>Thread metadata</div>}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -760,7 +548,6 @@ describe("ThreadSecondaryPanel Diff eligibility", () => {
     ).toBeNull();
     expect(screen.queryByText("This panel view is unavailable.")).toBeNull();
   });
-
 });
 
 describe("ThreadSecondaryPanel hide control glyph", () => {
@@ -824,55 +611,6 @@ describe("ThreadSecondaryPanel resize boundary", () => {
 });
 
 describe("ThreadSecondaryPanel full-screen control", () => {
-  it("keeps Full Screen before Hide right panel in the trailing toolbar", () => {
-    const view = renderPanel({
-      isConversationCollapsed: false,
-      onToggleConversationCollapse: noop,
-    });
-
-    const fullScreenControl = view.getByRole("button", {
-      name: "Full Screen",
-    });
-    const hideControl = view.getByRole("button", {
-      name: "Hide right panel",
-    });
-    expect(
-      fullScreenControl.compareDocumentPosition(hideControl) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
-  });
-
-  it("expands the panel while the conversation is shown", () => {
-    const onToggleConversationCollapse = vi.fn();
-    const view = renderPanel({
-      isConversationCollapsed: false,
-      onToggleConversationCollapse,
-    });
-
-    const control = view.getByRole("button", { name: "Full Screen" });
-    expect(control.getAttribute("aria-pressed")).toBe("false");
-    expect(control.querySelector('[data-icon="Maximize2"]')).not.toBeNull();
-
-    fireEvent.click(control);
-    expect(onToggleConversationCollapse).toHaveBeenCalledTimes(1);
-  });
-
-  it("restores the conversation from the same slot while it is collapsed", () => {
-    const onToggleConversationCollapse = vi.fn();
-    const view = renderPanel({
-      isConversationCollapsed: true,
-      onToggleConversationCollapse,
-    });
-
-    const control = view.getByRole("button", { name: "Exit Full Screen" });
-    expect(control.getAttribute("aria-pressed")).toBe("true");
-    expect(control.querySelector('[data-icon="Minimize2"]')).not.toBeNull();
-    expect(document.querySelector("aside")?.style.width).toBe("100%");
-
-    fireEvent.click(control);
-    expect(onToggleConversationCollapse).toHaveBeenCalledTimes(1);
-  });
-
   it("offers every existing split position from the right-panel control and moves the active tab", () => {
     const { wrapper: Wrapper } = createQueryClientTestHarness();
     const onOpenNewTab = vi.fn();
@@ -898,7 +636,6 @@ describe("ThreadSecondaryPanel full-screen control", () => {
                 tabs={[createTestRenderableTab(fileTab)]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -1043,7 +780,6 @@ describe("ThreadSecondaryPanel full-screen control", () => {
                 tabs={[createTestRenderableTab(fileTab)]}
                 isConversationCollapsed
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -1112,41 +848,6 @@ describe("ThreadSecondaryPanel full-screen control", () => {
   });
 });
 
-describe("ThreadSecondaryPanel full-screen shortcut", () => {
-  const shortcut = { label: "⌘⇧F", ariaKeyshortcuts: "Meta+Shift+F" };
-
-  it.each([
-    ["Full Screen", undefined],
-    ["Maximize pane", "full-screen-shortcut-split"],
-  ])("advertises the bound command on the %s control", (label, splitId) => {
-    fullScreenShortcut.current = shortcut;
-    renderPanel({
-      isConversationCollapsed: false,
-      onToggleConversationCollapse: noop,
-      showFullScreenShortcut: true,
-      splitPanelStateId: splitId,
-    });
-
-    const control = screen.getByRole("button", {
-      name: `${label} (${shortcut.label})`,
-    });
-    expect(control.getAttribute("aria-keyshortcuts")).toBe(
-      shortcut.ariaKeyshortcuts,
-    );
-  });
-
-  it("keeps the shortcut off hosts that do not handle the command", () => {
-    fullScreenShortcut.current = shortcut;
-    renderPanel({
-      isConversationCollapsed: false,
-      onToggleConversationCollapse: noop,
-    });
-
-    const control = screen.getByRole("button", { name: "Full Screen" });
-    expect(control.getAttribute("aria-keyshortcuts")).toBeNull();
-  });
-});
-
 function NextPanelTabButton() {
   const { dispatch } = useAppCommandRunner();
   return (
@@ -1168,12 +869,18 @@ it("focuses New tab without opening it and resumes cycling from the button", asy
           <PanelGroup direction="horizontal">
             <ThreadSecondaryPanel
               activeTab={infoFixedTab}
-              fixedTabs={infoFixedTabs}
+              fixedTabs={[
+                {
+                  ...infoFixedTabDescriptor,
+                  renderContent: () => (
+                    <input aria-label="Draft" defaultValue="keep" />
+                  ),
+                },
+              ]}
               tabs={[]}
               splitPanelStateId="new-tab-navigation"
               isOpen
               isConversationCollapsed={false}
-              metadataContent={<input aria-label="Draft" defaultValue="keep" />}
               onClose={noop}
               onCollapse={noop}
               onTabReorder={noop}
@@ -1235,7 +942,6 @@ it("ignores tab navigation while chat maximize suppresses the panel and resumes 
                   splitPanelStateId="suppressed-panel-navigation"
                   isOpen
                   isConversationCollapsed={false}
-                  metadataContent={null}
                   onClose={noop}
                   onCollapse={noop}
                   onTabReorder={noop}

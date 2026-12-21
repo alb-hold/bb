@@ -35,6 +35,7 @@ import {
   requireBridgeLaunchForProviderId,
   resolveBridgeLaunchForProviderId,
 } from "../system/provider-bridge-launch.js";
+import { sliceUtf16Head } from "@bb/text-utils";
 
 export const PROVIDER_MODEL_CATALOG_PUSH_COALESCE_MS = 250;
 export const PROVIDER_MODEL_CATALOG_MEMORY_ENTRY_LIMIT = 256;
@@ -104,6 +105,7 @@ export interface ProviderModelCatalogStore {
   ): Promise<void>;
   clearFailure(hostId: string, providerId: string): void;
   markAllStale(): void;
+  markHostStale(hostId: string): void;
   forgetHost(deps: WorkSessionDeps, hostId: string): void;
 }
 
@@ -181,7 +183,7 @@ export function toProviderModelCatalogFailureDetail(
     return null;
   }
   return collapsed.length > FAILURE_DETAIL_MAX_LENGTH
-    ? `${collapsed.slice(0, FAILURE_DETAIL_MAX_LENGTH - 1).trimEnd()}\u2026`
+    ? `${sliceUtf16Head(collapsed, FAILURE_DETAIL_MAX_LENGTH - 1).trimEnd()}\u2026`
     : collapsed;
 }
 
@@ -218,12 +220,15 @@ async function resolveCatalogLaunch(args: {
     .digest("hex");
   return {
     bridgeLaunch,
-    contributedEnv: contributedEnv.map(({ name, value, source, reason }) => ({
-      name,
-      value,
-      source,
-      reason,
-    })),
+    contributedEnv: contributedEnv.map(
+      ({ name, value, source, reason, recordValue }) => ({
+        name,
+        value,
+        source,
+        reason,
+        recordValue,
+      }),
+    ),
     fingerprint,
   };
 }
@@ -262,6 +267,7 @@ function keepDiscoveredReasoning(
           reasoningDiscovery: source.reasoningDiscovery,
           supportedReasoningEfforts: source.supportedReasoningEfforts,
           defaultReasoningEffort: source.defaultReasoningEffort,
+          supportedServiceTiers: source.supportedServiceTiers,
         };
   });
 }
@@ -376,6 +382,18 @@ function evaluate(
     };
   }
   return { kind: "wait" };
+}
+
+function markEntryStale(entry: CatalogEntry): void {
+  entry.failure = null;
+  entry.unavailableDetail = null;
+  entry.selectedModels.clear();
+  if (entry.good !== null) {
+    entry.good.fetchedAt = 0;
+  }
+  if (entry.refresh !== null) {
+    entry.refresh.markedStale = true;
+  }
 }
 
 export function createProviderModelCatalogStore(options: {
@@ -904,16 +922,12 @@ export function createProviderModelCatalogStore(options: {
     },
 
     markAllStale() {
+      for (const entry of entries.values()) markEntryStale(entry);
+    },
+
+    markHostStale(hostId) {
       for (const entry of entries.values()) {
-        entry.failure = null;
-        entry.unavailableDetail = null;
-        entry.selectedModels.clear();
-        if (entry.good !== null) {
-          entry.good.fetchedAt = 0;
-        }
-        if (entry.refresh !== null) {
-          entry.refresh.markedStale = true;
-        }
+        if (entry.key.hostId === hostId) markEntryStale(entry);
       }
     },
 

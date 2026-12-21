@@ -21,7 +21,13 @@ import {
 } from "@bb/provider-bridge-protocol/bridge-kit";
 import { shouldAutoDenyInteractiveRequest } from "@bb/provider-bridge-protocol/bridge-kit";
 
-export class RuntimeToolCalls {
+interface RuntimeProviderRequestOwner {
+  requestId: string | number;
+  threadId: string;
+  turnId: string;
+}
+
+export class RuntimeProviderRequests {
   private readonly pending = new Map<
     string,
     Map<
@@ -37,7 +43,7 @@ export class RuntimeToolCalls {
 
   start(
     scope: string,
-    request: ToolCallRequest,
+    request: RuntimeProviderRequestOwner,
     options?: { preserveAfterTurnCompletion?: boolean },
   ): AbortController | null {
     let calls = this.pending.get(scope);
@@ -68,11 +74,12 @@ export class RuntimeToolCalls {
     if (calls?.size === 0) this.pending.delete(scope);
   }
 
-  cancel(scope: string, requestId: string | number): void {
+  cancel(scope: string, requestId: string | number): boolean {
     const call = this.pending.get(scope)?.get(requestId);
-    if (!call) return;
+    if (!call) return false;
     this.finish(scope, requestId, call.controller);
     call.controller.abort();
+    return true;
   }
 
   cancelThread(threadId: string, turnId?: string): void {
@@ -132,8 +139,10 @@ interface HandleRuntimeProviderRequestArgs extends RuntimeProviderRequestArgs {
   ) => AgentRuntimeExecutionOptions | undefined;
   getDynamicTools?: (threadId: string) => readonly DynamicTool[] | undefined;
   onInteractiveRequest: AgentRuntimeOptions["onInteractiveRequest"];
+  onStderr: AgentRuntimeOptions["onStderr"];
   onToolCall: AgentRuntimeOptions["onToolCall"];
-  toolCalls: RuntimeToolCalls;
+  interactiveRequests: RuntimeProviderRequests;
+  toolCalls: RuntimeProviderRequests;
   resolveThreadId: (
     args: ResolveRuntimeProviderRequestThreadIdArgs,
   ) => string | null;
@@ -324,13 +333,21 @@ function handleInteractiveProviderRequest(
   const executionOptions = runtimeOwnsApprovalPolicy
     ? args.getThreadExecutionOptions(resolvedThreadId)
     : undefined;
-  const shouldAutoDenyApprovalRequest =
-    isApprovalRequest &&
-    ((runtimeOwnsApprovalPolicy && executionOptions
+  const deniedByPolicy =
+    runtimeOwnsApprovalPolicy && executionOptions
       ? shouldAutoDenyInteractiveRequest(executionOptions)
-      : false) ||
-      !args.onInteractiveRequest);
+      : false;
+  const shouldAutoDenyApprovalRequest =
+    isApprovalRequest && (deniedByPolicy || !args.onInteractiveRequest);
   if (shouldAutoDenyApprovalRequest) {
+    args.onStderr?.(
+      `Declined approval request "${String(interactiveReq.requestId)}" on turn "${resolvedTurnId}" for thread "${resolvedThreadId}" without asking: ${
+        deniedByPolicy
+          ? 'the turn runs with permission escalation "deny"'
+          : "no interactive request handler is configured"
+      }.`,
+      resolvedThreadId,
+    );
     try {
       const resolution = buildDeniedInteractiveResolution(
         interactiveReq.payload,
@@ -373,9 +390,17 @@ function handleInteractiveProviderRequest(
     return true;
   }
 
+  const scope = args.providerProcess.interactiveRequestScope;
+  const controller = args.interactiveRequests.start(scope, {
+    requestId: interactiveReq.requestId,
+    threadId: resolvedThreadId,
+    turnId: resolvedTurnId,
+  });
+  if (!controller) return true;
   void args
-    .onInteractiveRequest(scopedInteractiveReq)
+    .onInteractiveRequest(scopedInteractiveReq, controller.signal)
     .then((resolution) => {
+      if (controller.signal.aborted) return;
       const result = buildInteractiveResponse({
         request: resolvedInteractiveReq,
         resolution,
@@ -387,6 +412,7 @@ function handleInteractiveProviderRequest(
       });
     })
     .catch((err) => {
+      if (controller.signal.aborted) return;
       if (
         sendProviderResponseEncodeErrorIfKnown({
           child: args.providerProcess.child,
@@ -401,7 +427,14 @@ function handleInteractiveProviderRequest(
         id: args.parsedId,
         message: err instanceof Error ? err.message : String(err),
       });
-    });
+    })
+    .finally(() =>
+      args.interactiveRequests.finish(
+        scope,
+        interactiveReq.requestId,
+        controller,
+      ),
+    );
   return true;
 }
 

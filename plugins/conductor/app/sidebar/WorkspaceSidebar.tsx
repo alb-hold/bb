@@ -4,8 +4,10 @@ import {
   experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useArchiveEnvironmentThreads as useArchiveEnvironmentThreads,
+  experimental_usePluginId as usePluginId,
   experimental_useSidebarThreads as useSidebarThreads,
   ThreadTitle,
+  useBbContext,
   useBbNavigate,
   useSidebarThreadDraftIds,
   useSidebarThreadRowStatuses,
@@ -13,6 +15,7 @@ import {
   type PluginSidebarThread,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { Icon } from "@/components/ui/icon";
 import {
   Tooltip,
@@ -32,9 +35,8 @@ import {
   SIDEBAR_ROW_SELECTED_STATE_CLASS,
 } from "@/components/ui/sidebar-row-classes";
 import { cn } from "@/lib/utils";
-import { useNewChatEnvironment } from "../new-chat/active.js";
+import { openNewChatEnvironmentId } from "../new-chat/route.js";
 import { ProjectAvatar } from "../project-avatar.js";
-import { toActionTarget } from "../thread-target.js";
 import {
   buildWorkspaceSidebarModel,
   findWorkspaceKeyForThread,
@@ -242,7 +244,7 @@ function WorkspaceRow({
   const target = resolveOpenThread(workspace, lastActiveThreadId);
   const chatCount = workspace.chats.length;
   return (
-    <ThreadActionsContextMenu thread={toActionTarget(workspace.primary)}>
+    <ThreadActionsContextMenu thread={workspace.primary}>
       <div
         data-conductor-workspace={workspace.key}
         data-active={isActive ? "true" : undefined}
@@ -414,7 +416,10 @@ export function WorkspaceSidebar({
     () => buildWorkspaceSidebarModel(state.threads, state.projects),
     [state.threads, state.projects],
   );
-  const newChatEnvironmentId = useNewChatEnvironment();
+  const newChatEnvironmentId = openNewChatEnvironmentId(
+    useBbContext().experimental_pluginPanel,
+    usePluginId(),
+  );
   const activeWorkspaceKey =
     activeThreadId === null && newChatEnvironmentId !== null
       ? `env:${newChatEnvironmentId}`
@@ -454,9 +459,11 @@ export function WorkspaceSidebar({
     return (
       <div className="flex flex-col gap-1 px-2 py-2" aria-busy="true">
         {[0, 1, 2, 3].map((index) => (
-          <div
+          <ActivityMotion
             key={index}
-            className="h-7 animate-pulse rounded-md bg-foreground/5"
+            motion="pulse"
+            as="div"
+            className="block h-7 rounded-md bg-foreground/5"
           />
         ))}
       </div>

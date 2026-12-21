@@ -7,10 +7,13 @@ import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcut
 import { usePromptBoxModelPreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
 import { formatModelLabel as formatFallbackModelLabel } from "@/hooks/thread-creation-options/selection-state";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
+import { useQueryClient } from "@tanstack/react-query";
+import { retryAuthRequiredExecutionOptions } from "@/hooks/cache-owners/system-cache-effects";
 import {
   APP_COMPOSER_SELECTOR,
-  resolveComposerCommandScope,
-} from "@/lib/composer-command-ownership";
+  composerHoldsCaret,
+  isActiveComposerShell,
+} from "@/lib/active-composer";
 import { reasoningLevelLabel } from "@/lib/reasoning-labels";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import { Button } from "@bb/shared-ui/button";
@@ -69,7 +72,9 @@ export {
 } from "./model-reasoning-contract";
 const FAILED_TO_LOAD_MODELS_LABEL = "Failed to load models";
 
-export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
+export function ModelReasoningPicker(
+  props: ModelReasoningPickerProps & { mixed?: boolean },
+) {
   const {
     providerOptions,
     selectedProviderId,
@@ -96,9 +101,28 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
     modal = true,
     disabled,
     handoff,
+    mixed = false,
   } = props;
   const isCompactViewport = useIsCompactViewport();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (
+        nextOpen &&
+        !open &&
+        modelLoadError?.code === "auth_required" &&
+        modelLoadError.providerId === selectedProviderId
+      ) {
+        retryAuthRequiredExecutionOptions({
+          queryClient,
+          providerId: selectedProviderId,
+        });
+      }
+      setOpen(nextOpen);
+    },
+    [modelLoadError, open, queryClient, selectedProviderId],
+  );
   const [realized, setRealized] = useState(false);
   const [startupProvider, setStartupProvider] = useState<string | null>(null);
   const [startupReasoning, setStartupReasoning] = useState<
@@ -156,7 +180,9 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
       : "Could not load models.";
   const triggerModelLabel = showLoadingTrigger
     ? "Model"
-    : hasSelectedModel
+    : mixed
+      ? "Mixed"
+      : hasSelectedModel
       ? stripModelBrandPrefix(selectedModelLabel, selectedProvider?.brandPrefix)
       : selectedModelLoadFailed
         ? hasAlternateSelectionPath
@@ -182,29 +208,33 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel = hasSelectedModel
-    ? (selectedReasoningOption?.label ??
-      (modelIsLoading ? reasoningLevelLabel(reasoningValue, undefined) : null))
-    : null;
+  const triggerReasoningLabel =
+    !hasSelectedModel || mixed
+      ? null
+      : (selectedReasoningOption?.label ??
+        (modelIsLoading
+          ? reasoningLevelLabel(reasoningValue, undefined)
+          : null));
 
   const paneContext = useOptionalPaneContext();
   const isFocusedPane = paneContext?.isFocused ?? true;
   const isSplitPane = paneContext?.isSplitPane ?? false;
   const resolveCommandScope = useCallback(
     (target: EventTarget | null): ModelPickerScope => {
-      const scope = resolveComposerCommandScope({
-        composer: triggerRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null,
-        target,
-        isFocusedPane,
-      });
+      const composer =
+        triggerRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null;
       return {
-        ...scope,
         disabled: disabled ?? false,
+        isFocusedPane,
         isSplitPane,
+        isActiveComposer: isActiveComposerShell(composer, target),
+        caretInThisComposer: composerHoldsCaret(composer, target),
         editableOutsideComposer:
-          !scope.caretInThisComposer &&
-          !scope.caretInOtherComposer &&
-          isEditableKeyboardTarget(target),
+          isEditableKeyboardTarget(target) &&
+          !(
+            target instanceof Element &&
+            target.closest(APP_COMPOSER_SELECTOR) !== null
+          ),
       };
     },
     [disabled, isFocusedPane, isSplitPane],
@@ -219,7 +249,7 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
         ...resolveCommandScope(target),
       });
       if (action === "ignore") return false;
-      setOpen(action === "open");
+      handleOpenChange(action === "open");
       return true;
     },
     50,
@@ -346,7 +376,7 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
     if (index >= 0 && next) onReasoningChange(next.value);
   };
   const selectedServiceTierOption =
-    hasSelectedModel && modelOptions.length > 0
+    hasSelectedModel && modelOptions.length > 0 && !mixed
       ? serviceTierOptions.find((option) => option.id === serviceTierValue)
       : undefined;
   const TriggerIcon = ProviderIcon;
@@ -488,7 +518,7 @@ export function ModelReasoningPicker(props: ModelReasoningPickerProps) {
   );
 
   return (
-    <Popover open={open && !disabled} onOpenChange={setOpen} modal={modal}>
+    <Popover open={open && !disabled} onOpenChange={handleOpenChange} modal={modal}>
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>

@@ -172,6 +172,7 @@ interface EventSink {
 }
 
 interface ThreadAssemblyState {
+  threadId: string;
   currentTurnId: string | undefined;
   lastTurnId: string | undefined;
   pendingAccepted: ClientTurnRequestId[];
@@ -197,6 +198,7 @@ export interface CreateDeltaAssemblerOptions {
   textDeltaFlushMs?: number;
   onDeferredEvents?: (threadId: string, events: ThreadEvent[]) => void;
   now?: () => number;
+  stableItemId?: (threadId: string, providerItemId: string) => string;
 }
 
 export interface AssembleDeltasArgs {
@@ -211,6 +213,9 @@ export interface DeltaAssembler {
   getBbTurnId(threadId: string, providerTurnId: string): string | undefined;
   getProviderTurnId(threadId: string, bbTurnId: string): string | undefined;
   getOpenTurnId(threadId: string): string | undefined;
+  getLastTurnId(threadId: string): string | undefined;
+  adoptOpenTurn(threadId: string, turnId: string): void;
+  adoptLastTurn(threadId: string, turnId: string): void;
   hasPendingOutput(): boolean;
   flushPending(): { threadId: string; events: ThreadEvent[] }[];
   seedOpenTurn(args: SeedOpenTurnArgs): void;
@@ -290,7 +295,17 @@ export function createDeltaAssembler(
     return `${entropyPrefix}-t${turnCounter}`;
   }
 
-  function mintItemId(): string {
+  function mintItemId(
+    state?: ThreadAssemblyState,
+    providerItemId?: string,
+  ): string {
+    if (
+      options.stableItemId !== undefined &&
+      state !== undefined &&
+      providerItemId !== undefined
+    ) {
+      return options.stableItemId(state.threadId, providerItemId);
+    }
     itemCounter += 1;
     return `${entropyPrefix}-i${itemCounter}`;
   }
@@ -303,6 +318,7 @@ export function createDeltaAssembler(
       return existing;
     }
     const created: ThreadAssemblyState = {
+      threadId,
       currentTurnId: undefined,
       lastTurnId: undefined,
       pendingAccepted: [],
@@ -508,7 +524,7 @@ export function createDeltaAssembler(
     if (existing !== undefined) {
       return existing;
     }
-    const bbItemId = mintItemId();
+    const bbItemId = mintItemId(state, parentRef);
     registerItemId(state, parentRef, bbItemId);
     return bbItemId;
   }
@@ -639,6 +655,10 @@ export function createDeltaAssembler(
         ...(shape.outputFile === undefined
           ? {}
           : { outputFile: shape.outputFile }),
+        ...(shape.script === undefined ? {} : { script: shape.script }),
+        ...(shape.stoppable === undefined
+          ? {}
+          : { stoppable: shape.stoppable }),
       },
       parentToolCallId,
     );
@@ -1462,7 +1482,7 @@ export function createDeltaAssembler(
           (delta.key.providerItemId !== undefined
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined) ??
-          mintItemId();
+          mintItemId(state, delta.key.providerItemId);
         if (delta.key.providerItemId !== undefined) {
           registerItemId(state, delta.key.providerItemId, bbItemId);
         }
@@ -1556,7 +1576,7 @@ export function createDeltaAssembler(
           (delta.key.providerItemId !== undefined
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined) ??
-          mintItemId();
+          mintItemId(state, delta.key.providerItemId);
         if (delta.key.providerItemId !== undefined) {
           registerItemId(state, delta.key.providerItemId, bbItemId);
         }
@@ -1610,13 +1630,25 @@ export function createDeltaAssembler(
       case "item.progress": {
         const keyStr = itemKeyString(delta.key);
         const open = state.openItemsByKey.get(keyStr);
+        const stableItemId =
+          delta.key.providerItemId !== undefined &&
+          options.stableItemId !== undefined
+            ? mintItemId(state, delta.key.providerItemId)
+            : undefined;
         const bbItemId =
           open?.bbItemId ??
           (delta.key.providerItemId !== undefined
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined) ??
+          stableItemId ??
           delta.key.providerItemId ??
           mintItemId();
+        if (
+          delta.key.providerItemId !== undefined &&
+          bbItemId === stableItemId
+        ) {
+          registerItemId(state, delta.key.providerItemId, bbItemId);
+        }
         const parentToolCallId = mapParentRef(state, delta.key.parentRef);
         let event: ThreadEvent;
         if (delta.snapshot?.type === "delegation") {
@@ -1715,7 +1747,7 @@ export function createDeltaAssembler(
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined);
         if (bbItemId === undefined) {
-          bbItemId = mintItemId();
+          bbItemId = mintItemId(state, delta.key.providerItemId);
           if (delta.key.providerItemId !== undefined) {
             registerItemId(state, delta.key.providerItemId, bbItemId);
           }
@@ -1823,7 +1855,7 @@ export function createDeltaAssembler(
             (delta.key.providerItemId !== undefined
               ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
               : undefined) ??
-            mintItemId();
+            mintItemId(state, delta.key.providerItemId);
           item = buildTextItemForChannel(
             bbItemId,
             delta.channel,
@@ -1866,7 +1898,7 @@ export function createDeltaAssembler(
             ? state.bbItemIdByProviderItemId.get(delta.key.providerItemId)
             : undefined);
         if (bbItemId === undefined) {
-          bbItemId = mintItemId();
+          bbItemId = mintItemId(state, delta.key.providerItemId);
           if (delta.key.providerItemId !== undefined) {
             registerItemId(state, delta.key.providerItemId, bbItemId);
           }
@@ -2079,6 +2111,9 @@ export function createDeltaAssembler(
           category: delta.category ?? "general",
           ...(delta.summary === undefined ? {} : { summary: delta.summary }),
           ...(delta.details === undefined ? {} : { details: delta.details }),
+          ...(delta.mcpSignIn === undefined
+            ? {}
+            : { mcpSignIn: delta.mcpSignIn }),
         });
         return;
       }
@@ -2325,7 +2360,7 @@ export function createDeltaAssembler(
           (entry.key.providerItemId !== undefined
             ? state.bbItemIdByProviderItemId.get(entry.key.providerItemId)
             : undefined) ??
-          mintItemId();
+          mintItemId(state, entry.key.providerItemId);
         if (entry.key.providerItemId !== undefined) {
           registerItemId(state, entry.key.providerItemId, bbItemId);
         }
@@ -2412,6 +2447,18 @@ export function createDeltaAssembler(
 
     getOpenTurnId(threadId) {
       return states.get(threadId)?.currentTurnId;
+    },
+
+    getLastTurnId(threadId) {
+      return states.get(threadId)?.lastTurnId;
+    },
+
+    adoptOpenTurn(threadId, turnId) {
+      stateFor(threadId).currentTurnId = turnId;
+    },
+
+    adoptLastTurn(threadId, turnId) {
+      stateFor(threadId).lastTurnId = turnId;
     },
   };
 }

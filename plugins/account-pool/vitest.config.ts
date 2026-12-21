@@ -6,6 +6,7 @@ const deletionResidual = "src/thread-tokens-suspend.test.ts";
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    globalSetup: ["@get-bb/plugin-sdk/testing/vitest-global-setup"],
     testTimeout: 20_000,
     hookTimeout: 20_000,
     maxWorkers: 2,

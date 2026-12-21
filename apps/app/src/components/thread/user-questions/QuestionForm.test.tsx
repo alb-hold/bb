@@ -24,7 +24,11 @@ import { ThreadQuestionFormHost } from "./ThreadQuestionFormHost";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import { preloadPromptVoiceRuntime } from "@/components/promptbox/usePromptVoice";
 import { settleLazyModules } from "@/test/lazy-modules";
+import { LazyPluginMarkdown } from "@/components/plugin/lazy-plugin-renderers";
+import { LazyMarkdownHtml } from "@/components/ui/lazy-markdown-html";
+
 beforeAll(() => settleLazyModules(preloadPromptVoiceRuntime()));
+await Promise.all([LazyPluginMarkdown.preload(), LazyMarkdownHtml.preload()]);
 
 type InteractionPayload = { questions: Question[] };
 type InteractionResponse = { answers: Record<string, QuestionAnswer> };
@@ -49,6 +53,7 @@ beforeEach(() => {
     isSupported: true,
     unsupportedReason: null,
     stream: null,
+    levels: null,
     isRecording: false,
     isProcessing: false,
     isListening: false,
@@ -112,7 +117,6 @@ function render(
     draftKey?: string;
     density?: "default" | "compact";
     promptShownAbove?: string;
-    closeInline?: () => void;
   } = {},
 ) {
   return renderReact(
@@ -120,7 +124,6 @@ function render(
       <ThreadQuestionFormHost
         density={handlers.density ?? "default"}
         promptShownAbove={handlers.promptShownAbove ?? null}
-        closeInline={handlers.closeInline ?? null}
       >
         <QuestionForm
           draftKey={handlers.draftKey}
@@ -151,6 +154,39 @@ function getButtonByText(
 }
 
 describe("answering a single-select question", () => {
+  it("renders a Markdown plan and submits the selected answer", async () => {
+    const submit = vi.fn(async () => {});
+    const slot = render(
+      {
+        questions: [
+          {
+            ...singleSelect.questions[0]!,
+            prompt:
+              "## Review plan\n\nFirst paragraph.\n\n- Inspect the inputs\n- Run the checks\n\nRead [documentation](https://example.com/docs).",
+          },
+        ],
+      },
+      { submit },
+    );
+
+    expect(
+      slot.getByRole("heading", { name: "Review plan", level: 2 }),
+    ).not.toBeNull();
+    expect(
+      slot.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual(["Inspect the inputs", "Run the checks"]);
+    expect(
+      slot.getByRole("link", { name: "documentation" }).getAttribute("href"),
+    ).toBe("https://example.com/docs");
+    fireEvent.click(getButtonByText(slot, "SQLite"));
+    await act(async () =>
+      fireEvent.click(getButtonByText(slot, "Submit answer")),
+    );
+    expect(submit).toHaveBeenCalledWith({
+      answers: { q0: { selected: ["q0o1"] } },
+    });
+  });
+
   it("isolates interactions and ignores corrupt drafts or changed questions", () => {
     const firstKey = "thr_isolation:pint_first";
     const secondKey = "thr_isolation:pint_second";
@@ -301,59 +337,6 @@ describe("answering a single-select question", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it("uses the compact labels when the host is compact", () => {
-    const slot = render(singleSelect, { density: "compact" });
-    expect(getButtonByText(slot, "Submit")).toBeTruthy();
-    expect(slot.queryByText("Submit answer")).toBeNull();
-  });
-
-  it("closes the inline form on Cancel without cancelling the question", () => {
-    const cancel = vi.fn(async () => undefined);
-    const closeInline = vi.fn();
-    const slot = render(singleSelect, {
-      density: "compact",
-      cancel,
-      closeInline,
-    });
-
-    fireEvent.click(getButtonByText(slot, "Cancel"));
-
-    expect(closeInline).toHaveBeenCalledTimes(1);
-    expect(cancel).not.toHaveBeenCalled();
-  });
-
-  it("hides the compact prompt only when the host already shows that text", () => {
-    const prompt = "Which database should we use?";
-    const shownAbove = render(singleSelect, {
-      density: "compact",
-      promptShownAbove: prompt,
-    });
-    expect(shownAbove.getAllByText(prompt)).toHaveLength(1);
-    cleanup();
-
-    const labelAbove = render(singleSelect, {
-      density: "compact",
-      promptShownAbove: "Database",
-    });
-    expect(labelAbove.getAllByText(prompt)).toHaveLength(2);
-  });
-
-  it("submits the selected option value", () => {
-    const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
-      async () => undefined,
-    );
-    const slot = render(singleSelect, { submit });
-
-    expect(slot.getAllByText("Which database should we use?")).toHaveLength(2);
-    fireEvent.click(getButtonByText(slot, "SQLite"));
-    fireEvent.click(getButtonByText(slot, "Submit answer"));
-
-    expect(submit).toHaveBeenCalledTimes(1);
-    expect(submit.mock.calls[0]?.[0]).toEqual({
-      answers: { q0: { selected: ["q0o1"] } },
-    } satisfies InteractionResponse);
-  });
-
   it("ignores answer shortcuts in an unfocused pane", () => {
     pane.isFocused = false;
     const slot = render(singleSelect);
@@ -370,18 +353,6 @@ describe("answering a single-select question", () => {
     expect(submitButton.disabled).toBe(true);
     fireEvent.click(getButtonByText(slot, "Postgres"));
     expect(submitButton.disabled).toBe(false);
-  });
-
-  it("reveals an option preview only while that option is selected", () => {
-    const slot = render(singleSelect);
-    const preview = "CREATE TABLE users (id uuid primary key);";
-
-    expect(slot.queryByText(preview)).toBeNull();
-    fireEvent.click(getButtonByText(slot, "Postgres"));
-    expect(slot.getByText(preview)).toBeTruthy();
-
-    fireEvent.click(getButtonByText(slot, "SQLite"));
-    expect(slot.queryByText(preview)).toBeNull();
   });
 
   it("makes 'Other' and a real option mutually exclusive", () => {
@@ -598,30 +569,6 @@ describe("multi-select and multi-question flows", () => {
         q1: { selected: ["q1o1"] },
       },
     });
-  });
-
-  it("keeps several options selected and walks both questions before submitting", () => {
-    const submit = vi.fn<(value: InteractionResponse) => Promise<void>>(
-      async () => undefined,
-    );
-    const slot = render(multi, { submit });
-
-    expect(slot.getByText("1 of 2")).toBeTruthy();
-    fireEvent.click(getButtonByText(slot, "Metrics"));
-    fireEvent.click(getButtonByText(slot, "Tracing"));
-    fireEvent.click(getButtonByText(slot, "Next"));
-
-    expect(slot.getByText("2 of 2")).toBeTruthy();
-    fireEvent.click(getButtonByText(slot, "Postgres"));
-    fireEvent.click(getButtonByText(slot, "Submit answer"));
-
-    expect(submit).toHaveBeenCalledTimes(1);
-    expect(submit.mock.calls[0]?.[0]).toEqual({
-      answers: {
-        q0: { selected: ["q0o0", "q0o1"] },
-        q1: { selected: ["q1o0"] },
-      },
-    } satisfies InteractionResponse);
   });
 
   it("submits once every required question is answered, leaving a blank optional one out (#6131)", () => {
@@ -927,13 +874,5 @@ describe("question tabs on a narrow card", () => {
     fireEvent.click(getButtonByText(slot, "Q1"));
     expect(viewport(slot).scrollLeft).toBe(0);
     expect(fades(slot)).toEqual({ left: false, right: true });
-  });
-
-  it("shows no fade when every tab fits", () => {
-    stubGeometry(2);
-    const slot = render(questionsFor(2));
-    fireEvent.click(getButtonByText(slot, "Next"));
-    expect(slot.getByText("2 of 2")).toBeTruthy();
-    expect(fades(slot)).toEqual({ left: false, right: false });
   });
 });

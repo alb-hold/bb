@@ -6,6 +6,7 @@ import {
   getLatestThreadOutputEventRow,
   getNativeThreadReply,
   getTurnFinalAgentMessageEventRow,
+  getLastStoredTurnRequestEvent,
   hydrateRetainedEventOutputRows,
   listLatestTurnFinalAgentMessageEventRows,
   listStoredEventRows as listStoredEventRowRecords,
@@ -257,14 +258,29 @@ export function getLastThreadErrorMessage(
   db: DbConnection,
   threadId: string,
 ): string | null {
-  const row = getLatestThreadErrorEventRow(db, { threadId });
+  const row = getLatestThreadErrorEventRow(db, {
+    afterSequence: getLastStoredTurnRequestEvent(db, threadId)?.sequence ?? 0,
+    threadId,
+  });
   if (!row) return null;
   const eventRow = parseStoredEventRow(row);
-  if (eventRow.type === "system/error") return eventRow.data.message;
-  if (eventRow.type === "provider/error") {
-    return eventRow.data.detail || eventRow.data.message;
+  switch (eventRow.type) {
+    case "system/error":
+      return eventRow.data.message;
+    case "provider/error": {
+      const text = eventRow.data.detail || eventRow.data.message;
+      const info = eventRow.data.errorInfo;
+      if (info === undefined) return text;
+      const facts = [
+        info.category,
+        info.httpStatusCode === null ? null : `HTTP ${info.httpStatusCode}`,
+        info.providerCode,
+      ].filter((fact) => fact !== null);
+      return `${text} (${facts.join(", ")})`;
+    }
+    case "turn/completed":
+      return eventRow.data.error?.message ?? null;
+    default:
+      return null;
   }
-  return eventRow.type === "turn/completed"
-    ? (eventRow.data.error?.message ?? null)
-    : null;
 }

@@ -4,7 +4,10 @@ import { createLastKnownCache } from "@/lib/last-known-cache";
 import {
   usePluginFrontendBootComplete,
 } from "@/lib/plugin-frontend-boot-state";
-import { usePluginSlotKind, type PluginNavPanelSlot } from "@/lib/plugin-slots";
+import {
+  usePluginSlotKind,
+  type PluginNavPanelSlot,
+} from "@/lib/plugin-slots";
 
 const pluginNavPanelChromeSchema = z.object({
   pluginId: z.string().min(1),
@@ -65,6 +68,7 @@ export function readRememberedPluginNavPanelChrome(
 export function mergePluginNavPanelChrome(
   remembered: readonly PluginNavPanelChrome[],
   navPanels: readonly PluginNavPanelSlot[],
+  isPluginSettled: (pluginId: string) => boolean = () => false,
 ): PluginNavPanelChromeEntry[] {
   const live = navPanels.map((panel) => ({
     chrome: pluginNavPanelChromeOf(panel),
@@ -74,9 +78,11 @@ export function mergePluginNavPanelChrome(
   const liveByKey = new Map(
     live.map((entry) => [chromeKey(entry.chrome), entry]),
   );
-  const entries: PluginNavPanelChromeEntry[] = remembered.map(
-    (chrome) => liveByKey.get(chromeKey(chrome)) ?? { chrome, panel: null },
-  );
+  const entries = remembered.flatMap((chrome): PluginNavPanelChromeEntry[] => {
+    const live = liveByKey.get(chromeKey(chrome));
+    if (live !== undefined) return [live];
+    return isPluginSettled(chrome.pluginId) ? [] : [{ chrome, panel: null }];
+  });
   const rememberedKeys = new Set(remembered.map(chromeKey));
   for (const entry of live) {
     if (!rememberedKeys.has(chromeKey(entry.chrome))) entries.push(entry);
@@ -90,7 +96,11 @@ export function rememberPluginNavPanelChrome(
 ): void {
   if (!bootComplete) return;
   writeLastKnownPluginNavPanelChrome(
-    mergePluginNavPanelChrome(readLastKnownPluginNavPanelChrome(), navPanels)
+    mergePluginNavPanelChrome(
+      readLastKnownPluginNavPanelChrome(),
+      navPanels,
+      () => true,
+    )
       .filter((entry) => entry.panel !== null)
       .map((entry) => entry.chrome),
   );

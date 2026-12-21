@@ -21,7 +21,10 @@ import type {
 import type { ProviderCliInstallLogDialogState } from "@/components/dialogs/ProviderCliInstallLogDialog";
 import type { ProviderCliActionableIssue } from "@/components/provider-cli/provider-cli-install";
 import { BbRequestTimeoutError } from "@bb/sdk/browser";
+import { terminalOutputToPlainText } from "@bb/text-utils";
 import { appToast } from "@/components/ui/app-toast";
+import { appQueryClient } from "@/lib/app-query-client";
+import { openProviderCliInstallLog as openProviderCliInstallLogChannel } from "./provider-cli-install-log";
 import { invalidateHostProviderCliStatus } from "@/hooks/cache-owners/provider-cli-status-cache-owner";
 import { invalidateSystemExecutionOptions } from "@/hooks/cache-owners/system-cache-effects";
 import { asHttpError, getHttpErrorMessage } from "@/lib/http-error";
@@ -201,7 +204,7 @@ function showProviderCliInstallFailureToast(args: {
 }): void {
   const logDialogState: ProviderCliInstallLogDialogState = {
     displayName: args.issue.status.displayName,
-    log: truncateProviderCliFailureLog(args.log),
+    log: truncateProviderCliFailureLog(terminalOutputToPlainText(args.log)),
     message: args.message,
     title: getProviderCliTitle({ issue: args.issue, phase: "log" }),
   };
@@ -219,7 +222,10 @@ function showProviderCliInstallFailureToast(args: {
     description: args.message,
     action: {
       label: "View log",
-      onClick: () => openProviderCliInstallLog(logDialogState),
+      onClick: () => {
+        openProviderCliInstallLogChannel(logDialogState);
+        openProviderCliInstallLog(logDialogState);
+      },
     },
   });
 }
@@ -292,11 +298,9 @@ function runInstall(job: ProviderCliInstallJob): void {
 
       if (completedEvent?.success) {
         recordOutcome("succeeded");
-        const queryClient = getInstallQueryClient();
-        if (queryClient !== null) {
-          void invalidateHostProviderCliStatus({ queryClient, hostId });
-          void invalidateSystemExecutionOptions({ queryClient, hostId });
-        }
+        const queryClient = getInstallQueryClient() ?? appQueryClient;
+        void invalidateHostProviderCliStatus({ queryClient, hostId });
+        void invalidateSystemExecutionOptions({ queryClient, hostId });
         return;
       }
       const { detail, exitCode } = classifyProviderCliInstallFailure({

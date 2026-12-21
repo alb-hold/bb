@@ -44,6 +44,7 @@ it("leaves the loading skeleton when the first preferences load fails at startup
       activeProjectId: null,
       isCompactViewport: false,
       experimental_isVisible: true,
+      experimental_scrollElement: document.createElement("div"),
       onNavigate: vi.fn(),
       searchQuery: "",
     },

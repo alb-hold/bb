@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,8 +13,15 @@ import {
   type ThreadPromptArchivedSection,
   type ThreadPromptChildThreadsSection,
   type ThreadPromptEnvironmentGoneSection,
-  type ThreadPromptParentThreadSection,
 } from "./ThreadPromptContextBanner";
+import {
+  addSidebarThreads,
+  seedRelatedThread,
+} from "@/test/fixtures/related-threads";
+import { makeThreadResponse } from "@/test/fixtures/thread-responses";
+import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
+import type { ThreadResponse } from "@bb/server-contract";
+import { sdk } from "@/lib/sdk";
 import { removePluginSlotRegistrations } from "@/lib/plugin-slots";
 import {
   GIT_SEGMENT_FIXTURE_PLUGIN_ID,
@@ -30,7 +38,8 @@ function Banner({
   gitSectionPending,
   archivedSection,
   environmentGoneSection,
-  parentThreadSection,
+  parentThread = false,
+  queryClient = new QueryClient(),
   childThreadsSection,
   expandedSection,
   onToggleSection,
@@ -41,7 +50,8 @@ function Banner({
   gitSectionPending: boolean;
   archivedSection: ThreadPromptArchivedSection | null;
   environmentGoneSection: ThreadPromptEnvironmentGoneSection | null;
-  parentThreadSection: ThreadPromptParentThreadSection | null;
+  parentThread?: boolean;
+  queryClient?: QueryClient;
   childThreadsSection: ThreadPromptChildThreadsSection | null;
   expandedSection: string | null;
   onToggleSection: (key: string) => void;
@@ -50,27 +60,37 @@ function Banner({
 }) {
   const isReadOnly =
     archivedSection !== null || environmentGoneSection !== null;
+  if (parentThread) {
+    seedRelatedThread(queryClient, {
+      threadId: "thr_1",
+      projectId: "proj_1",
+      related: {
+        id: "thr_parent",
+        title: "Parent thread",
+        relationship: "parent",
+      },
+    });
+  }
   return (
-    <GitSegmentFixtureProvider value={gitSectionPending ? null : gitSection}>
-      <ThreadChildThreadsBanner
-        childThreads={isReadOnly ? null : childThreadsSection}
-        isExpanded={expandedSection === CHILD_THREADS}
-        onExpandedChange={() => onToggleSection(CHILD_THREADS)}
-        autoExpandDisabled={expandedSection !== null}
-      />
-      <ThreadPromptContextBanner
-        input={{ threadId: "thr_1", projectId: "proj_1", environment: null }}
-        core={{
-          parentThread: parentThreadSection,
-          queuedWait,
-          workspaceSharingThreadCount,
-        }}
-        archivedSection={archivedSection}
-        environmentGoneSection={environmentGoneSection}
-        expandedSegment={expandedSection}
-        onToggleSegment={onToggleSection}
-      />
-    </GitSegmentFixtureProvider>
+    <QueryClientProvider client={queryClient}>
+      <GitSegmentFixtureProvider value={gitSectionPending ? null : gitSection}>
+        <ThreadChildThreadsBanner
+          childThreads={isReadOnly ? null : childThreadsSection}
+          isExpanded={expandedSection === CHILD_THREADS}
+          onExpandedChange={() => onToggleSection(CHILD_THREADS)}
+          autoExpandDisabled={expandedSection !== null}
+        />
+        <ThreadPromptContextBanner
+          input={{ threadId: "thr_1", projectId: "proj_1", environment: null }}
+          queuedWait={queuedWait}
+          workspaceSharingThreadCount={workspaceSharingThreadCount}
+          archivedSection={archivedSection}
+          environmentGoneSection={environmentGoneSection}
+          expandedSegment={expandedSection}
+          onToggleSegment={onToggleSection}
+        />
+      </GitSegmentFixtureProvider>
+    </QueryClientProvider>
   );
 }
 
@@ -112,6 +132,111 @@ function makeGitSection(
 afterEach(() => {
   cleanup();
   removePluginSlotRegistrations(GIT_SEGMENT_FIXTURE_PLUGIN_ID);
+  vi.restoreAllMocks();
+});
+
+function parentLabels(): string[] {
+  return [...document.querySelectorAll("[title], [aria-label]")]
+    .map(
+      (element) =>
+        element.getAttribute("aria-label") ??
+        element.getAttribute("title") ??
+        "",
+    )
+    .filter((label) => label.startsWith("Parent "));
+}
+
+describe("parent thread segment data", () => {
+  it("shows nothing while a parent the sidebar lacks loads, and hides it once it reads as archived", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    addSidebarThreads(queryClient, "proj_1", [
+      makeThreadListEntry({
+        id: "thr_1",
+        projectId: "proj_1",
+        parentThreadId: "thr_parent",
+      }),
+    ]);
+    let resolveParent: (thread: ThreadResponse) => void = () => {};
+    vi.spyOn(sdk.threads, "get").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveParent = resolve;
+        }),
+    );
+    render(
+      <MemoryRouter>
+        <Banner
+          queryClient={queryClient}
+          gitSection={null}
+          gitSectionPending={false}
+          archivedSection={null}
+          environmentGoneSection={null}
+          childThreadsSection={null}
+          expandedSection={null}
+          onToggleSection={noop}
+        />
+      </MemoryRouter>,
+    );
+    expect(sdk.threads.get).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thr_parent" }),
+    );
+    expect(parentLabels()).toEqual([]);
+
+    await act(async () => {
+      resolveParent(
+        makeThreadResponse({
+          id: "thr_parent",
+          projectId: "proj_1",
+          title: "Parent thread",
+          archivedAt: 1,
+        }),
+      );
+    });
+    expect(parentLabels()).toEqual([]);
+  });
+
+  it("reads an archived thread's parent when the sidebar holds neither", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const threads: Record<string, ThreadResponse> = {
+      thr_1: makeThreadResponse({
+        id: "thr_1",
+        projectId: "proj_1",
+        parentThreadId: "thr_parent",
+        archivedAt: 1,
+      }),
+      thr_parent: makeThreadResponse({
+        id: "thr_parent",
+        projectId: "proj_1",
+        title: "Parent thread",
+      }),
+    };
+    vi.spyOn(sdk.threads, "get").mockImplementation(async ({ threadId }) => {
+      const thread = threads[threadId];
+      if (thread === undefined) throw new Error(`unknown ${threadId}`);
+      return thread;
+    });
+    render(
+      <MemoryRouter>
+        <Banner
+          queryClient={queryClient}
+          gitSection={null}
+          gitSectionPending={false}
+          archivedSection={{ archivedAt: 1 }}
+          environmentGoneSection={null}
+          childThreadsSection={null}
+          expandedSection={null}
+          onToggleSection={noop}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole("button", { name: "Parent Parent thread" }),
+    ).toBeTruthy();
+  });
 });
 
 it.each([false, true])(
@@ -287,7 +412,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={{ archivedAt: 1_731_456_000_000 }}
         environmentGoneSection={null}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -314,7 +438,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={{ status }}
-          parentThreadSection={null}
           childThreadsSection={null}
           expandedSection={null}
           onToggleSection={(section) => toggled.push(section)}
@@ -336,7 +459,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={null}
         environmentGoneSection={{ status: "cleanup-failed" }}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection="bb--core/status"
         onToggleSection={noop}
@@ -377,11 +499,7 @@ describe("ThreadPromptContextBanner", () => {
             gitSectionPending={false}
             archivedSection={archivedSection}
             environmentGoneSection={environmentGoneSection}
-            parentThreadSection={{
-              parentThreadTitle: "Parent thread",
-              href: "/threads/thr_parent",
-              relationship: "parent",
-            }}
+            parentThread
             childThreadsSection={null}
             expandedSection={null}
             onToggleSection={noop}
@@ -406,7 +524,6 @@ describe("ThreadPromptContextBanner", () => {
           onUnarchive: noop,
         }}
         environmentGoneSection={{ status: "destroyed", onRestore: noop }}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -416,7 +533,7 @@ describe("ThreadPromptContextBanner", () => {
     expect(markup).toContain("Environment unavailable");
     expect(markup).not.toContain("Thread is archived");
     expect(markup).toContain(">Unarchive<");
-    expect(markup).not.toContain("Restore workspace");
+    expect(markup).not.toContain("Restore environment");
   });
 
   it("offers restoring the workspace once the thread is live again", () => {
@@ -426,7 +543,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={null}
         environmentGoneSection={{ status: "destroyed", onRestore: noop }}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -434,7 +550,7 @@ describe("ThreadPromptContextBanner", () => {
     );
 
     expect(markup).toContain("Environment unavailable");
-    expect(markup).toContain(">Restore workspace<");
+    expect(markup).toContain(">Restore environment<");
   });
 
   it("shows the restore action as pending while it runs", () => {
@@ -448,7 +564,6 @@ describe("ThreadPromptContextBanner", () => {
           onRestore: noop,
           restorePending: true,
         }}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -468,7 +583,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={{
             items: [childThreadItem("thr_child", "Investigate failing checks")],
             pendingInteractions: [],
@@ -485,9 +599,14 @@ describe("ThreadPromptContextBanner", () => {
     expect(markup).toContain("Active child threads");
     expect(markup).toContain(">1<");
     expect(markup).toContain('data-icon="ChildThread"');
-    expect(markup).toContain("animate-shine-icon");
-    const label = screen.getByText("Active child threads").classList;
-    expect(label.contains("animate-shine")).toBe(true);
+    expect(
+      container
+        .querySelector('[data-icon="ChildThread"]')
+        ?.closest('[data-motion="shine"]'),
+    ).not.toBeNull();
+    const labelElement = screen.getByText("Active child threads");
+    expect(labelElement.getAttribute("data-motion")).toBe("shine");
+    const label = labelElement.classList;
     expect(label.contains("font-normal")).toBe(true);
     expect(label.contains("font-medium")).toBe(false);
   });
@@ -500,7 +619,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={{
             items: [
               childThreadItem("thr_a", "Review the release notes", {
@@ -535,7 +653,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={{
             items: [
               childThreadItem("thr_blocked", "Install workspace tools", {
@@ -587,7 +704,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={gitSectionPending}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={{ items, pendingInteractions: [] }}
           expandedSection={null}
           onToggleSection={onToggleSection}
@@ -645,7 +761,6 @@ describe("ThreadPromptContextBanner", () => {
           environmentGoneSection={
             environmentGone ? { status: "destroyed" } : null
           }
-          parentThreadSection={null}
           childThreadsSection={{
             items: [
               childThreadItem("thr_blocked", "Install workspace tools", {
@@ -693,7 +808,6 @@ describe("ThreadPromptContextBanner", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={{
             items,
             pendingInteractions: [],
@@ -733,7 +847,6 @@ describe("ThreadPromptContextBanner git section body", () => {
           gitSectionPending={false}
           archivedSection={null}
           environmentGoneSection={null}
-          parentThreadSection={null}
           childThreadsSection={null}
           expandedSection={expandedSection}
           onToggleSection={noop}

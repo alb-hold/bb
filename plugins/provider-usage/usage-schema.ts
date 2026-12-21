@@ -1,4 +1,4 @@
-import { z } from "zod/mini";
+import { z } from "zod";
 
 const nonemptyStringSchema = z.string().check(z.minLength(1));
 const costSchema = z.strictObject({
@@ -45,6 +45,7 @@ export const usageProviderSchema = z.strictObject({
   strings: z.strictObject({ iconTint: z.nullable(iconTintSchema) }),
   signInHint: nonemptyStringSchema,
   expiredHint: nonemptyStringSchema,
+  refreshError: z.optional(nonemptyStringSchema),
   usage: z.nullable(providerUsageSchema),
   accountPool: z.optional(
     z.nullable(

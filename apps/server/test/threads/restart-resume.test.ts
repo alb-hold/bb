@@ -354,6 +354,7 @@ async function sendMessage(
   const thread = getThread(harness.db, args.threadId);
   if (thread === null) throw new Error("expected a thread");
   await acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     payload: { input: textInput(args.text), mode: args.mode },
     thread,
   });
@@ -375,6 +376,7 @@ async function failWithScheduledRetryBehindAMessage(harness: TestAppHarness) {
   const failed = getThread(harness.db, thread.id);
   if (failed === null) throw new Error("expected a thread");
   await acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     payload: {
       input: textInput("Also update the docs"),
       mode: "auto",
@@ -673,6 +675,29 @@ describe("resuming threads after a restart", () => {
         expect(queue(harness, other.thread.id)).toEqual([]);
         expect(turnRequests(harness, other.thread.id)).toHaveLength(1);
       }
+    });
+  });
+
+  it("names a long background command without splitting an emoji", async () => {
+    await withTestHarness(async (harness) => {
+      continueAfterRestarts(harness, true);
+      const fixture = seedHostWithProject(harness);
+      const waiting = seedRunningThread(harness, fixture, {
+        text: "Run the migration",
+      });
+      seedBackgroundCommand(harness, fixture, waiting, {
+        command: `echo ${"x".repeat(194)}\u{1F600} done`,
+        description: "Echo a long line",
+        id: "task-echo",
+      });
+      finishTurn(harness, waiting.thread.id);
+
+      await restartDaemon(harness, fixture);
+      await sweepPastResume(harness);
+
+      const text = requestTexts(harness, waiting.thread.id).at(-1);
+      expect(text).toContain(`\`echo ${"x".repeat(194)}…\``);
+      expect(text).not.toMatch(/[\uD800-\uDFFF]/u);
     });
   });
 

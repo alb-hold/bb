@@ -9,6 +9,19 @@ export const SIDEBAR_CONTENT_SELECTOR = '[data-sidebar="content"]';
 const SIDEBAR_GROUP_LABEL_BASE_CLASS =
   "duration-200 flex shrink-0 items-center rounded-md px-1 text-xs font-medium text-sidebar-foreground/75 outline-none ring-sidebar-ring transition-[margin,opa] ease-linear focus-visible:ring-2 [&>[data-icon-root]]:size-4 [&>[data-icon-root]]:shrink-0";
 
+export type SidebarScrollArea =
+  | { kind: "sidebar"; element: HTMLElement }
+  | { kind: "overflow" };
+
+const OVERFLOW_SCROLL_AREA: SidebarScrollArea = { kind: "overflow" };
+
+const SidebarScrollAreaContext = React.createContext<
+  SidebarScrollArea | undefined
+>(undefined);
+
+export const SidebarContentElementContext =
+  React.createContext<React.RefObject<HTMLElement | null> | null>(null);
+
 export function useSidebarContentElement(
   anchorRef: React.RefObject<HTMLElement | null>,
 ): HTMLElement | null {
@@ -21,21 +34,14 @@ export function useSidebarContentElement(
   return element;
 }
 
-export const SidebarContentElementContext =
-  React.createContext<React.RefObject<HTMLElement | null> | null>(null);
-
 export function useSidebarContentElementRef(): React.RefObject<HTMLElement | null> | null {
   return React.useContext(SidebarContentElementContext);
 }
 
-export function SidebarContentElementProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const anchorRef = React.useRef<HTMLDivElement>(null);
-  const element = useSidebarContentElement(anchorRef);
-  const contentRef = React.useMemo(() => ({ current: element }), [element]);
+function useSidebarMoreBelowCue(
+  element: HTMLElement | null,
+  anchorRef: React.RefObject<HTMLDivElement | null>,
+) {
   React.useLayoutEffect(() => {
     if (!element) return;
     const update = () =>
@@ -56,13 +62,76 @@ export function SidebarContentElementProvider({
       unobserve();
       element.removeAttribute("data-more-below");
     };
-  }, [element]);
+  }, [element, anchorRef]);
+}
+
+export function useSidebarScrollArea(): SidebarScrollArea {
+  const scrollArea = React.useContext(SidebarScrollAreaContext);
+  const legacyRef = React.useContext(SidebarContentElementContext);
+  if (scrollArea !== undefined) {
+    return scrollArea;
+  }
+  const legacyElement = legacyRef?.current ?? null;
+  return legacyElement
+    ? { kind: "sidebar", element: legacyElement }
+    : OVERFLOW_SCROLL_AREA;
+}
+
+export function SidebarScrollAreaProvider({
+  scrollElement,
+  children,
+}: {
+  scrollElement: HTMLElement;
+  children: React.ReactNode;
+}) {
+  const anchorRef = React.useRef<HTMLDivElement>(null);
+  useSidebarMoreBelowCue(scrollElement, anchorRef);
+  const area = React.useMemo<SidebarScrollArea>(
+    () => ({ kind: "sidebar", element: scrollElement }),
+    [scrollElement],
+  );
   return (
-    <SidebarContentElementContext.Provider value={contentRef}>
+    <SidebarScrollAreaContext.Provider value={area}>
       <div ref={anchorRef} className="contents">
         {children}
       </div>
+    </SidebarScrollAreaContext.Provider>
+  );
+}
+
+export function SidebarContentElementProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const anchorRef = React.useRef<HTMLDivElement>(null);
+  const element = useSidebarContentElement(anchorRef);
+  const contentRef = React.useMemo(() => ({ current: element }), [element]);
+  useSidebarMoreBelowCue(element, anchorRef);
+  const area = React.useMemo<SidebarScrollArea | undefined>(
+    () => (element ? { kind: "sidebar", element } : undefined),
+    [element],
+  );
+  return (
+    <SidebarContentElementContext.Provider value={contentRef}>
+      <SidebarScrollAreaContext.Provider value={area}>
+        <div ref={anchorRef} className="contents">
+          {children}
+        </div>
+      </SidebarScrollAreaContext.Provider>
     </SidebarContentElementContext.Provider>
+  );
+}
+
+export function SidebarOverflowScrollArea({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <SidebarScrollAreaContext.Provider value={OVERFLOW_SCROLL_AREA}>
+      {children}
+    </SidebarScrollAreaContext.Provider>
   );
 }
 

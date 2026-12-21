@@ -48,19 +48,7 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
   {
     builtinName: "provider-acp",
     pluginId: "provider-acp",
-    providerId: "acp-cursor",
-    displayName: "Cursor",
-    supportsThreadArchive: false,
-    supportsThreadRename: false,
-    fork: "none",
-    supportsManualCompaction: false,
-    supportsUsage: true,
-    visibility: "installed",
-    hasLogo: true,
-  },
-  {
-    builtinName: "provider-acp",
-    pluginId: "provider-acp",
+
     providerId: "acp-opencode",
     displayName: "opencode",
     supportsThreadArchive: false,
@@ -93,7 +81,7 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsThreadRename: false,
     fork: "none",
     supportsManualCompaction: true,
-    supportsUsage: false,
+    supportsUsage: true,
     visibility: "installed",
     hasLogo: true,
   },
@@ -105,6 +93,32 @@ const FIRST_PARTY_PROVIDER_DECLARATIONS = [
     supportsThreadArchive: false,
     supportsThreadRename: false,
     fork: "tip",
+    supportsManualCompaction: false,
+    supportsUsage: false,
+    visibility: "installed",
+    hasLogo: true,
+  },
+  {
+    builtinName: "provider-acp",
+    pluginId: "provider-acp",
+    providerId: "acp-antigravity",
+    displayName: "Antigravity",
+    supportsThreadArchive: false,
+    supportsThreadRename: false,
+    fork: "tip",
+    supportsManualCompaction: true,
+    supportsUsage: true,
+    visibility: "installed",
+    hasLogo: true,
+  },
+  {
+    builtinName: "provider-acp",
+    pluginId: "provider-acp",
+    providerId: "acp-fx",
+    displayName: "fx",
+    supportsThreadArchive: false,
+    supportsThreadRename: false,
+    fork: "none",
     supportsManualCompaction: false,
     supportsUsage: false,
     visibility: "installed",
@@ -310,10 +324,10 @@ describe("first-party provider plugins", () => {
           },
           composerActions: [skills, explicitSkills],
         });
-        expect(clientFields("acp-cursor")).toStrictEqual({
-          id: "acp-cursor",
-          displayName: "Cursor",
-          logoUrl: expectedLogoUrl(harness.deps.providerRegistry, "acp-cursor"),
+        expect(clientFields("acp-grok")).toStrictEqual({
+          id: "acp-grok",
+          displayName: "Grok Build",
+          logoUrl: expectedLogoUrl(harness.deps.providerRegistry, "acp-grok"),
           available: true,
           maintenance: { health: true, usage: true, installation: true },
           capabilities: {
@@ -375,11 +389,12 @@ describe("first-party provider plugins", () => {
         expect(registry.list().map((entry) => entry.info.id)).toEqual([
           "codex",
           "claude-code",
-          "acp-cursor",
           "acp-opencode",
           "acp-omp",
           "acp-grok",
           "acp-hermes-agent",
+          "acp-antigravity",
+          "acp-fx",
         ]);
         const remainingInfos = await listSystemProviderInfos(harness.deps, {});
         expect(remainingInfos.find((info) => info.id === "pi")).toBeUndefined();

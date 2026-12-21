@@ -14,9 +14,9 @@ import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
 import { usePluginUpdateJobs } from "@/hooks/queries/plugin-update-job-queries";
 import { useMachineAttention } from "@/hooks/useMachineAttention";
 import { useUpdateInventory } from "@/hooks/useUpdateInventory";
-import { getSettingsRoutePath } from "@/lib/route-paths";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
-interface SidebarUpdatesBadgeProps {
+export interface SidebarUpdatesBadgeProps {
   onNavigate?: () => void;
 }
 
@@ -132,7 +132,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     return null;
   }
 
-  const updatesRoutePath = getSettingsRoutePath("updates");
+  const updatesRoutePath = getSettingsTargetPath({ section: "updates" });
 
   return (
     <>
@@ -152,7 +152,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
             )}
           >
             <Link
-              to={getSettingsRoutePath("machines")}
+              to={getSettingsTargetPath({ section: "machines" })}
               onClick={() => {
                 machineAttention.acknowledge();
                 onNavigate?.();

@@ -1,3 +1,4 @@
+import { outputJson } from "../../command-result.js";
 import { Command } from "commander";
 import {
   type ThreadListSummary,
@@ -18,7 +19,12 @@ import {
   printBorderlessTable,
   truncateCell,
 } from "../../table.js";
-import { collectOption, outputJson } from "../helpers.js";
+import {
+  collectOption,
+  LIST_COMMAND_DEFAULT_LIMIT,
+  parseNonNegativeIntegerOption,
+  printListPageNotice,
+} from "../helpers.js";
 import {
   resolveMachineHostId,
   resolveMachineTargetOption,
@@ -40,12 +46,55 @@ interface ThreadListCommandOptions {
   cursor?: string;
   json?: boolean;
   includeHidden?: boolean;
+  offset?: string;
 }
 
 export function registerListCommand(
   parent: Command,
   getUrl: () => string,
 ): void {
+  parent
+    .command("sidebar-page")
+    .description("Read one page of the Custom sidebar's unpinned thread trees")
+    .option("--cursor <cursor>", "Continue from the previous page")
+    .option("--limit <n>", "Root threads per page (default 50, max 100)")
+    .option("--section <id>", "Read only roots in this custom section")
+    .option("--unsectioned", "Read only roots outside custom sections")
+    .option("--json", "Print machine-readable JSON output")
+    .action(
+      action(
+        async (opts: {
+          cursor?: string;
+          limit?: string;
+          section?: string;
+          unsectioned?: boolean;
+          json?: boolean;
+        }) => {
+          const sdk = createCliBbSdk(getUrl());
+          const sectionId = resolveExplicitIdFlag({
+            flagName: "--section",
+            value: opts.section,
+          });
+          const limit = parseNonNegativeIntegerOption(opts.limit, "--limit");
+          const page = await sdk.threads.sidebarPage({
+            ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }),
+            ...(limit === undefined ? {} : { limit }),
+            ...(sectionId === undefined ? {} : { sectionId }),
+            ...(opts.unsectioned ? { unsectioned: true } : {}),
+          });
+          if (outputJson(opts, page)) return;
+          if (page.threads.length === 0) {
+            console.log("No threads found");
+            return;
+          }
+          printThreadTable(page.threads, new Map());
+          if (page.nextCursor !== null) {
+            console.log("Next page cursor: " + page.nextCursor);
+          }
+        },
+      ),
+    );
+
   parent
     .command("list")
     .description(
@@ -79,12 +128,14 @@ export function registerListCommand(
       "--cursor <cursor>",
       "Continue from a server X-BB-Next-Cursor pagination token (returns a single page)",
     )
+    .option("--offset <n>", "Skip this many threads")
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: ThreadListCommandOptions) => {
         if (opts.all && opts.archived) {
           throw new Error("--all cannot be combined with --archived.");
         }
+        const offset = parseNonNegativeIntegerOption(opts.offset, "--offset");
         const sdk = createCliBbSdk(getUrl());
         const projectId = resolveExplicitIdFlag({
           flagName: "--project flag",
@@ -150,6 +201,7 @@ export function registerListCommand(
           ...(opts.includeHidden ? { includeHidden: true } : {}),
           ...(limit !== undefined ? { limit } : {}),
           ...(opts.cursor ? { cursor: opts.cursor } : {}),
+          ...(offset === undefined ? {} : { offset }),
         };
         const threads = opts.json
           ? await sdk.threads.list(input)
@@ -174,6 +226,14 @@ export function registerListCommand(
           projects.map((project) => [project.id, project.name]),
         );
         printThreadTable(threads, projectNames, wokeThreadIds);
+        if (limit !== undefined || offset !== undefined) {
+          printListPageNotice({
+            count: threads.length,
+            limit: limit ?? LIST_COMMAND_DEFAULT_LIMIT,
+            noun: "threads",
+            offset,
+          });
+        }
       }),
     );
 }

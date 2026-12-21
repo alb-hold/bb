@@ -7,6 +7,8 @@ import {
   type CreateEventSinkOptions,
   type EventPostResult,
   type EventSink,
+  type EventSinkInput,
+  MAX_EVENTS_PER_POST,
 } from "./event-sink.js";
 import { ServerResponseError } from "./server-client.js";
 
@@ -248,53 +250,6 @@ describe("event sink", () => {
 
     await sink.flush();
     expect(postEvents).toHaveBeenCalledTimes(1);
-  });
-
-  it("warns once when a large queue remains undelivered", () => {
-    const logger = createLogger();
-    let now = 0;
-    const sink = createEventSink({
-      isSessionOpen: () => false,
-      logger,
-      now: () => now,
-      postEvents: acceptingPostEvents(),
-    });
-
-    for (let index = 0; index < 511; index += 1) {
-      sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-    }
-    expect(logger.warn).not.toHaveBeenCalled();
-
-    sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-    expect(logger.warn).not.toHaveBeenCalled();
-
-    now = 5_000;
-    sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ queueAgeMs: 5_000, queueDepth: 513 }),
-      expect.any(String),
-    );
-  });
-
-  it("warns when even a small queue is stalled for thirty seconds", () => {
-    const logger = createLogger();
-    let now = 0;
-    const sink = createEventSink({
-      isSessionOpen: () => false,
-      logger,
-      now: () => now,
-      postEvents: acceptingPostEvents(),
-    });
-
-    sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-    now = 30_000;
-    sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ queueAgeMs: 30_000, queueDepth: 2 }),
-      expect.any(String),
-    );
   });
 
   it("drops a permanently rejected event instead of retrying it forever", async () => {
@@ -725,6 +680,72 @@ describe("event sink", () => {
     }
   });
 
+  it.each([
+    { status: 400, code: "invalid_request", oversizedEvent: false },
+    { status: 400, code: "invalid_request", oversizedEvent: true },
+    { status: 413, code: null, oversizedEvent: false },
+    { status: 413, code: null, oversizedEvent: true },
+  ])(
+    "drains size-rejected batches in order (status=$status, oversizedEvent=$oversizedEvent)",
+    async ({ status, code, oversizedEvent }) => {
+      let sessionOpen = false;
+      const logger = createLogger();
+      const delivered: EventSinkInput[] = [];
+      const postEvents = vi.fn<CreateEventSinkOptions["postEvents"]>(
+        async (events) => {
+          if (Buffer.byteLength(JSON.stringify(events)) > 1_024) {
+            throw new ServerResponseError({
+              action: "post events",
+              bodyMessage: null,
+              code,
+              retryable: false,
+              status,
+              statusText: status === 413 ? "Content Too Large" : "Bad Request",
+            });
+          }
+          delivered.push(...events);
+          return { acceptedEvents: [], rejectedEvents: [] };
+        },
+      );
+      const sink = createEventSink({
+        isSessionOpen: () => sessionOpen,
+        logger,
+        postEvents,
+      });
+      const queued = ["first", "middle", "last"].map((message) => ({
+        threadId: "thr_delivery",
+        event: {
+          ...systemErrorEvent("thr_delivery"),
+          message: message.padEnd(640, "."),
+        },
+      }));
+
+      try {
+        if (oversizedEvent) {
+          sink.emit({
+            threadId: "thr_delivery",
+            event: {
+              ...systemErrorEvent("thr_delivery"),
+              message: "oversized".repeat(256),
+            },
+          });
+        }
+        for (const envelope of queued) {
+          sink.emit(envelope);
+        }
+        sessionOpen = true;
+        await sink.flush();
+        await sink.flush();
+
+        expect(delivered).toEqual(queued);
+        expect(sink.listUndeliveredThreadIds()).toEqual([]);
+        expect(logger.error).toHaveBeenCalledTimes(oversizedEvent ? 1 : 0);
+      } finally {
+        await sink.dispose();
+      }
+    },
+  );
+
   it("keeps retrying a batch that fails for a retryable reason", async () => {
     const postEvents = vi
       .fn<CreateEventSinkOptions["postEvents"]>()
@@ -802,18 +823,57 @@ describe("event sink", () => {
     ]);
   });
 
-  it("never throws from emit regardless of how many events queue up", () => {
+  it("drains a reconnect backlog in bounded posts and keeps it after a failed post", async () => {
+    let sessionOpen = false;
+    const postEvents = acceptingPostEvents();
+    postEvents.mockRejectedValueOnce(new Error("response lost"));
     const sink = createEventSink({
-      isSessionOpen: () => false,
+      isSessionOpen: () => sessionOpen,
       logger: createLogger(),
-      postEvents: acceptingPostEvents(),
+      postEvents,
     });
+    const threadIds = ["thr_1", "thr_2", "thr_3"];
+    const backlog = 150_000;
+    const emitted = new Map(
+      threadIds.map((threadId): [string, string[]] => [threadId, []]),
+    );
+    for (let index = 0; index < backlog; index += 1) {
+      const threadId = threadIds[index % threadIds.length] ?? "thr_1";
+      emitted.get(threadId)?.push(String(index));
+      sink.emit({
+        threadId,
+        event: {
+          type: "item/agentMessage/delta",
+          threadId,
+          providerThreadId: "provider-1",
+          scope: turnScope("turn-1"),
+          itemId: "item-1",
+          delta: String(index),
+        },
+      });
+    }
 
-    expect(() => {
-      for (let index = 0; index < 1000; index += 1) {
-        sink.emit({ threadId: "thr_1", event: systemErrorEvent("thr_1") });
-      }
-    }).not.toThrow();
+    sessionOpen = true;
+    await expect(sink.flush()).resolves.toBeUndefined();
+    await sink.flush();
+
+    const posts = postEvents.mock.calls.map(([events]) => events);
+    expect(
+      posts.filter((events) => events.length > MAX_EVENTS_PER_POST),
+    ).toEqual([]);
+    const delivered = posts.slice(1).flat();
+    expect(delivered).toHaveLength(backlog);
+    for (const threadId of threadIds) {
+      const deltas = delivered.flatMap((envelope) =>
+        envelope.threadId === threadId &&
+        envelope.event.type === "item/agentMessage/delta"
+          ? [envelope.event.delta]
+          : [],
+      );
+      expect(deltas).toEqual(emitted.get(threadId));
+    }
+    expect(sink.listUndeliveredThreadIds()).toEqual([]);
+    await sink.dispose();
   });
 
   it("posts a worker line's replay key and settles its delivery once the server answered", async () => {
@@ -1031,32 +1091,6 @@ describe("event sink stream tick", () => {
       ),
     );
   }
-
-  it("posts the first stream event after a quiet tick at once and coalesces the rest per tick", async () => {
-    vi.useFakeTimers();
-    const postEvents = acceptingPostEvents();
-    const sink = createEventSink({
-      isSessionOpen: () => true,
-      logger: createLogger(),
-      postEvents,
-    });
-    sink.emit({ threadId: "thr_1", event: textDelta("thr_1", "a") });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(postedDeltas(postEvents)).toEqual([["thr_1:a"]]);
-
-    await vi.advanceTimersByTimeAsync(10);
-    sink.emit({ threadId: "thr_1", event: textDelta("thr_1", "b") });
-    await vi.advanceTimersByTimeAsync(20);
-    sink.emit({ threadId: "thr_1", event: textDelta("thr_1", "c") });
-    await vi.advanceTimersByTimeAsync(19);
-    expect(postEvents).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(postedDeltas(postEvents)).toEqual([
-      ["thr_1:a"],
-      ["thr_1:b", "thr_1:c"],
-    ]);
-    await sink.dispose();
-  });
 
   it("keeps a slow thread's POST from holding back another thread", async () => {
     vi.useFakeTimers();

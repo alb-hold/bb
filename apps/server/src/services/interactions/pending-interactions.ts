@@ -1,3 +1,4 @@
+import type { ServerBridgeRuntime } from "../providers/server-bridge-runtime.js";
 import {
   createPendingInteraction,
   getActivePendingInteractionForThread,
@@ -263,6 +264,14 @@ interface InterruptPendingInteractionsForThreadsLifecycleArgs {
   threadIds: readonly string[];
 }
 
+interface InterruptWithdrawnProviderRequestArgs {
+  providerId: string;
+  providerRequestId: string;
+  providerThreadId: string;
+  reason: string;
+  threadId: string;
+}
+
 interface InterruptPendingInteractionsForThreadIdsLifecycleArgs {
   reason: string;
   threadIds: readonly string[];
@@ -376,6 +385,7 @@ export class PendingInteractionLifecycle {
       lifecycleDedupers: args.lifecycleDedupers,
       logger: args.logger,
       machineAuth: args.machineAuth,
+      threadTokens: args.threadTokens,
       providerRegistry: args.providerRegistry,
       pluginHostArtifacts: args.pluginHostArtifacts,
       aiServices: args.aiServices,
@@ -702,7 +712,7 @@ export class PendingInteractionLifecycle {
     thread: Thread,
     interaction: PendingInteraction,
   ): void {
-    appendPendingInteractionTimelineEvent(this.deps, interaction);
+    appendPendingInteractionTimelineEvent(this.deps, interaction, "server");
     notifyInteractionChanged({
       deps: this.deps,
       threadId: interaction.threadId,
@@ -1002,6 +1012,30 @@ export class PendingInteractionLifecycle {
     );
   }
 
+  interruptWithdrawnProviderRequest(
+    args: InterruptWithdrawnProviderRequestArgs,
+  ): PendingInteraction | null {
+    const row = getPendingInteractionByProviderRequest(this.deps.db, args);
+    if (!row || row.threadId !== args.threadId) {
+      return null;
+    }
+    const updated = setPendingInteractionInterrupted(this.deps.db, {
+      id: row.id,
+      statusReason: args.reason,
+    });
+    if (!updated) {
+      return null;
+    }
+    const interaction = toPendingInteraction(updated);
+    appendPendingInteractionTimelineEvent(this.deps, interaction, "provider");
+    notifyInteractionChanged({
+      deps: this.deps,
+      threadId: interaction.threadId,
+    });
+    this.notifyInteractionSettled(interaction.threadId);
+    return interaction;
+  }
+
   interruptPendingInteractionsForThreadIds(
     args: InterruptPendingInteractionsForThreadIdsLifecycleArgs,
   ): PendingInteraction[] {
@@ -1057,6 +1091,14 @@ export class PendingInteractionLifecycle {
     args: QueueInteractionResolutionCommandArgs,
   ): PendingInteractionRow | null {
     const thread = getThread(this.deps.db, args.interaction.threadId);
+    const serverBridge =
+      thread !== null && thread.environmentId === null
+        ? (this.deps.providerRegistry.get(thread.providerId)?.serverBridge ??
+          null)
+        : null;
+    if (serverBridge !== null) {
+      return this.resolveServerPlacedInteraction(serverBridge, args);
+    }
     if (!thread?.environmentId) {
       throwThreadEnvironmentUnavailable(
         threadEnvironmentUnavailableDetails("never_attached", null),
@@ -1088,6 +1130,40 @@ export class PendingInteractionLifecycle {
       this.startInteractiveResolveCommand(command, environment.hostId);
     }
 
+    return updated;
+  }
+
+  private resolveServerPlacedInteraction(
+    serverBridge: ServerBridgeRuntime,
+    args: QueueInteractionResolutionCommandArgs,
+  ): PendingInteractionRow | null {
+    const { origin } = args.interaction;
+    if (origin?.kind !== "provider") {
+      return null;
+    }
+    const { providerRequestId } = origin;
+    const updated = this.deps.db.transaction((tx) =>
+      setPendingInteractionResolving(tx, {
+        id: args.interaction.id,
+        resolution: JSON.stringify(args.resolution),
+      }),
+    );
+    if (!updated) {
+      return null;
+    }
+    const delivered = serverBridge.resolveInteraction({
+      providerRequestId,
+      resolution: args.resolution,
+    });
+    if (!delivered) {
+      this.deps.logger.warn(
+        { interactionId: args.interaction.id },
+        "Server-placed provider no longer waits for this interaction",
+      );
+    }
+    queueMicrotask(() =>
+      this.completeResolvingInteractionWithoutAck(args.interaction.id),
+    );
     return updated;
   }
 
@@ -1242,7 +1318,7 @@ export class PendingInteractionLifecycle {
     interaction: PendingInteraction,
   ): void {
     this.endProviderWaitForInterruptedInteraction(interaction);
-    appendPendingInteractionTimelineEvent(this.deps, interaction);
+    appendPendingInteractionTimelineEvent(this.deps, interaction, "server");
     notifyInteractionChanged({
       deps: this.deps,
       threadId: interaction.threadId,

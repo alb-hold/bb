@@ -44,6 +44,8 @@ class SplitErrorBoundary extends Component<
   }
 }
 
+export const loadWithDownloadRetries = loadChunkWithRetries;
+
 export function defineSplit<P extends object>({
   id,
   load,

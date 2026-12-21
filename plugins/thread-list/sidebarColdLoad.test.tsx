@@ -67,6 +67,7 @@ it.each(["threads", "pinned"])(
       activeProjectId: null,
       isCompactViewport: false,
       experimental_isVisible: true,
+      experimental_scrollElement: document.createElement("div"),
       onNavigate: vi.fn(),
       searchQuery: "",
     };
@@ -159,6 +160,7 @@ it.each([
         activeProjectId: null,
         isCompactViewport: compact,
         experimental_isVisible: visible,
+        experimental_scrollElement: document.createElement("div"),
         onNavigate: vi.fn(),
         searchQuery: "",
       },

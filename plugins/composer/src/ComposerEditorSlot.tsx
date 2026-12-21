@@ -18,11 +18,13 @@ import {
   resolveComposerEditorMinHeightCss,
   type ComposerEditorLayout,
 } from "./composerHeightAtoms";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 export type { ComposerEditorLayout } from "./composerHeightAtoms";
 export const COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY =
   "--composer-editor-available-height";
 
+const COMPOSER_EDITOR_SINGLE_LINE_HEIGHT = 28;
 
 export function blurPromptEditor(editor: Editor | null | undefined): void {
   editor?.view.dom.blur();
@@ -52,25 +54,29 @@ export const ComposerEditorSlot = memo(function ComposerEditorSlot({
 }) {
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== "Escape" || editor === null || editor.isEditable)
+      if (
+        !isNonImeKey(event, "Escape") ||
+        editor === null ||
+        editor.isEditable
+      )
         return;
       event.preventDefault();
       blurPromptEditor(editor);
     },
     [editor],
   );
-  const style = useMemo(
-    () => ({
+  const style = useMemo(() => {
+    const preferredMinHeight = `var(${COMPOSER_EDITOR_PREVIEW_HEIGHT_CSS_VARIABLE}, ${resolveComposerEditorMinHeightCss({ floorPx: minHeight, userHeightPx, layout })})`;
+    return {
       minHeight: isCompactLayout
         ? "48px"
-        : `var(${COMPOSER_EDITOR_PREVIEW_HEIGHT_CSS_VARIABLE}, ${resolveComposerEditorMinHeightCss({ floorPx: minHeight, userHeightPx, layout })})`,
+        : `min(${preferredMinHeight}, max(${COMPOSER_EDITOR_SINGLE_LINE_HEIGHT}px, var(${COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY}, 100dvh)))`,
       height: isCompactLayout ? "48px" : undefined,
       maxHeight: isCompactLayout
         ? "48px"
         : `min(${getComposerEditorMaxHeightCss(layout)}, var(${COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY}, 100dvh))`,
-    }),
-    [isCompactLayout, minHeight, userHeightPx, layout],
-  );
+    };
+  }, [isCompactLayout, minHeight, userHeightPx, layout]);
   return (
     <div
       ref={scrollContainerRef}

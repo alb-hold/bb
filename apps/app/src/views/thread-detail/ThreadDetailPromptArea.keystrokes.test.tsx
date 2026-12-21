@@ -147,7 +147,6 @@ function buildPromptArea({
         providerCommands={null}
         sessionOptions={null}
         modelFallback={null}
-        parentThreadSection={null}
         pendingInteractions={pendingInteractions}
         pendingInteractionsGate={null}
         pendingInteractionsInitialLoading={false}

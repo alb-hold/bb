@@ -53,6 +53,7 @@ type RootSecondaryPanelProps = Omit<
   | "onToggleConversationCollapse"
   | "renderAsDrawer"
   | "drawerFallback"
+  | "threadInfo"
   | "showNewTabButton"
 > & {
   renderBrowserDeck?: (args: {
@@ -70,6 +71,7 @@ interface RootComposeSecondaryContentProps {
   contentClassName?: string;
   isSecondaryPanelOpen: boolean;
   onToggleSecondaryPanel: () => void;
+  projectId: string | null;
   secondaryPanel: RootSecondaryPanelProps;
 }
 
@@ -80,6 +82,7 @@ export function RootComposeSecondaryContent({
   contentClassName,
   isSecondaryPanelOpen,
   onToggleSecondaryPanel,
+  projectId,
   secondaryPanel,
 }: RootComposeSecondaryContentProps) {
   const [panelRealized, setPanelRealized] = useState(isSecondaryPanelOpen);
@@ -97,7 +100,7 @@ export function RootComposeSecondaryContent({
   const drawerFallback = (
     <ThreadSecondaryPanelDrawerPlaceholder
       activeTab={threadSecondaryPanelProps.activeTab}
-      metadataContent={threadSecondaryPanelProps.metadataContent}
+      threadInfo={null}
     />
   );
 
@@ -129,7 +132,7 @@ export function RootComposeSecondaryContent({
         isCompact={isCompactHomeLayout}
         composer={children}
         compactScrollContent={compactScrollContent}
-        homepageSections={<PluginHomepageSections />}
+        homepageSections={<PluginHomepageSections projectId={projectId} />}
         wideContentClassName={contentClassName}
       />
     </div>
@@ -159,6 +162,7 @@ export function RootComposeSecondaryContent({
           isSecondaryPanelOpen || panelRealized ? (
             <LazyThreadSecondaryPanel
               {...threadSecondaryPanelProps}
+              threadInfo={null}
               drawerFallback={drawerFallback}
               renderBrowserDeck={(activeBrowserTabId, pane) =>
                 renderBrowserDeck?.({

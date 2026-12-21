@@ -25,13 +25,14 @@ const USAGE_RESPONSE: ProviderUsageResponse = {
     windows: [{ label: "5-hour", usedPercent: 42, resetsAt: null }],
   },
   "claude-code": { status: "unauthenticated" },
-  "acp-cursor": { status: "unauthenticated" },
   "acp-opencode": {
     status: "ok",
     accountEmail: "opencode@example.com",
     planLabel: "Pro",
     windows: [{ label: "weekly", usedPercent: 18, resetsAt: null }],
   },
+  "acp-grok": { status: "unauthenticated" },
+  "acp-antigravity": { status: "unauthenticated" },
 };
 
 const ALWAYS_VISIBLE_USAGE_RESPONSE: ProviderUsageResponse = {
@@ -117,17 +118,23 @@ describe("GET /api/v1/system/usage-limits", () => {
               ? [request.command.providerId]
               : [],
           ),
-        ).toEqual(["codex", "claude-code", "acp-cursor", "acp-opencode"]);
-        expect(count()).toBe(4);
+        ).toEqual([
+          "codex",
+          "claude-code",
+          "acp-opencode",
+          "acp-grok",
+          "acp-antigravity",
+        ]);
+        expect(count()).toBe(5);
         await read();
-        expect(count()).toBe(4);
+        expect(count()).toBe(5);
         await Promise.all(Array.from({ length: 8 }, () => read(true)));
-        expect(count()).toBe(8);
+        expect(count()).toBe(10);
         await read();
-        expect(count()).toBe(8);
+        expect(count()).toBe(10);
         harness.hub.notifyHost(host.id, ["host-connected"]);
         await read();
-        expect(count()).toBe(12);
+        expect(count()).toBe(15);
       } finally {
         responder.unregister();
       }
@@ -308,7 +315,7 @@ describe("GET /api/v1/system/usage-limits", () => {
             ? [request.command.providerId]
             : [],
         ),
-      ).toEqual(["acp-cursor", "acp-opencode"]);
+      ).toEqual(["acp-opencode", "acp-grok", "acp-antigravity"]);
     });
   });
 
@@ -389,8 +396,9 @@ describe("GET /api/v1/system/usage-limits", () => {
         ),
       ).toEqual([
         ...ALWAYS_VISIBLE_PROVIDER_IDS,
-        "acp-cursor",
         "acp-opencode",
+        "acp-grok",
+        "acp-antigravity",
       ]);
     });
   });
@@ -416,7 +424,8 @@ describe("GET /api/v1/system/usage-limits", () => {
         expect(await readJson(response)).toEqual({
           codex: USAGE_RESPONSE.codex,
           "claude-code": USAGE_RESPONSE["claude-code"],
-          "acp-cursor": USAGE_RESPONSE["acp-cursor"],
+          "acp-grok": USAGE_RESPONSE["acp-grok"],
+          "acp-antigravity": USAGE_RESPONSE["acp-antigravity"],
         });
       };
       const count = () =>

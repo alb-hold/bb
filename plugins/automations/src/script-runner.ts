@@ -1,3 +1,4 @@
+import { experimental_sliceUtf16Head as sliceUtf16Head } from "@get-bb/plugin-sdk";
 import {
   experimental_hostToolchain as hostToolchain,
   experimental_execHostFile,
@@ -152,7 +153,7 @@ function firstStderrLine(stderr: string): string | null {
         .trim();
       if (trimmed.length > 0) {
         return trimmed.length > SCRIPT_FAILURE_DETAIL_MAX_CHARS
-          ? `${trimmed.slice(0, SCRIPT_FAILURE_DETAIL_MAX_CHARS - 1)}…`
+          ? `${sliceUtf16Head(trimmed, SCRIPT_FAILURE_DETAIL_MAX_CHARS - 1)}…`
           : trimmed;
       }
     }
@@ -336,6 +337,7 @@ export async function executeStoredScript(args: {
   timeoutMs: number;
   env?: Record<string, string>;
   serverUrl: string;
+  serverDataDir: string;
   workingDir: string;
   signal: AbortSignal;
 }): Promise<ScriptRunResult> {
@@ -353,6 +355,7 @@ export async function executeStoredScript(args: {
     ...(args.env ?? {}),
     PATH: scriptPathEnv(bbPath, process.env.PATH),
     BB_SERVER_URL: args.serverUrl,
+    BB_DATA_DIR: args.serverDataDir,
     BB_PROJECT_ID: args.projectId,
     BB_AUTOMATION_ID: args.automationId,
     BB_AUTOMATION_RUN_ID: args.runId,

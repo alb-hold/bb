@@ -6,10 +6,12 @@ import {
   type Environment,
   type PendingInteractionApprovalDecision,
   type ProviderPendingInteraction,
+  type ResolvedThreadExecutionOptions,
   type Thread,
 } from "@bb/domain";
 import type {
   ThreadHeadStateResponse,
+  ThreadResponse,
   ThreadTimelineResponse,
   TimelineRow,
   TimelineRowBase,
@@ -74,6 +76,14 @@ export function makeEmptyTimelineGetMock() {
   return vi.fn(async () => makeTimelineResponse([]));
 }
 
+export function makeDefaultExecutionOptionsGetMock(
+  options: ResolvedThreadExecutionOptions | null = null,
+) {
+  return vi.fn(
+    async (): Promise<ResolvedThreadExecutionOptions | null> => options,
+  );
+}
+
 export function makeTimelineResponse(
   rows: TimelineRow[],
 ): ThreadTimelineResponse {
@@ -85,6 +95,7 @@ export function makeTimelineResponse(
     activeThinking: null,
     activeWorkflows: [],
     activeBackgroundCommands: [],
+    pendingSteers: [],
     pendingTodos: null,
     goal: null,
     extensionStates: {},
@@ -152,10 +163,35 @@ export function makeThread(overrides: MakeThreadArgs): Thread {
   };
 }
 
+interface MakeThreadResponseArgs extends Partial<ThreadResponse> {
+  id: string;
+  projectId: string;
+  providerId: string;
+}
+
+export function makeThreadResponse(
+  overrides: MakeThreadResponseArgs,
+): ThreadResponse {
+  const thread = makeThread(overrides);
+  return {
+    ...thread,
+    runtime: { displayStatus: thread.status, failure: null },
+    activeBackgroundAgentCount: 0,
+    canRestoreEnvironment: false,
+    canEditMessages: true,
+    canSpawnChild: true,
+    failedTurn: null,
+    queuedMessageCount: 0,
+    workEnvironmentIds: [],
+    ...overrides,
+  };
+}
+
 export function makeEnvironment(overrides: MakeEnvironmentArgs): Environment {
   return {
     name: null,
     path: "/tmp/environment",
+    additionalPaths: [],
     isGitRepo: true,
     isWorktree: false,
     branchName: "bb/thread",
@@ -168,6 +204,8 @@ export function makeEnvironment(overrides: MakeEnvironmentArgs): Environment {
     lifecycle: { phase: "active", retireAt: null, teardown: null },
     hostLifecycle: "active",
     managed: false,
+    heldBy: null,
+    statusMessage: null,
     workspaceProvisionType: null,
     status: "ready",
     createdAt: Date.now(),

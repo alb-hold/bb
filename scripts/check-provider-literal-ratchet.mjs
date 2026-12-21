@@ -12,14 +12,15 @@
  * guard are deleted.
  *
  * Scope: provider-*id* references only — quoted id literals (`"codex"`,
- * `"claude-code"`, `"pi"`, `"acp-…"`, `"cursor"`) and the named id
+ * `"claude-code"`, `"pi"`, `"acp-…"`) and the named id
  * constants/helpers (`isAcpProviderId`, `CODEX_PROVIDER_ID`,
  * `RESERVED_PROVIDER_ID_OWNERS`, …). Tool-name keying (thread-view's
  * Read/Task/TodoWrite tables) is retired by its own workstream and would add
  * false positives here, so it is not counted.
  *
- * The scanner is a pure function (`scanTree`) so it is covered by fixture
- * tests rather than by scanning the live repo. `provider-model-catalog.ts`
+ * The scanner (`scanTree`) counts only the files git tracks, so build output
+ * and files a test run leaves behind never count. Fixture tests cover it with
+ * a temporary repository rather than by scanning the live repo. `provider-model-catalog.ts`
  * once put two ids on one line; this counts every occurrence, not matched
  * lines, so a second reference on an existing line still moves the number.
  *
@@ -66,7 +67,6 @@ const EXCLUDED_SEGMENTS = new Set([
   "testing",
   "e2e",
   ".turbo",
-  ".wrangler",
   ".ladle",
   ".storybook",
   "stories",
@@ -81,8 +81,6 @@ const EXCLUDED_SEGMENTS = new Set([
  * today: it selects behavior by the agent's dialect, never by a provider id.
  */
 const EXCLUDED_PREFIXES = [
-  join("apps", "cli", ".packaged-plugin-build-"),
-  join("packages", "plugin-sdk", ".runtime-test-"),
   join("plugins", "provider-"),
   join("plugins", "environment-"),
   // Account Pool proxies one named provider's traffic; it is provider-side
@@ -108,8 +106,8 @@ export function providerLiteralRegex() {
   return new RegExp(
     [
       // quoted provider-id literals (acp-* allows the bare `"acp-"` of
-      // startsWith). The Cursor agent's id is `acp-cursor`; a bare `"cursor"`
-      // is an editor id or a pagination cursor, never a provider.
+      // startsWith). A bare `"cursor"` is an editor id or a pagination
+      // cursor, never a provider.
       String.raw`["'](?:codex|claude-code|pi|acp-[a-z0-9-]*)["']`,
       // named id constants / helpers
       String.raw`\bisAcpProviderId\b`,
@@ -137,28 +135,9 @@ function isIncluded(rel) {
   return true;
 }
 
-function walk(dir, root, out) {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const abs = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (EXCLUDED_SEGMENTS.has(entry.name)) continue;
-      walk(abs, root, out);
-    } else if (entry.isFile()) {
-      const rel = relative(root, abs);
-      if (isIncluded(rel)) out.push({ abs, rel: rel.split(sep).join("/") });
-    }
-  }
-}
-
 /**
- * Pure scan of a tree. `roots` defaults to the migration scope; pass a subset
- * (or a fixture root's subdirs) in tests.
+ * Scan the files git tracks in a tree. `roots` defaults to the migration
+ * scope; pass a subset (or a fixture root's subdirs) in tests.
  * @returns {{files: Record<string, number>, total: number, hits: Array}}
  */
 /**
@@ -204,7 +183,7 @@ function trackedFilesIn(root, roots) {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer: 64 * 1024 * 1024,
     }).split("\0").filter(Boolean);
   } catch (error) {
     if (
@@ -226,7 +205,7 @@ export function scanTree(
     for (const r of roots) walk(join(root, r), root, files);
   } else {
     for (const rel of trackedFiles) {
-      if (isIncluded(rel)) files.push({ abs: join(root, rel), rel });
+      if (isIncluded(rel.split("/").join(sep))) files.push({ abs: join(root, rel), rel });
     }
   }
   const counts = {};

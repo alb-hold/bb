@@ -5,15 +5,16 @@ import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { ResponsiveDrawerShell } from "@bb/shared-ui/responsive-overlay";
 import { PROJECT_LIST_ACTION_BUTTON_CLASS } from "@bb/shared-ui/sidebar-row-classes";
+import { splitPluginDisplayName } from "@bb/domain/plugin-display-name";
+import { PluginNameTagSlot } from "@/components/plugin/management/PluginNameTag";
 import { PluginIcon } from "@/components/plugin/PluginIcon";
 import {
   SectionSidebarIcon,
   SectionSidebarLabel,
 } from "@/components/sidebar/SectionSidebar";
 import { canOpenNativeScreen, shellOpenNative } from "@/lib/native-shell";
-import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
 import type { SettingsNavState } from "./settings-nav";
-import { getSettingsSectionRoutePath } from "./settings-sections";
+import { getSettingsTargetPath } from "./settings-sections";
 
 export type SettingsCategoryNavigation = Pick<
   SettingsNavState,
@@ -26,12 +27,14 @@ function SettingsCategoryRow({
   label,
   onSelect,
   to,
+  trailing,
 }: {
   active: boolean;
   children?: ReactNode;
   label: string;
   onSelect?: () => void;
   to: string;
+  trailing?: ReactNode;
 }) {
   return (
     <Button
@@ -50,7 +53,15 @@ function SettingsCategoryRow({
         aria-current={active ? "page" : undefined}
       >
         {children}
-        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+        <span
+          className={cn(
+            "min-w-0 truncate text-left",
+            trailing === undefined && "flex-1",
+          )}
+        >
+          {label}
+        </span>
+        {trailing}
       </Link>
     </Button>
   );
@@ -113,7 +124,7 @@ export function SettingsCategoryList({
               active={activeSection === section.id}
               label={section.label}
               onSelect={onSelect}
-              to={getSettingsSectionRoutePath(section.id)}
+              to={getSettingsTargetPath({ section: section.id })}
             >
               <SectionSidebarIcon name={section.icon} />
             </SettingsCategoryRow>
@@ -125,21 +136,25 @@ export function SettingsCategoryList({
             <SectionSidebarLabel>Plugins</SectionSidebarLabel>
           </div>
           <div className="mt-1 space-y-0.5">
-            {pluginEntries.map((entry) => (
-              <SettingsCategoryRow
-                key={entry.id}
-                active={activePluginId === entry.id}
-                label={entry.label}
-                onSelect={onSelect}
-                to={getPluginConfigurationRoutePath({ pluginId: entry.id })}
-              >
-                <PluginIcon
-                  pluginId={entry.id}
-                  icon={entry.icon}
-                  className="size-4 shrink-0"
-                />
-              </SettingsCategoryRow>
-            ))}
+            {pluginEntries.map((entry) => {
+              const { name, tag } = splitPluginDisplayName(entry.label);
+              return (
+                <SettingsCategoryRow
+                  key={entry.id}
+                  active={activePluginId === entry.id}
+                  label={name}
+                  onSelect={onSelect}
+                  to={getSettingsTargetPath({ pluginId: entry.id })}
+                  trailing={tag ? <PluginNameTagSlot tag={tag} /> : undefined}
+                >
+                  <PluginIcon
+                    pluginId={entry.id}
+                    icon={entry.icon}
+                    className="size-4 shrink-0"
+                  />
+                </SettingsCategoryRow>
+              );
+            })}
           </div>
         </>
       ) : null}
@@ -172,7 +187,7 @@ export function SettingsCategoryList({
                 active={activeSection === section.id}
                 label={section.label}
                 onSelect={onSelect}
-                to={getSettingsSectionRoutePath(section.id)}
+                to={getSettingsTargetPath({ section: section.id })}
               >
                 <SectionSidebarIcon name={section.icon} />
               </SettingsCategoryRow>

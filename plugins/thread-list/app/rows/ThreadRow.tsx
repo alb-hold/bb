@@ -134,7 +134,6 @@ import {
 import { SidebarThreadDragChip } from "../dnd/sidebarThreadDragChip.js";
 import { SplitPaneMiniMap } from "@/components/ui/split-pane-mini-map";
 import { ThreadRowQuickActions } from "./ThreadRowQuickActions.js";
-import { toThreadActionTarget } from "./threadActionTarget.js";
 import {
   useIsSelectionHidingActiveRow,
   useIsThreadSelected,
@@ -730,8 +729,7 @@ function ThreadRowComponent({
     openThreadInSplit(thread.id);
   }, [openThreadInSplit, thread.id]);
   const rowActionKeys = useAtomValue(threadRowActionsAtom);
-  const actionTarget = toThreadActionTarget(thread);
-  const quickActions = experimental_useThreadActions(actionTarget, {
+  const quickActions = experimental_useThreadActions(thread, {
     keys: thread.archivedAt !== null ? ARCHIVED_ROW_ACTION_KEYS : rowActionKeys,
     requestRename: () => {
       startEditing();
@@ -772,8 +770,6 @@ function ThreadRowComponent({
           includeParentedUnread: true,
         }));
   const hasChildren = childCount > 0;
-  const reserveActionSpace =
-    crossProjectLabel !== null || (isParentRow && hasChildren);
   const hasHiddenChildren = isParentRow && isParentCollapsed && hasChildren;
   const hiddenChildrenHaveDraft = useThreadsHaveDraft(
     hasHiddenChildren
@@ -934,7 +930,8 @@ function ThreadRowComponent({
         : COARSE_POINTER_ROW_HEIGHT_CLASS,
     hasRowState && parentOptions?.stickyLevel !== undefined &&
       "h-auto min-h-[var(--bb-sidebar-row-height)] max-md:pointer-coarse:h-auto max-md:pointer-coarse:min-h-[var(--bb-sidebar-row-height-coarse)]",
-    showRowMetadata && "has-[[data-reserve-line]]:h-auto has-[[data-reserve-line]]:max-md:h-auto has-[[data-reserve-line]]:md:h-auto has-[[data-reserve-line]]:min-h-[var(--bb-sidebar-row-height)] has-[[data-reserve-line]]:max-md:pointer-coarse:h-auto has-[[data-reserve-line]]:max-md:pointer-coarse:min-h-11",
+    showRowMetadata &&
+      "has-[[data-reserve-line]]:h-auto has-[[data-reserve-line]]:max-md:h-auto has-[[data-reserve-line]]:md:h-auto has-[[data-reserve-line]]:min-h-[var(--bb-sidebar-row-height)] has-[[data-reserve-line]]:max-md:pointer-coarse:h-auto has-[[data-reserve-line]]:max-md:pointer-coarse:min-h-11",
     "max-md:h-auto max-md:pointer-coarse:min-h-11",
     hasRowState
       ? "max-md:pointer-coarse:h-auto"
@@ -1027,7 +1024,7 @@ function ThreadRowComponent({
             "group-data-[sidebar-touch-armed=true]/thread-row:hidden",
           !isEditing &&
             !isCustomizingActions &&
-            (reserveActionSpace
+            (hasHiddenChildren
               ? "pr-(--bb-sidebar-hover-actions-inset) [@media(hover:none)]:pr-0"
               : SIDEBAR_HOVER_ACTIONS_INSET_CLASS),
         )}
@@ -1060,6 +1057,7 @@ function ThreadRowComponent({
               return;
             }
             if (
+              event.detail > 0 &&
               consumeSidebarTitleDoubleClick(thread.id) &&
               startEditingFromDoubleClick()
             ) {
@@ -1207,6 +1205,7 @@ function ThreadRowComponent({
               collapseLabel={`Collapse ${labelTitle} threads`}
               onToggle={() => parentOptions.onToggleCollapsed(thread.id)}
               revealOnHover={!isParentCollapsed}
+              collapseAtRest={!isParentCollapsed}
             />
           ) : null}
         </span>
@@ -1312,7 +1311,7 @@ function ThreadRowComponent({
               )}
             >
               <ThreadActionsMenu
-                thread={actionTarget}
+                thread={thread}
                 trigger={renderThreadActionsTrigger}
                 inline={inlineMenuActions}
                 requestRename={requestRenameFromMenu}
@@ -1358,7 +1357,7 @@ function ThreadRowComponent({
               }
             >
               <ThreadActionsMenu
-                thread={actionTarget}
+                thread={thread}
                 trigger={renderThreadActionsTrigger}
                 inline={inlineMenuActions}
                 requestRename={requestRenameFromMenu}
@@ -1467,7 +1466,7 @@ function ThreadRowComponent({
 
   return (
     <ThreadActionsContextMenu
-      thread={actionTarget}
+      thread={thread}
       inline={selectionMenu?.inline ?? inlineMenuActions}
       requestRename={requestRenameFromMenu}
       onOpenChange={setIsContextActionsOpen}

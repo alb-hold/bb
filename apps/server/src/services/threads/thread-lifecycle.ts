@@ -1,23 +1,16 @@
+import { SERVER_PLACEMENT_HOST_ID } from "../providers/server-bridge-runtime.js";
 import {
   advanceEnvironmentProvisioning,
   providerEnvironmentHasPendingWork,
   refreshProviderRetirement,
+  sweepProviderEnvironment,
 } from "../environments/environment-engine.js";
 import { revokeThreadDesktopBrowserControl } from "../desktop-browsers.js";
 import {
-  and,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  notExists,
-  sql,
-} from "drizzle-orm";
-import {
-  environments,
   getActiveStoredTurnId,
   getEnvironment,
   getHost,
+  updateThread,
   getLatestSessionForHost,
   getLatestThreadSequence,
   getThread,
@@ -26,6 +19,9 @@ import {
   hasStoredTurnCompleted,
   hasThreadStartTurnRequest,
   isThreadAwaitingTurnStartPastDeadline,
+  listActiveThreadIdsOnHost,
+  listDeletedThreadsAwaitingPurgeOnHost,
+  listNonDeletedThreadStatusesOnHost,
   listThreadIdsAwaitingTurnRequestAnswers,
   listThreadIdsWithLatestHostDaemonRestartInterruption,
   listNativeTerminalThreadIds,
@@ -33,12 +29,11 @@ import {
   listThreadIdsWithTurnRequestsForHost,
   listPendingThreadStorageDeletions,
   listTurnStartDeadlineCandidates,
+  markThreadProvisioningStartupContextDispatched,
   markThreadStorageDeleted,
   nextThreadStorageDeleteSeq,
   requeueThreadStorageDeletion,
   requestThreadPurge,
-  threadPurges,
-  threads,
   type TurnStartDeadlineCandidate,
 } from "@bb/db";
 import {
@@ -56,7 +51,10 @@ import type {
   LoggedPendingInteractionWorkSessionDeps,
   LoggedWorkSessionDeps,
 } from "../../types.js";
-import { cancelEnvironmentProvisioningForThreadStopInTransaction } from "../environments/environment-provisioning-cancellation.js";
+import {
+  cancelEnvironmentProvisioningForThreadStopInTransaction,
+  discardPendingCreateForThreadStopInTransaction,
+} from "../environments/environment-provisioning-cancellation.js";
 import { assertNotNativeTerminalThread } from "./native-terminal-guard.js";
 import { describeMissingWorkspace } from "./missing-workspace.js";
 import {
@@ -98,6 +96,7 @@ import {
   clearThreadProvisionSchedule,
   getThreadProvisionContext,
   readDispatchedThreadStartFork,
+  saveThreadProvisionContext,
 } from "./thread-startup-store.js";
 import { cancelAbandonedProviderCreations } from "./thread-environment-providers.js";
 import { scheduleThreadProvisioningAdvance } from "./thread-provisioning.js";
@@ -353,7 +352,12 @@ export function settleTurnSubmitCommandResult(
         startLiveHostCommand(deps, {
           command: {
             ...command,
-            target: { mode: "auto", expectedTurnId: null },
+            target: {
+              mode: "auto",
+              expectedTurnId: null,
+              interrupt:
+                command.target.mode === "start" || command.target.interrupt,
+            },
           },
           hostId: args.execution.hostId,
           timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
@@ -382,7 +386,9 @@ export function ensureThreadCanStartRequest(thread: Thread): void {
 
 export async function prepareReadyThreadTurnCommand(
   deps: LoggedWorkSessionDeps,
-  args: Omit<ThreadStartCommandArgs, "fork"> & { mayJoinRunningTurn: boolean },
+  args: Omit<ThreadStartCommandArgs, "fork"> & {
+    joinRunningTurn: { interrupt: boolean } | null;
+  },
 ): Promise<PreparedReadyThreadTurnCommand> {
   assertNotNativeTerminalThread(deps.db, args.thread.id);
   await ensureHostSessionReadyForWork(deps, {
@@ -402,9 +408,14 @@ export async function prepareReadyThreadTurnCommand(
         : {}),
       permissionEscalation: args.permissionEscalation,
       providerThreadId,
-      target: args.mayJoinRunningTurn
-        ? { mode: "auto", expectedTurnId: null }
-        : { mode: "start" },
+      target:
+        args.joinRunningTurn === null
+          ? { mode: "start" }
+          : {
+              mode: "auto",
+              expectedTurnId: null,
+              interrupt: args.joinRunningTurn.interrupt,
+            },
       thread: args.thread,
     });
     return {
@@ -481,6 +492,7 @@ export function settleThreadStorageDeleteCommandResult(
     return emptyCommandResultSideEffects();
   }
   settleDanglingBackgroundTasksForStoppedThreadInTransaction(args.deps, {
+    keepScripts: false,
     threadId: args.command.threadId,
   });
   markThreadStorageDeleted(args.deps.db, {
@@ -780,17 +792,10 @@ function dispatchThreadStartInTransaction(
       if (activeProvisionContext === null) {
         return { completedProvisionSequence: null, outcome };
       }
-      tx.update(threads)
-        .set({
-          startupContext: sql`json_set(${threads.startupContext}, '$.kind', 'dispatched')`,
-        })
-        .where(
-          and(
-            eq(threads.id, args.threadId),
-            sql`json_extract(${threads.startupContext}, '$.state.provisioningId') = ${activeProvisionContext.state.provisioningId}`,
-          ),
-        )
-        .run();
+      markThreadProvisioningStartupContextDispatched(tx, {
+        provisioningId: activeProvisionContext.state.provisioningId,
+        threadId: args.threadId,
+      });
       const completedProvisionSequence =
         activeProvisionContext.state.provisionEventSequence === null
           ? null
@@ -874,8 +879,9 @@ export function turnStartDeadlineSweep(
         candidate.hostId,
       );
       if (
-        daemonConnectedAt === null ||
-        now - daemonConnectedAt < TURN_START_DEADLINE_RECONNECT_GRACE_MS
+        candidate.hostId !== SERVER_PLACEMENT_HOST_ID &&
+        (daemonConnectedAt === null ||
+          now - daemonConnectedAt < TURN_START_DEADLINE_RECONNECT_GRACE_MS)
       ) {
         return;
       }
@@ -922,6 +928,7 @@ function buildProvisioningStoppedEntry(): ProvisioningTranscriptEntry {
 interface PreStartStopResult {
   abandonedProvider: boolean;
   cancelHostId: string | null;
+  discardedEnvironmentId?: string;
   environmentId: string | null;
   finalized: boolean;
   outcomes: ThreadLifecycleOutcome[];
@@ -973,8 +980,39 @@ function requestThreadStopInTransaction(
     thread.environmentId === null
       ? null
       : getEnvironment(deps.db, thread.environmentId);
+  const selection = environment?.environmentProviderSelection ?? null;
+  const discarded =
+    environment !== null &&
+    environment.environmentProviderId !== null &&
+    selection !== null &&
+    context !== null &&
+    discardPendingCreateForThreadStopInTransaction(deps, {
+      environmentId: environment.id,
+      threadId: thread.id,
+    });
+  if (
+    discarded &&
+    environment.environmentProviderId !== null &&
+    selection !== null
+  ) {
+    updateThread(deps.db, deps.hub, thread.id, { environmentId: null });
+    context.request.environmentIntent = {
+      type: "provider",
+      environmentProviderId: environment.environmentProviderId,
+      machine: selection.machine,
+      inputs: selection.inputs,
+      selectionResolved: true,
+    };
+    context.state.environmentId = null;
+    saveThreadProvisionContext({
+      replace: false,
+      db: deps.db,
+      threadId: thread.id,
+      context,
+    });
+  }
   const cancellation =
-    environment === null
+    environment === null || discarded
       ? "ready_to_finalize"
       : cancelEnvironmentProvisioningForThreadStopInTransaction(deps, {
           environmentId: environment.id,
@@ -992,7 +1030,10 @@ function requestThreadStopInTransaction(
   return {
     abandonedProvider,
     cancelHostId: null,
-    environmentId: thread.environmentId,
+    ...(discarded && environment !== null
+      ? { discardedEnvironmentId: environment.id }
+      : {}),
+    environmentId: discarded ? null : thread.environmentId,
     finalized: true,
     outcomes: [
       requested,
@@ -1035,6 +1076,15 @@ async function requestThreadStop(
   }
   if (result.abandonedProvider) {
     cancelAbandonedProviderCreations(deps, threadId);
+  }
+  if (result.discardedEnvironmentId !== undefined) {
+    void sweepProviderEnvironment(deps, result.discardedEnvironmentId).catch(
+      (error) =>
+        deps.logger.warn(
+          { environmentId: result.discardedEnvironmentId, error },
+          "Discarding an environment whose create never returned failed",
+        ),
+    );
   }
   if (!result.finalized && result.environmentId && result.cancelHostId) {
     void advanceEnvironmentProvisioning(deps, {
@@ -1251,22 +1301,10 @@ export function interruptActiveThreadsForHost(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: InterruptActiveThreadsForHostArgs,
 ): { threads: InterruptedActiveThreadResult[] } {
-  const activeThreadIds = deps.db
-    .select({ threadId: threads.id })
-    .from(threads)
-    .innerJoin(environments, eq(threads.environmentId, environments.id))
-    .where(
-      and(
-        eq(environments.hostId, args.hostId),
-        inArray(
-          threads.status,
-          args.includeStopping ? ["active", "stopping"] : ["active"],
-        ),
-        isNull(threads.deletedAt),
-      ),
-    )
-    .all()
-    .map((row) => row.threadId);
+  const activeThreadIds = listActiveThreadIdsOnHost(deps.db, {
+    hostId: args.hostId,
+    includeStopping: args.includeStopping,
+  });
   const threadIds = new Set([
     ...activeThreadIds,
     ...listThreadIdsWithTurnRequestsForHost(deps.db, { hostId: args.hostId }),
@@ -1375,26 +1413,9 @@ export async function reconcileDaemonReportedThreads(
 ): Promise<void> {
   const isExcepted = (threadId: string): boolean =>
     args.exceptThreadIds?.has(threadId) === true;
-  const deletedThreads = deps.db
-    .select({
-      id: threads.id,
-      storageDeletedAt: threads.storageDeletedAt,
-    })
-    .from(threads)
-    .innerJoin(environments, eq(threads.environmentId, environments.id))
-    .where(
-      and(
-        eq(environments.hostId, args.hostId),
-        isNotNull(threads.deletedAt),
-        notExists(
-          deps.db
-            .select({ threadId: threadPurges.threadId })
-            .from(threadPurges)
-            .where(eq(threadPurges.threadId, threads.id)),
-        ),
-      ),
-    )
-    .all();
+  const deletedThreads = listDeletedThreadsAwaitingPurgeOnHost(deps.db, {
+    hostId: args.hostId,
+  });
   for (const thread of deletedThreads) {
     if (isExcepted(thread.id)) continue;
     if (thread.storageDeletedAt !== null) {
@@ -1417,33 +1438,18 @@ export async function reconcileDaemonReportedThreads(
   const running = new Set(args.activeThreadIds);
   const eventsPending = new Set(args.undeliveredEventThreadIds);
   const commandsPending = new Set(args.turnCommandThreadIds ?? []);
-  const candidates = deps.db
-    .select({ id: threads.id, status: threads.status })
-    .from(threads)
-    .innerJoin(environments, eq(threads.environmentId, environments.id))
-    .where(
-      and(
-        eq(environments.hostId, args.hostId),
-        isNull(threads.deletedAt),
-        inArray(threads.status, [
-          "active",
-          "starting",
-          "stopping",
-          "idle",
-          "error",
-        ]),
-      ),
-    )
-    .all()
-    .filter(
-      (thread) =>
-        (!isExcepted(thread.id) ||
-          (thread.status === "error" && running.has(thread.id))) &&
-        (running.has(thread.id) ||
-          thread.status === "active" ||
-          thread.status === "starting" ||
-          thread.status === "stopping"),
-    );
+  const candidates = listNonDeletedThreadStatusesOnHost(deps.db, {
+    hostId: args.hostId,
+    statuses: ["active", "starting", "stopping", "idle", "error"],
+  }).filter(
+    (thread) =>
+      (!isExcepted(thread.id) ||
+        (thread.status === "error" && running.has(thread.id))) &&
+      (running.has(thread.id) ||
+        thread.status === "active" ||
+        thread.status === "starting" ||
+        thread.status === "stopping"),
+  );
   const survivingNativeThreadIds = args.sameDaemonInstance
     ? listNativeTerminalThreadIds(
         deps.db,

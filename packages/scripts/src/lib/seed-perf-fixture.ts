@@ -7,6 +7,7 @@ import {
   promptHistoryEntries,
   threadSearchSegments,
   threads,
+  getOwnerUserId,
   type DbConnection,
 } from "@bb/db";
 
@@ -786,6 +787,7 @@ export function seedPerfFixture(
   const sourceRows: (typeof projectSources.$inferInsert)[] = [];
   const environmentRows: EnvironmentInsert[] = [];
   const threadRows: ThreadInsert[] = [];
+  const ownerUserId = getOwnerUserId(db);
   const searchSegmentRows: SearchSegmentInsert[] = [];
   const promptHistoryRows: PromptHistoryInsert[] = [];
 
@@ -933,6 +935,7 @@ export function seedPerfFixture(
       threadRows.push({
         id: threadId,
         projectId: project.id,
+        createdByUserId: ownerUserId,
         environmentId,
         providerId,
         title,

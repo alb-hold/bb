@@ -4,12 +4,20 @@ import {
   getEnvironment,
   getThread,
   threads,
+  updateHost,
+  getOwnerUserId,
 } from "@bb/db";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { HostDaemonRpcCommand } from "@bb/host-daemon-contract";
+import { replaceMachineEnvironment } from "../../src/services/machines/environment-settings.js";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { advanceEnvironmentProvisioning } from "../../src/services/environments/environment-engine.js";
-import { registerHostRpcResponder } from "../helpers/host-rpc.js";
+import {
+  registerHostRpcResponder,
+  type HostRpcHandlerResult,
+} from "../helpers/host-rpc.js";
 import { ApiError } from "../../src/errors.js";
 import { runStartupRecoverySweep } from "../../src/services/system/periodic-sweeps.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
@@ -38,6 +46,7 @@ describe("environment reprovisioning", () => {
       let thrownError: ApiError | null = null;
       try {
         await createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           startedOnBehalfOf: null,
           environment: {
             type: "host",
@@ -108,10 +117,10 @@ describe("environment reprovisioning", () => {
   });
 });
 
-const isAttach = (
+const isHookRun = (
   command: HostDaemonRpcCommand,
-): command is Extract<HostDaemonRpcCommand, { type: "environment.attach" }> =>
-  command.type === "environment.attach";
+): command is Extract<HostDaemonRpcCommand, { type: "environment.hook.run" }> =>
+  command.type === "environment.hook.run";
 
 it("resumes an unresolved RuntimeManager setup without rerunning it and keeps the outcome unknown when the daemon cannot", async () => {
   await withTestHarness(async (harness) => {
@@ -146,20 +155,18 @@ it("resumes an unresolved RuntimeManager setup without rerunning it and keeps th
       sessionId: session.id,
       handle: () => ({
         ok: false as const,
-        errorCode: "command_failed",
+        errorCode: "environment_hook_outcome_unknown",
         errorMessage: "The setup outcome is unknown after interruption",
       }),
     });
     await advanceEnvironmentProvisioning(harness.deps, {
       environmentId: environment.id,
+      setupRunsOnConnectedDaemon: true,
       request: {
         command: {
           type: "environment.attach",
           environmentId: environment.id,
           path: environment.path!,
-          setupScriptTimeoutMs: 1000,
-          setupOperation: { id: "setup-op", resumeOnly: false },
-          contributedEnv: [],
           initiator: null,
         },
       },
@@ -168,8 +175,8 @@ it("resumes an unresolved RuntimeManager setup without rerunning it and keeps th
       .poll(() => getEnvironment(harness.db, environment.id)?.status)
       .toBe("error");
     expect(
-      responder.requests.map(({ command }) => command).filter(isAttach),
-    ).toMatchObject([{ setupOperation: { id, resumeOnly: true } }]);
+      responder.requests.map(({ command }) => command).filter(isHookRun),
+    ).toMatchObject([{ operationId: id, resumeOnly: true }]);
     expect(
       harness.db.select().from(environmentHookOperations).get(),
     ).toMatchObject({ id, startedAt: 1, finishedAt: null });
@@ -207,27 +214,28 @@ it("resumes an unresolved setup on the daemon that still holds it instead of fai
     const responder = registerHostRpcResponder(harness, {
       hostId: host.id,
       sessionId: session.id,
-      handle: () => ({
-        ok: true as const,
-        result: {
-          path: environment.path!,
-          isGitRepo: false,
-          isWorktree: false,
-          branchName: null,
-          defaultBranch: null,
-        },
-      }),
+      handle: (request): HostRpcHandlerResult =>
+        request.command.type === "environment.hook.run"
+          ? { ok: true, result: {} }
+          : {
+              ok: true,
+              result: {
+                path: environment.path!,
+                isGitRepo: false,
+                isWorktree: false,
+                branchName: null,
+                defaultBranch: null,
+              },
+            },
     });
     await advanceEnvironmentProvisioning(harness.deps, {
       environmentId: environment.id,
+      setupRunsOnConnectedDaemon: true,
       request: {
         command: {
           type: "environment.attach",
           environmentId: environment.id,
           path: environment.path!,
-          setupScriptTimeoutMs: 1000,
-          setupOperation: { id: "setup-op", resumeOnly: false },
-          contributedEnv: [],
           initiator: null,
         },
       },
@@ -236,8 +244,8 @@ it("resumes an unresolved setup on the daemon that still holds it instead of fai
       .poll(() => getEnvironment(harness.db, environment.id)?.status)
       .toBe("ready");
     expect(
-      responder.requests.map(({ command }) => command).filter(isAttach),
-    ).toMatchObject([{ setupOperation: { id, resumeOnly: true } }]);
+      responder.requests.map(({ command }) => command).filter(isHookRun),
+    ).toMatchObject([{ operationId: id, resumeOnly: true }]);
     expect(
       harness.db.select().from(environmentHookOperations).get(),
     ).toMatchObject({ id, startedAt: 1, finishedAt: expect.any(Number) });
@@ -268,25 +276,19 @@ it.each([
       const responder = registerHostRpcResponder(harness, {
         hostId: host.id,
         sessionId: session.id,
-        handle: ({ command }) =>
-          command.type === "environment.attach" &&
-          command.setupOperation?.resumeOnly
-            ? {
-                ok: false,
-                errorCode: "command_failed",
-                errorMessage: "The setup outcome is unknown after interruption",
-              }
-            : fail
+        handle: (request): HostRpcHandlerResult =>
+          request.command.type === "environment.hook.run"
+            ? fail
               ? { ok: false, errorCode, errorMessage: "Setup failed" }
-              : {
-                  ok: true,
-                  result: {
-                    path: environment.path!,
-                    isGitRepo: false,
-                    isWorktree: false,
-                    branchName: null,
-                    defaultBranch: null,
-                  },
+              : { ok: true, result: {} }
+            : {
+                ok: true,
+                result: {
+                  path: environment.path!,
+                  isGitRepo: false,
+                  isWorktree: false,
+                  branchName: null,
+                  defaultBranch: null,
                 },
       });
       const request = {
@@ -294,9 +296,6 @@ it.each([
           type: "environment.attach" as const,
           environmentId: environment.id,
           path: environment.path!,
-          setupScriptTimeoutMs: 1000,
-          setupOperation: { id: "setup-op", resumeOnly: false },
-          contributedEnv: [],
           initiator: null,
         },
       };
@@ -325,12 +324,10 @@ it.each([
       await expect
         .poll(() => getEnvironment(harness.db, environment.id)?.status)
         .toBe(retryable ? "ready" : "error");
-      expect(
-        responder.requests
-          .map(({ command }) => command)
-          .filter(isAttach)
-          .map((command) => command.setupOperation?.resumeOnly),
-      ).toEqual([false, !retryable]);
+      const sent = (type: string) =>
+        responder.requests.filter((request) => request.command.type === type);
+      expect(sent("environment.hook.run")).toHaveLength(retryable ? 2 : 1);
+      expect(sent("environment.attach")).toHaveLength(retryable ? 1 : 0);
       if (retryable)
         expect(operation()).toMatchObject({
           finishedAt: expect.any(Number),
@@ -340,3 +337,126 @@ it.each([
     });
   },
 );
+
+it("fails provisioning before setup when saved setup variables cannot be decrypted", async () => {
+  await withTestHarness(async (harness) => {
+    const { host, session } = seedHostSession(harness.deps);
+    updateHost(harness.db, harness.hub, host.id, {
+      machineProviderId: "manual",
+    });
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: host.id,
+    });
+    const environment = seedEnvironment(harness.deps, {
+      hostId: host.id,
+      projectId: project.id,
+      status: "provisioning",
+      environmentProviderId: "git-worktree",
+      environmentProviderInstanceKey: "undecryptable",
+      providerOwnsPath: true,
+    });
+    await replaceMachineEnvironment(harness.db, harness.config.dataDir, {
+      variables: [{ name: "SETUP_VALUE", value: "private-value", note: null }],
+    });
+    await rm(join(harness.config.dataDir, "machine-environment-key"));
+    const responder = registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: () => ({ ok: true, result: {} }),
+    });
+
+    await advanceEnvironmentProvisioning(harness.deps, {
+      environmentId: environment.id,
+      request: {
+        command: {
+          type: "environment.attach",
+          environmentId: environment.id,
+          path: environment.path!,
+          initiator: null,
+        },
+      },
+    });
+
+    await expect
+      .poll(() => getEnvironment(harness.db, environment.id)?.status)
+      .toBe("error");
+    expect(responder.requests).toHaveLength(0);
+    expect(
+      harness.db.select().from(environmentHookOperations).all(),
+    ).toHaveLength(0);
+  });
+});
+
+it("runs setup again when provisioning is asked again after a finished setup", async () => {
+  await withTestHarness(async (harness) => {
+    const { host, session } = seedHostSession(harness.deps);
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: host.id,
+    });
+    const environment = seedEnvironment(harness.deps, {
+      hostId: host.id,
+      projectId: project.id,
+      status: "provisioning",
+      environmentProviderId: "git-worktree",
+      environmentProviderInstanceKey: "second-attach",
+      providerOwnsPath: true,
+    });
+    const id = `environment:${environment.id}:second-attach:setup`;
+    harness.db
+      .insert(environmentHookOperations)
+      .values({
+        id,
+        operationId: id,
+        hostId: host.id,
+        path: environment.path!,
+        kind: "setup",
+        startedAt: 1,
+        finishedAt: 2,
+      })
+      .run();
+    const responder = registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: (request): HostRpcHandlerResult =>
+        request.command.type === "environment.hook.run"
+          ? { ok: true, result: {} }
+          : {
+              ok: true,
+              result: {
+                path: environment.path!,
+                isGitRepo: false,
+                isWorktree: false,
+                branchName: null,
+                defaultBranch: null,
+              },
+            },
+    });
+
+    await advanceEnvironmentProvisioning(harness.deps, {
+      environmentId: environment.id,
+      request: {
+        command: {
+          type: "environment.attach",
+          environmentId: environment.id,
+          path: environment.path!,
+          initiator: null,
+        },
+      },
+    });
+
+    await expect
+      .poll(() => getEnvironment(harness.db, environment.id)?.status)
+      .toBe("ready");
+    expect(responder.requests.map((request) => request.command)).toMatchObject([
+      { type: "environment.hook.run", operationId: id, resumeOnly: false },
+      { type: "environment.attach" },
+    ]);
+    expect(
+      harness.db
+        .select()
+        .from(environmentHookOperations)
+        .where(eq(environmentHookOperations.id, id))
+        .get(),
+    ).toMatchObject({ finishedAt: expect.any(Number), error: null });
+  });
+});

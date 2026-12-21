@@ -56,11 +56,6 @@ export type TerminalSessionCloseReason = z.infer<
   typeof terminalSessionCloseReasonSchema
 >;
 
-interface TerminalOutputLineReader {
-  flush(): string[];
-  push(text: string): string[];
-}
-
 export function getTerminalBase64DecodedByteLength(value: string): number {
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
   return (value.length / 4) * 3 - padding;

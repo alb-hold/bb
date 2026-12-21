@@ -73,6 +73,7 @@ interface RequestThreadProvisionArgs {
   originPluginId: string | null;
   providerInput?: PromptInput[];
   retryOf?: TurnRequestRetryMarker;
+  senderUserId: string | null;
   startedOnBehalfOf: StartedOnBehalfOf | null;
   thread: Thread;
   titleProvided: boolean;
@@ -88,6 +89,7 @@ interface RequestThreadTargetReprovisionArgs {
   originPluginId: string | null;
   retryOf?: TurnRequestRetryMarker;
   senderThreadId: string | null;
+  senderUserId: string | null;
   systemMessageKind?: SystemMessageKind;
   systemMessageSubject?: SystemMessageSubject | null;
   provider: {
@@ -230,7 +232,7 @@ async function startThreadIfEnvironmentReady(
     failThreadProvisioning(deps, {
       thread: args.thread,
       environmentId: args.environment.id,
-      detail: "Environment is ready without a workspace path",
+      detail: "Environment is ready without a folder path",
     });
     return;
   }
@@ -326,6 +328,7 @@ export function requestThreadProvision(
       initiator,
       originPluginId: args.originPluginId,
       senderThreadId,
+      senderUserId: args.senderUserId,
       requestMethod: "thread/start",
       source: "spawn",
       target,
@@ -475,6 +478,7 @@ function appendReprovisionTurnRequest(
             initiator: args.initiator,
             originPluginId: args.originPluginId,
             senderThreadId: args.senderThreadId,
+            senderUserId: args.senderUserId,
             systemMessageKind: args.systemMessageKind,
             systemMessageSubject: args.systemMessageSubject,
             requestMethod: "turn/start",

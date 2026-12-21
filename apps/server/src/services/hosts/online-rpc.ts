@@ -343,6 +343,9 @@ async function callHostOnlineRpcWithRetry(
   });
 
   if (!response.ok) {
+    if (response.errorCode === "provider_process_exited") {
+      reportProviderBridgeExit(deps, args, response.errorMessage);
+    }
     throw new ApiError(502, response.errorCode, response.errorMessage, {
       retryable: false,
       ...(response.refusalKey === undefined
@@ -360,6 +363,29 @@ async function callHostOnlineRpcWithRetry(
   }
 
   return parseHostDaemonRpcResultForCommand(args.command, response.result);
+}
+
+function reportProviderBridgeExit(
+  deps: WorkSessionDeps,
+  args: CallHostOnlineRpcArgs<HostDaemonRpcCommand>,
+  message: string,
+): void {
+  const { command } = args;
+  if (!("bridgeLaunch" in command)) return;
+  const registration =
+    "providerId" in command
+      ? deps.providerRegistry.get(command.providerId)
+      : deps.providerRegistry
+          .list()
+          .find(
+            (candidate) => candidate.pluginId === command.bridgeLaunch.pluginId,
+          );
+  if (registration?.pluginId !== command.bridgeLaunch.pluginId) return;
+  registration.reportBridgeFailure({
+    hostId: args.hostId,
+    operation: command.type,
+    message,
+  });
 }
 
 async function waitForReconnectingDaemon(

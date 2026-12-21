@@ -4,8 +4,10 @@ import { isBeforeLatestThreadEvent } from "./event-pruning-guards.js";
 import {
   advanceLiveEventPruning,
   emptyResolvedItemPruningProbe,
+  RESOLVED_ITEM_PRUNING_KINDS,
 } from "./resolved-item-pruning.js";
 import { pruneRateLimitSnapshotWindow } from "./rate-limit-pruning.js";
+import { pruneProviderEnvValueWindow } from "./provider-env-value-pruning.js";
 import { and, eq, gt, gte, inArray, lt, notInArray, sql, type SQLWrapper } from "drizzle-orm";
 import type { ThreadEventType } from "@bb/domain";
 import type { DbConnection, DbQueryConnection, DbTransaction } from "../connection.js";
@@ -37,13 +39,15 @@ export const THREAD_PRUNING_POLICIES = [
   "usage",
   "turn-diffs",
   "resolved-items",
+  "provider-env-values",
 ] as const;
 export type ThreadPruningPolicy = (typeof THREAD_PRUNING_POLICIES)[number];
 const VERSION_BY_POLICY: Record<ThreadPruningPolicy, number> = {
   "rate-limits": 1,
   usage: 1,
   "turn-diffs": 1,
-  "resolved-items": 1,
+  "resolved-items": 2,
+  "provider-env-values": 1,
 };
 export const PRUNABLE_THREAD_EVENT_TYPES = [
   "provider/rateLimits/updated",
@@ -56,6 +60,9 @@ export const PRUNABLE_THREAD_EVENT_TYPES = [
   "item/reasoning/textDelta",
   "item/backgroundTask/progress",
 ] as const satisfies readonly ThreadEventType[];
+const LIVE_PRUNING_POLICIES = THREAD_PRUNING_POLICIES.filter(
+  (policy) => policy !== "provider-env-values",
+);
 const BATCH_SIZE = 500;
 const LIVE_BATCH_SIZE = 32;
 const CHUNK_SIZE = 16;
@@ -181,7 +188,7 @@ export function getNextThreadPruningPolicy(
             );
           }),
         )
-      : new Set(THREAD_PRUNING_POLICIES);
+      : new Set(LIVE_PRUNING_POLICIES);
   const updated = new Map(rows.map((row) => [row.policy, row.updatedAt]));
   return (
     THREAD_PRUNING_POLICIES.filter(
@@ -451,10 +458,35 @@ function advanceThreadPruningTransaction(
           }
           if (complete || cursor.sequence >= cursor.upperSequence)
             action = "thread-complete";
+        } else if (policy === "provider-env-values") {
+          let complete = false;
+          rewritesConversationOutline = false;
+          while (
+            !complete &&
+            scanned < batchSize &&
+            cursor.sequence < cursor.upperSequence &&
+            (scanned === 0 || withinDeadline())
+          ) {
+            const batch = pruneProviderEnvValueWindow(tx, {
+              threadId,
+              afterSequence: cursor.sequence,
+              throughSequence: cursor.upperSequence,
+              limit: Math.min(CHUNK_SIZE, batchSize - scanned),
+            });
+            scanned += batch.scanned;
+            removed += batch.removed;
+            cursor.sequence = batch.nextSequence;
+            complete = batch.complete;
+          }
+          if (complete || cursor.sequence >= cursor.upperSequence)
+            action = "thread-complete";
         } else if (policy === "resolved-items") {
+          const kind = RESOLVED_ITEM_PRUNING_KINDS[cursor.step];
+          if (kind === undefined)
+            throw new Error("Invalid resolved-item pruning step");
           const batch = advanceLiveEventPruning(tx, {
             threadId,
-            kind: cursor.step === 0 ? "deltas" : "background",
+            kind,
             limit: batchSize,
             deadline,
             now: clock,
@@ -464,7 +496,8 @@ function advanceThreadPruningTransaction(
           removedBytes = batch.removedBytes;
           rewritesConversationOutline = batch.rewritesConversationOutline;
           if (batch.complete) {
-            if (cursor.step === 0) cursor.step = 1;
+            if (cursor.step < RESOLVED_ITEM_PRUNING_KINDS.length - 1)
+              cursor.step += 1;
             else action = "thread-complete";
           }
         } else {
@@ -679,12 +712,13 @@ function advanceThreadPruningWithCollapsedEmptySteps(
         ? target
         : getNextThreadPruningPolicy(db, new Set(), target.threadId);
     if (policy === null) throw new Error("Missing live pruning policy");
-    let result = advanceThreadPruningTransaction(
-      db,
-      policy,
-      threadScope,
-      clock,
-    );
+    const runStep = () =>
+      policy === "provider-env-values"
+        ? withSecureDelete(db, () =>
+            advanceThreadPruningTransaction(db, policy, threadScope, clock),
+          )
+        : advanceThreadPruningTransaction(db, policy, threadScope, clock);
+    let result = runStep();
     for (
       let collapsed = 0;
       collapsed < maxCollapsedEmptySteps &&
@@ -692,9 +726,23 @@ function advanceThreadPruningWithCollapsedEmptySteps(
       result.scanned === 0;
       collapsed += 1
     )
-      result = advanceThreadPruningTransaction(db, policy, threadScope, clock);
+      result = runStep();
     return result;
   });
+}
+
+function withSecureDelete<T>(db: DbConnection, advance: () => T): T {
+  const secureDelete: unknown = db.$client.pragma("secure_delete", {
+    simple: true,
+  });
+  if (typeof secureDelete !== "number")
+    throw new Error("Invalid SQLite secure_delete setting");
+  db.$client.pragma("secure_delete = ON");
+  try {
+    return advance();
+  } finally {
+    db.$client.pragma(`secure_delete = ${secureDelete}`);
+  }
 }
 
 function advanceWithoutBusyWait<T>(db: DbConnection, advance: () => T): T {
@@ -714,7 +762,7 @@ export function deleteThreadScopedPruningCursors(
   threadId: string,
 ): void {
   db.delete(threadPruningCursors)
-    .where(eq(threadPruningCursors.scope, threadId))
+    .where(eq(threadPruningCursors.threadId, threadId))
     .run();
 }
 

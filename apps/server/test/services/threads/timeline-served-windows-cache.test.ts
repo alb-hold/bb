@@ -12,6 +12,7 @@ function served(tag: string): ThreadTimelineResponse {
     activeThinking: null,
     activeWorkflows: [],
     activeBackgroundCommands: [],
+    pendingSteers: [],
     pendingTodos: null,
     goal: null,
     extensionStates: {},

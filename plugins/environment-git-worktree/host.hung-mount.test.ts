@@ -152,6 +152,7 @@ describe.runIf(fuseAvailable)(
           pathKey: "thr_hung",
           path: fixture.path,
           ownedBranch: null,
+          folderBranches: [],
         })
         .finally(() => {
           removeFinishedAt = performance.now();

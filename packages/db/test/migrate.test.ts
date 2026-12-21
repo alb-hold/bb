@@ -12,14 +12,30 @@ import {
   dropThreadParentNotificationsColumn,
   dropThreadStorageDeleteSeqColumn,
   dropTerminalDefaultColorsColumn,
+  dropQueuedMessageDeliveryColumns,
+  dropPluginFailureLabelColumns,
+  dropAccessCredentialsTable,
+  rewindPluginSourceInstalls,
+  dropPluginMarketplaceEnabledColumn,
+  rewindMachineTeardownRecoveryColumns,
+  dropEnvironmentHoldColumns,
+  dropForkHistoryCopyIndex,
+  dropQueuedMessageRecheckAtColumn,
+  dropProjectFolderSchema,
+  dropThreadSearchOrderIndex,
+  rewindThreadFailureKindColumn,
+  rewindHostOwnerThreadColumn,
+  rewindHostMachineKindColumns,
+  rewindThreadPurgeStartedColumn,
+  dropQueuedMessageSourcesAndCompactFirstColumns,
+  dropThreadRunStateTables,
+  dropServerAccessRouteTables,
   dropThreadStatusChangedAtColumn,
   rewindTerminalSessionColumns,
-  dropThreadRunStateTables,
-  dropPluginFailureLabelColumns,
   restoreDiffViewedFilesTable,
   dropQueuedMessageEditHeldUntilColumn,
   rewindQueuedMessageStateMigration,
-  dropQueuedMessageDeliveryColumns,
+  dropUsersSchema,
 } from "./helpers/rewind.js";
 import { defaultAppSettings } from "@bb/domain";
 import {
@@ -40,6 +56,7 @@ import {
   prepareMigratedConnectionTemplate,
 } from "../src/testing.js";
 
+import { getOwnerUserId } from "../src/data/users.js";
 type InsertMigrationParameters = [string, number];
 type DeleteMigrationParameters = [number];
 type DeleteMigrationsParameters = [number, number, number, number];
@@ -378,6 +395,7 @@ function dropRewindAddedTables(db: DbConnection): void {
   dropNewOnboardingExperimentColumn(db);
   dropSteerActiveThreadOnEnterColumn(db);
   dropOnboardingCompletedAtColumn(db);
+  dropThreadSearchOrderIndex(db);
   db.$client.prepare("ALTER TABLE threads DROP COLUMN visibility").run();
   db.$client.exec("DROP INDEX IF EXISTS `threads_origin_plugin_archived_idx`");
   db.$client.prepare("ALTER TABLE threads DROP COLUMN origin_plugin_id").run();
@@ -546,6 +564,12 @@ const eventLargeValuesMigrationPath = resolve(
   "..",
   "drizzle",
   "0031_mysterious_zaran.sql",
+);
+const serverAccessRoutesMigrationPath = resolve(
+  __dirname,
+  "..",
+  "drizzle",
+  "0177_server_access_routes.sql",
 );
 const machineProvidersMigrationPath = resolve(
   __dirname,
@@ -759,6 +783,7 @@ function dropMarketplaceStatsColumn(db: DbConnection): void {
 function rewindEnvironmentProvisioningMigration(db: DbConnection): void {
   dropIdleLifecycleIndexes(db);
   rewindThreadPruningWork(db);
+  rewindPluginSourceInstalls(db);
   dropPluginEnabledFollowsDefaultColumn(db);
   dropQueuedMessageEditHeldUntilColumn(db);
   dropMarketplaceSourceGitSubdirectoryColumn(db);
@@ -769,7 +794,21 @@ function rewindEnvironmentProvisioningMigration(db: DbConnection): void {
   dropThreadStatusChangedAtColumn(db);
   rewindTerminalSessionColumns(db);
   dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
   dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  dropAccessCredentialsTable(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindHostOwnerThreadColumn(db);
+  rewindHostMachineKindColumns(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   db.$client.exec("DROP TRIGGER IF EXISTS threads_lifecycle_owner_insert");
   db.$client.exec("DROP TRIGGER IF EXISTS threads_lifecycle_owner_immutable");
   db.$client.exec("DROP INDEX IF EXISTS threads_lifecycle_owner_idx");
@@ -823,7 +862,22 @@ function dropQueuedMessageAttemptColumns(db: DbConnection): void {
   dropThreadStatusChangedAtColumn(db);
   rewindTerminalSessionColumns(db);
   dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
   dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  rewindPluginSourceInstalls(db);
+  dropAccessCredentialsTable(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindHostOwnerThreadColumn(db);
+  rewindHostMachineKindColumns(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   const columns = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(queued_thread_messages)")
     .all();
@@ -909,7 +963,22 @@ function rewindMachineProvidersMigration(db: DbConnection): void {
   dropThreadStatusChangedAtColumn(db);
   rewindTerminalSessionColumns(db);
   dropThreadRunStateTables(db);
+  dropServerAccessRouteTables(db);
   dropPluginFailureLabelColumns(db);
+  rewindMachineTeardownRecoveryColumns(db);
+  rewindPluginSourceInstalls(db);
+  dropAccessCredentialsTable(db);
+  dropPluginMarketplaceEnabledColumn(db);
+  dropQueuedMessageRecheckAtColumn(db);
+  dropProjectFolderSchema(db);
+  dropForkHistoryCopyIndex(db);
+  dropEnvironmentHoldColumns(db);
+  dropThreadSearchOrderIndex(db);
+  rewindThreadFailureKindColumn(db);
+  rewindHostOwnerThreadColumn(db);
+  rewindHostMachineKindColumns(db);
+  rewindThreadPurgeStartedColumn(db);
+  dropQueuedMessageSourcesAndCompactFirstColumns(db);
   db.$client.exec("DROP TABLE IF EXISTS ui_preference_defaults");
   const queuedDispatchOrigin = db.$client
     .prepare<[], TableInfoRow>("PRAGMA table_info(queued_thread_messages)")
@@ -1620,6 +1689,7 @@ describe("migrate", () => {
         },
       });
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
@@ -1905,6 +1975,7 @@ describe("migrate", () => {
         steerActiveThreadOnEnter: true,
         terminalCopyOnSelect: true,
         confirmThreadArchive: true,
+        confirmDesktopQuit: true,
         showDiagnosticEvents: true,
         keepHistoryAfterContextClear: false,
         summarizeShellCommands: true,
@@ -1913,7 +1984,8 @@ describe("migrate", () => {
         defaultProviderId: null,
         providerCompletedTurnDisplay: {},
         machineServerUrl: null,
-        defaultMachineAccess: null,
+        serverAccessOrder: [],
+        localNetworkEnabled: false,
         machineGitCredentialsEnabled: true,
         streamerMode: false,
         allowFastServiceTier: true,
@@ -2396,20 +2468,24 @@ describe("migrate", () => {
         },
       });
       const source = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
       const sideChat = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         originKind: "fork",
         sourceThreadId: source.id,
       });
       const orphanSideChat = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
       const pluginFork = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         originKind: "fork",
@@ -2475,16 +2551,19 @@ describe("migrate", () => {
         },
       });
       const sourceWithHistory = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         status: "idle",
       });
       const sourceWithoutHistory = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         status: "idle",
       });
       const sideChatWithHistory = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         originKind: "fork",
         projectId: project.id,
         providerId: "codex",
@@ -2492,6 +2571,7 @@ describe("migrate", () => {
         status: "idle",
       });
       const sideChatWithoutHistory = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         originKind: "fork",
         projectId: project.id,
         providerId: "codex",
@@ -2504,11 +2584,13 @@ describe("migrate", () => {
         )
         .run(sideChatWithHistory.id, sideChatWithoutHistory.id);
       const regularThread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         status: "idle",
       });
       const workspaceWriteQueue = createQueuedThreadMessage(db, noopNotifier, {
+        senderUserId: null,
         threadId: regularThread.id,
         content: [
           { type: "text", text: "legacy workspace write", mentions: [] },
@@ -2523,6 +2605,7 @@ describe("migrate", () => {
         systemNotice: null,
       });
       const inheritedQueue = createQueuedThreadMessage(db, noopNotifier, {
+        senderUserId: null,
         threadId: sideChatWithHistory.id,
         content: [{ type: "text", text: "legacy side chat", mentions: [] }],
         model: "gpt-5",
@@ -2535,6 +2618,7 @@ describe("migrate", () => {
         systemNotice: null,
       });
       const fallbackQueue = createQueuedThreadMessage(db, noopNotifier, {
+        senderUserId: null,
         threadId: sideChatWithoutHistory.id,
         content: [{ type: "text", text: "legacy fallback", mentions: [] }],
         model: "gpt-5",
@@ -2708,13 +2792,29 @@ describe("migrate", () => {
         },
       });
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
       dropThreadStatusChangedAtColumn(db);
       rewindTerminalSessionColumns(db);
       dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
       dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      rewindPluginSourceInstalls(db);
+      dropAccessCredentialsTable(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindHostOwnerThreadColumn(db);
+      rewindHostMachineKindColumns(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
       restoreDiffViewedFilesTable(db);
       db.$client
         .prepare<[number, string]>(
@@ -2746,6 +2846,7 @@ describe("migrate", () => {
 
     try {
       migrate(db);
+      dropUsersSchema(db);
       replaceAppliedMigrationHash({
         db,
         createdAt: threadSearchMigrationWhen,
@@ -2789,6 +2890,7 @@ describe("migrate", () => {
 
     try {
       migrate(db);
+      dropUsersSchema(db);
       restoreWideExperimentsTable(db);
       db.$client.exec(`
         INSERT INTO projects (id, name, created_at, updated_at)
@@ -3051,6 +3153,7 @@ describe("migrate", () => {
 
     try {
       migrate(db);
+      dropUsersSchema(db);
       db.$client
         .prepare("DROP INDEX IF EXISTS `threads_source_origin_idx`")
         .run();
@@ -3554,7 +3657,22 @@ describe("migrate", () => {
       dropThreadStatusChangedAtColumn(db);
       rewindTerminalSessionColumns(db);
       dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
       dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      rewindPluginSourceInstalls(db);
+      dropAccessCredentialsTable(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindHostOwnerThreadColumn(db);
+      rewindHostMachineKindColumns(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
       db.$client.prepare("DROP INDEX projects_deleted_idx").run();
       db.$client.prepare("ALTER TABLE projects DROP COLUMN deleted_at").run();
       db.$client.prepare("ALTER TABLE events ADD producer_event_id text").run();
@@ -3973,7 +4091,22 @@ describe("migrate", () => {
         .run(projectSourcesDefaultIndexMigrationWhen);
       rewindTerminalSessionColumns(db);
       dropThreadRunStateTables(db);
+      dropServerAccessRouteTables(db);
       dropPluginFailureLabelColumns(db);
+      rewindMachineTeardownRecoveryColumns(db);
+      rewindPluginSourceInstalls(db);
+      dropAccessCredentialsTable(db);
+      dropPluginMarketplaceEnabledColumn(db);
+      dropQueuedMessageRecheckAtColumn(db);
+      dropProjectFolderSchema(db);
+      dropForkHistoryCopyIndex(db);
+      dropEnvironmentHoldColumns(db);
+      dropThreadSearchOrderIndex(db);
+      rewindThreadFailureKindColumn(db);
+      rewindHostOwnerThreadColumn(db);
+      rewindHostMachineKindColumns(db);
+      rewindThreadPurgeStartedColumn(db);
+      dropQueuedMessageSourcesAndCompactFirstColumns(db);
 
       expect(() => migrate(db)).not.toThrow();
       expect(
@@ -4558,10 +4691,12 @@ describe("migrate", () => {
         },
       });
       const live = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
       const archived = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
@@ -4620,6 +4755,7 @@ describe("migrate", () => {
     const db = createConnection(":memory:");
     try {
       migrate(db);
+      rewindPluginSourceInstalls(db);
       db.$client.exec(`
         INSERT INTO plugins (id, source, root_dir, version, enabled, installed_at, updated_at, provenance, source_kind, source_builtin_name, removed_at)
         VALUES
@@ -4806,16 +4942,19 @@ describe("migrate", () => {
         },
       });
       const originKindSideChat = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         originKind: "fork",
       });
       restoreLegacyThreadOriginColumn(db);
       const legacyOriginSideChat = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
       const fork = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
         originKind: "fork",
@@ -4874,6 +5013,7 @@ describe("migrate", () => {
         },
       });
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
@@ -5379,6 +5519,69 @@ describe("machine providers migration", () => {
       ).toEqual([
         { id: "direct", providerId: null, type: "persistent" },
         { id: "legacy", providerId: "connect", type: "persistent" },
+      ]);
+    } finally {
+      closeConnection(db);
+    }
+  });
+});
+
+describe("server access routes migration", () => {
+  it("copies each host's grant into the grants table and the default access choice into the route order, keeping the old values", () => {
+    const db = createConnection(":memory:");
+    try {
+      db.$client.exec(`
+        CREATE TABLE hosts (
+          id text PRIMARY KEY NOT NULL,
+          server_access_provider_id text,
+          server_access_grant_id text,
+          updated_at integer NOT NULL
+        );
+        CREATE TABLE host_daemon_sessions (id text PRIMARY KEY NOT NULL);
+        CREATE TABLE app_settings_values (
+          key text PRIMARY KEY NOT NULL,
+          value text NOT NULL,
+          updated_at integer NOT NULL
+        );
+        INSERT INTO hosts VALUES
+          ('relayed', 'connect', 'grant-1', 10),
+          ('interrupted', 'connect', NULL, 20),
+          ('local', NULL, NULL, 30);
+        INSERT INTO app_settings_values VALUES
+          ('defaultMachineAccess', '"direct"', 40);
+      `);
+
+      runMigrationFile({ db, migrationPath: serverAccessRoutesMigrationPath });
+
+      expect(
+        db.$client
+          .prepare<
+            [],
+            { hostId: string; providerId: string; grantId: string | null }
+          >(
+            "SELECT host_id AS hostId, provider_id AS providerId, grant_id AS grantId FROM host_server_access_grants ORDER BY host_id",
+          )
+          .all(),
+      ).toEqual([
+        { hostId: "interrupted", providerId: "connect", grantId: null },
+        { hostId: "relayed", providerId: "connect", grantId: "grant-1" },
+      ]);
+      expect(
+        db.$client
+          .prepare<[], { grantId: string | null }>(
+            "SELECT server_access_grant_id AS grantId FROM hosts WHERE id = 'relayed'",
+          )
+          .get(),
+      ).toEqual({ grantId: "grant-1" });
+      expect(
+        db.$client
+          .prepare<[], { key: string; value: string }>(
+            "SELECT key, value FROM app_settings_values ORDER BY key",
+          )
+          .all(),
+      ).toEqual([
+        { key: "defaultMachineAccess", value: '"direct"' },
+        { key: "serverAccessOrder", value: '["direct"]' },
       ]);
     } finally {
       closeConnection(db);

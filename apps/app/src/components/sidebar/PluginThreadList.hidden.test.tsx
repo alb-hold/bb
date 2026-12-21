@@ -16,7 +16,7 @@ import {
   SidebarThreadListHarness,
   stubPluginRpcFetch,
 } from "@/test/fixtures/sidebar-thread-list";
-import { PluginThreadList } from "./PluginThreadList";
+import { SidebarThreadListContent } from "./PluginThreadList";
 
 const replacement = await loadPluginThreadListReplacement({
   withNotifications: false,
@@ -73,7 +73,10 @@ it("a hidden plugin thread list mounts no rows and subscribes no thread ids (tes
         requestRename={() => {}}
       />
       <ThreadActionSurfaceVisibility visible={false}>
-        <PluginThreadList replacement={replacement} onNavigate={() => {}} />
+        <SidebarThreadListContent
+          replacement={replacement}
+          onNavigate={() => {}}
+        />
       </ThreadActionSurfaceVisibility>
     </SidebarThreadListHarness>,
   );

@@ -86,6 +86,7 @@ import {
   withGitRefMutationLock,
   withWorktreeMetadataLock,
 } from "bb-environment-provider-host/locks";
+import { resolveRetainedRoot, resolveTrashRoot } from "./paths.js";
 import {
   createProvisionCancelledError,
   emitCwd,
@@ -105,17 +106,18 @@ import type { ResolvedWorktreeBaseBranch } from "./base-branch.js";
 
 export type BranchMode = "reset" | "reuse-existing";
 
-interface CreateWorktreeArgs {
+export interface CreateWorktreeArgs {
   sourcePath: string;
   targetPath: string;
   completionPath: string;
   ownWorktreesRoot: string;
-  retainedRoot: string;
-  trashRoot: string;
-  branchName: string;
+  retainedRoot?: string | undefined;
+  trashRoot?: string | undefined;
+  branchName: string | null;
   previousAttempt?: PreviousAttemptRequest | undefined;
   baseBranch: ResolvedWorktreeBaseBranch | null;
   branchMode: BranchMode;
+  role?: "workspace" | "folder" | undefined;
   onProgress?: ProgressCallback | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -150,6 +152,8 @@ async function liveRemovalChild(
       return child;
   return null;
 }
+
+const DETACHED_COMPLETION = "HEAD";
 
 interface RemoveWorktreeArgs {
   path: string;
@@ -306,7 +310,7 @@ function classifyConcurrentRemoteRefUpdateError(
   return null;
 }
 
-function isFetchFailureWithFallback(error: unknown): boolean {
+export function isFetchFailureWithFallback(error: unknown): boolean {
   return (
     error instanceof WorkspaceError &&
     (error.code === "git_command_failed" ||
@@ -329,7 +333,7 @@ async function readShortCommit(
 
 async function ensureExistingWorkspaceMatches(
   targetPath: string,
-  branchName: string,
+  branchName: string | null,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
   try {
@@ -341,7 +345,7 @@ async function ensureExistingWorkspaceMatches(
   try {
     const currentBranch = await getCurrentBranch(targetPath);
     throwIfProvisionAborted(signal);
-    return currentBranch === branchName;
+    return branchName === null || currentBranch === branchName;
   } catch (error) {
     if (signal?.aborted) throw error;
     return false;
@@ -405,7 +409,7 @@ async function waitForProvisionRetry(
   }
 }
 
-async function resolveRemoteBaseBranch(
+export async function resolveRemoteBaseBranch(
   sourcePath: string,
   baseBranch: string,
   signal: AbortSignal | undefined,
@@ -674,15 +678,47 @@ async function readCompletedBranch(
   }
 }
 
+export async function readNamedWorktreeBranch(
+  completionPath: string,
+): Promise<string | null> {
+  const completed = await readCompletedBranch(completionPath);
+  return completed === DETACHED_COMPLETION ? null : completed;
+}
+
+async function refreshWorktreeIndex(
+  worktreePath: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  try {
+    await runGit(["update-index", "-q", "--refresh", "--force-write-index"], {
+      cwd: worktreePath,
+      allowFailure: true,
+      ...signalOptions(signal),
+    });
+  } catch (error) {
+    if (signal?.aborted) throw createProvisionCancelledError(error);
+  }
+}
+
 async function finishWorktreeSetup(
   args: CreateWorktreeArgs,
   createdBy?: CreatedBy,
 ): Promise<void> {
-  emitCwd({
-    onProgress: args.onProgress,
-    keySuffix: "target",
-    cwd: args.targetPath,
-  });
+  await refreshWorktreeIndex(args.targetPath, args.signal);
+  if (args.role !== "folder") {
+    emitCwd({
+      onProgress: args.onProgress,
+      keySuffix: "target",
+      cwd: args.targetPath,
+    });
+  } else {
+    emitStep({
+      onProgress: args.onProgress,
+      key: "folder-worktree-path",
+      text: `Worktree at ${args.targetPath}`,
+      status: "completed",
+    });
+  }
   await copyIncludedFiles({
     sourcePath: args.sourcePath,
     targetPath: args.targetPath,
@@ -690,7 +726,11 @@ async function finishWorktreeSetup(
     onProgress: args.onProgress,
     signal: args.signal,
   });
-  await fs.writeFile(args.completionPath, `${args.branchName}\n`, "utf8");
+  await fs.writeFile(
+    args.completionPath,
+    `${args.branchName ?? DETACHED_COMPLETION}\n`,
+    "utf8",
+  );
 }
 
 async function readCreatedBy(
@@ -712,25 +752,26 @@ async function removeCreateTarget(
   retention: RetentionState = { retained: null },
   createdBy?: CreatedBy,
 ): Promise<RemoveWorktreeResult> {
+  const dataDir = path.dirname(args.ownWorktreesRoot);
   return await removeWorktree({
     path: args.targetPath,
     rootPath: args.ownWorktreesRoot,
     completionPath: args.completionPath,
     createdBy,
-    branchName: args.branchName,
-    retainedRoot: args.retainedRoot,
-    trashRoot: args.trashRoot,
+    branchName: args.branchName ?? undefined,
+    retainedRoot: args.retainedRoot ?? resolveRetainedRoot(dataDir),
+    trashRoot: args.trashRoot ?? resolveTrashRoot(dataDir),
     retention,
     ...(args.signal !== undefined ? { signal: args.signal } : {}),
   });
 }
 
-async function abandonCreateTarget(
+export async function abandonCreateTarget(
   args: CreateWorktreeArgs,
   ownsBranch: boolean,
 ): Promise<void> {
   await removeCreateTarget(args);
-  if (!ownsBranch) return;
+  if (!ownsBranch || args.branchName === null) return;
   try {
     await deleteOwnedBranch({
       repositoryPath: args.sourcePath,
@@ -760,9 +801,13 @@ async function refuseExistingCreateTarget(
     }
     throw error;
   }
+  const targetDescription =
+    args.branchName === null
+      ? "a completed workspace that this create can reuse"
+      : `a workspace on branch ${args.branchName} that this create can reuse`;
   throw new WorkspaceError(
     "target_exists_preserved",
-    `${args.targetPath} already exists and is not a workspace on branch ${args.branchName} that this create can reuse, so it was left alone. bb does not replace an existing workspace; finish or remove it yourself, then retry.`,
+    `${args.targetPath} already exists and is not ${targetDescription}, so it was left alone. bb does not replace an existing workspace; finish or remove it yourself, then retry.`,
   );
 }
 
@@ -810,19 +855,31 @@ export async function createWorktree(
   args: CreateWorktreeArgs,
 ): Promise<{ path: string; ownsBranch: boolean }> {
   throwIfProvisionAborted(args.signal);
-  const existingWorkspaceMatches = await ensureExistingWorkspaceMatches(
-    args.targetPath,
-    args.branchName,
-    args.signal,
-  );
-  if (existingWorkspaceMatches) {
+  const branchName = args.branchName;
+  if (branchName === null) {
+    if (
+      (await ensureExistingWorkspaceMatches(
+        args.targetPath,
+        null,
+        args.signal,
+      )) &&
+      (await readCompletedBranch(args.completionPath)) !== null
+    )
+      return { path: args.targetPath, ownsBranch: false };
+  } else if (
+    await ensureExistingWorkspaceMatches(
+      args.targetPath,
+      branchName,
+      args.signal,
+    )
+  ) {
     const existing = {
       path: args.targetPath,
       ownsBranch:
         args.branchMode === "reset" ||
-        (await isKeptOwnedBranch(args.sourcePath, args.branchName)),
+        (await isKeptOwnedBranch(args.sourcePath, branchName)),
     };
-    if ((await readCompletedBranch(args.completionPath)) === args.branchName) {
+    if ((await readCompletedBranch(args.completionPath)) === branchName) {
       return existing;
     }
     try {
@@ -855,26 +912,28 @@ export async function createWorktree(
   }
 
   throwIfProvisionAborted(args.signal);
-  await refuseAbandonedAttemptWorktree({
-    sourcePath: args.sourcePath,
-    ownWorktreesRoot: args.ownWorktreesRoot,
-    branchName: args.branchName,
-  });
+  if (branchName !== null) {
+    await refuseAbandonedAttemptWorktree({
+      sourcePath: args.sourcePath,
+      ownWorktreesRoot: args.ownWorktreesRoot,
+      branchName,
+    });
+  }
 
   throwIfProvisionAborted(args.signal);
   const reuseExistingBranch =
+    branchName !== null &&
     args.branchMode === "reuse-existing" &&
-    (await hasRef(args.sourcePath, `refs/heads/${args.branchName}`));
+    (await hasRef(args.sourcePath, `refs/heads/${branchName}`));
   const ownsBranch =
-    !reuseExistingBranch ||
-    (await isKeptOwnedBranch(args.sourcePath, args.branchName));
+    branchName !== null &&
+    (!reuseExistingBranch ||
+      (await isKeptOwnedBranch(args.sourcePath, branchName)));
   const remoteTrackingBranch =
-    args.branchMode === "reuse-existing" && !reuseExistingBranch
-      ? await findRemoteTrackingBranch(
-          args.sourcePath,
-          args.branchName,
-          args.signal,
-        )
+    branchName !== null &&
+    args.branchMode === "reuse-existing" &&
+    !reuseExistingBranch
+      ? await findRemoteTrackingBranch(args.sourcePath, branchName, args.signal)
       : null;
 
   let gitArgs: string[];
@@ -886,23 +945,23 @@ export async function createWorktree(
       signal: args.signal,
     });
   }
-  if (reuseExistingBranch) {
-    gitArgs = ["worktree", "add", args.targetPath, args.branchName];
-  } else if (pinned !== null) {
+  if (reuseExistingBranch && branchName !== null) {
+    gitArgs = ["worktree", "add", args.targetPath, branchName];
+  } else if (pinned !== null && branchName !== null) {
     throwIfProvisionAborted(args.signal);
     await createBranchAtPinnedTip({
       sourcePath: args.sourcePath,
       pinned,
-      newBranch: args.branchName,
+      newBranch: branchName,
     });
-    gitArgs = ["worktree", "add", args.targetPath, args.branchName];
-  } else if (remoteTrackingBranch !== null) {
+    gitArgs = ["worktree", "add", args.targetPath, branchName];
+  } else if (remoteTrackingBranch !== null && branchName !== null) {
     gitArgs = [
       "worktree",
       "add",
       "--track",
       "-b",
-      args.branchName,
+      branchName,
       args.targetPath,
       remoteTrackingBranch,
     ];
@@ -914,10 +973,13 @@ export async function createWorktree(
         "No earlier attempt of this thread left a branch or a workspace folder, so this attempt starts from the base branch; nothing from an earlier attempt could be lost.",
       );
     }
-    if (await hasRef(args.sourcePath, `refs/heads/${args.branchName}`)) {
+    if (
+      branchName !== null &&
+      (await hasRef(args.sourcePath, `refs/heads/${branchName}`))
+    ) {
       throw new WorkspaceError(
         "branch_exists_preserved",
-        `Branch ${args.branchName} already exists, so it was not reset to the base branch and its work is kept. Remove or rename that branch yourself, or retry so the create continues on its own attempt branch.`,
+        `Branch ${branchName} already exists, so it was not reset to the base branch and its work is kept. Remove or rename that branch yourself, or retry so the create continues on its own attempt branch.`,
       );
     }
     const resolvedBaseBranch = args.baseBranch;
@@ -937,15 +999,18 @@ export async function createWorktree(
       onProgress: args.onProgress,
       signal: args.signal,
     });
-    gitArgs = [
-      "worktree",
-      "add",
-      "--no-track",
-      "-b",
-      args.branchName,
-      args.targetPath,
-      baseBranch,
-    ];
+    gitArgs =
+      branchName === null
+        ? ["worktree", "add", "--detach", args.targetPath, baseBranch]
+        : [
+            "worktree",
+            "add",
+            "--no-track",
+            "-b",
+            branchName,
+            args.targetPath,
+            baseBranch,
+          ];
   }
 
   const worktreeStartedAt = Date.now();
@@ -975,30 +1040,30 @@ export async function createWorktree(
       metadata: { durationMs: Date.now() - worktreeStartedAt },
     });
     worktreeCreated = true;
-    if (pinned !== null) {
+    if (pinned !== null && branchName !== null) {
       emitOutput(
         args.onProgress,
         "worktree-continuity",
         await describeContinuity({
           sourcePath: args.sourcePath,
           pinned,
-          newBranch: args.branchName,
+          newBranch: branchName,
         }),
       );
     }
     createdBy = await readCreatedBy(args);
     await finishWorktreeSetup(args, createdBy);
-    if (ownsBranch)
-      await markKeptOwnedBranch(args.branchName, {
+    if (ownsBranch && branchName !== null)
+      await markKeptOwnedBranch(branchName, {
         cwd: args.sourcePath,
         ...signalOptions(args.signal),
       });
     return { path: args.targetPath, ownsBranch };
   } catch (error) {
-    if (!worktreeCreated && pinned !== null) {
+    if (!worktreeCreated && pinned !== null && branchName !== null) {
       await deleteCreatedBranch({
         sourcePath: args.sourcePath,
-        newBranch: args.branchName,
+        newBranch: branchName,
         sha: pinned.sha,
       });
     }
@@ -1159,6 +1224,54 @@ function keptTreeRemovalReasons(
           `the removal process ${removal.killed.pid} was killed during ${shown(removal.killed.entry)}; a partly removed entry may remain at ${path.join(shown(path.dirname(removal.killed.entry)), ".bb-removing-*")}`,
         ]),
   ];
+}
+
+export async function nameWorktreeBranch(args: {
+  sourcePath: string;
+  path: string;
+  completionPath: string;
+  ownWorktreesRoot: string;
+  branchName: string;
+  onProgress?: ProgressCallback | undefined;
+  signal?: AbortSignal | undefined;
+}): Promise<void> {
+  if ((await getCurrentBranch(args.path)) === args.branchName) return;
+  await refuseAbandonedAttemptWorktree({
+    sourcePath: args.sourcePath,
+    ownWorktreesRoot: args.ownWorktreesRoot,
+    branchName: args.branchName,
+  });
+  if (await hasRef(args.sourcePath, `refs/heads/${args.branchName}`)) {
+    throw new WorkspaceError(
+      "branch_exists_preserved",
+      `Branch ${args.branchName} already exists, so it was not reset to this worktree and its work is kept. Remove or rename that branch yourself, then retry.`,
+    );
+  }
+  const startedAt = Date.now();
+  await withGitRefMutationLock(
+    await getGitCommonDir(args.path),
+    async () => {
+      const result = await runGit(["switch", "-c", args.branchName], {
+        cwd: args.path,
+        ...signalOptions(args.signal),
+      });
+      emitGitOutput(args.onProgress, "git-branch", result);
+    },
+    signalOptions(args.signal),
+  );
+  await markKeptOwnedBranch(args.branchName, {
+    cwd: args.sourcePath,
+    ...signalOptions(args.signal),
+  });
+  emitStep({
+    onProgress: args.onProgress,
+    key: "git-branch-completed",
+    text: `Created branch ${args.branchName}`,
+    status: "completed",
+    startedAt,
+    metadata: { durationMs: Date.now() - startedAt },
+  });
+  await fs.writeFile(args.completionPath, `${args.branchName}\n`, "utf8");
 }
 
 async function removeDirectoryIfEmpty(pathToRemove: string): Promise<void> {

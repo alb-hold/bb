@@ -6,6 +6,8 @@ import {
   type HelpCommandGroup,
 } from "../../help-groups.js";
 import { registerActionsCommands } from "./actions.js";
+import { registerBackgroundTaskCommands } from "./background-tasks.js";
+import { registerThreadEnvironmentCommands } from "./environments.js";
 import { registerCountCommand } from "./count.js";
 import { registerInteractionCommands } from "./interactions.js";
 import { registerListCommand } from "./list.js";
@@ -15,6 +17,7 @@ import { registerOrganizationCommands } from "./organization.js";
 import { registerShowCommand } from "./show.js";
 import { registerSpawnCommand } from "./spawn.js";
 import { registerForkCommand } from "./fork.js";
+import { registerTransferCommands } from "./transfer.js";
 import { registerWaitCommand } from "./wait.js";
 import { registerNativeCommands } from "./native.js";
 import { registerRowStateCommands } from "./row-state.js";
@@ -99,6 +102,7 @@ export function registerThreadCommands(
   registerListCommand(thread, getUrl);
   registerCountCommand(thread, getUrl);
   registerContextCommand(thread, getUrl);
+  registerTransferCommands(thread, getUrl);
   registerSessionStateCommands(thread, getUrl);
   registerShowCommand(thread, getUrl);
   registerOpenCommand(thread, getUrl);
@@ -108,4 +112,6 @@ export function registerThreadCommands(
   registerInteractionCommands(thread, getUrl);
   registerNativeCommands(thread, getUrl);
   registerRowStateCommands(thread, getUrl);
+  registerBackgroundTaskCommands(thread, getUrl);
+  registerThreadEnvironmentCommands(thread, getUrl);
 }

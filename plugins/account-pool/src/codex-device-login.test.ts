@@ -101,6 +101,7 @@ function summary(account: CodexDeviceAccount): AccountSummary {
     heldUntil: null,
     error: null,
     inFlight: 0,
+    active: false,
     status: "ready",
     signInExpired: false,
     organizationUuid: null,

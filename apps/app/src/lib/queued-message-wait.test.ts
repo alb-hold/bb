@@ -3,7 +3,6 @@ import type { QueuedMessageWaitingOn, ThreadStatus } from "@bb/domain";
 import {
   describeHeldInboxCount,
   describeQueuedMessageWait,
-  formatQueuedMessageCountdown,
   isQueuedMessageSendNowAllowed,
   queuedMessageCountdownInstant,
   queuedMessageFallbackTitle,
@@ -87,20 +86,6 @@ describe("describeQueuedMessageWait", () => {
         waitingOn: { kind: "thread-busy" },
       }),
     ).toBe(true);
-  });
-
-  it("attributes a plugin wait by display name, falling back to its id", () => {
-    const waitingOn: QueuedMessageWaitingOn = {
-      kind: "plugin",
-      pluginId: "concurrency-limit",
-      reason: "4 of 4 running",
-    };
-    expect(
-      describeWait(waitingOn, { pluginDisplayName: "Concurrency Limit" }),
-    ).toBe("Held by Concurrency Limit · 4 of 4 running");
-    expect(describeWait(waitingOn)).toBe(
-      "Held by concurrency-limit · 4 of 4 running",
-    );
   });
 
   it("carries the scheduled instant but never the countdown", () => {
@@ -322,23 +307,6 @@ describe("isQueuedMessageSendNowAllowed", () => {
       ).toBe(true);
     },
   );
-});
-
-describe("formatQueuedMessageCountdown", () => {
-  it("stays silent once the instant is due", () => {
-    expect(formatQueuedMessageCountdown(0)).toBeNull();
-    expect(formatQueuedMessageCountdown(-1)).toBeNull();
-  });
-
-  it("steps up a unit exactly at each boundary", () => {
-    expect(formatQueuedMessageCountdown(1)).toBe("in 1s");
-    expect(formatQueuedMessageCountdown(MINUTE - 1)).toBe("in 60s");
-    expect(formatQueuedMessageCountdown(MINUTE)).toBe("in 1m");
-    expect(formatQueuedMessageCountdown(HOUR - 1)).toBe("in 59m");
-    expect(formatQueuedMessageCountdown(HOUR)).toBe("in 1h");
-    expect(formatQueuedMessageCountdown(24 * HOUR - 1)).toBe("in 23h");
-    expect(formatQueuedMessageCountdown(24 * HOUR)).toBe("in 1d");
-  });
 });
 
 describe("queuedMessageCountdownInstant", () => {

@@ -9,10 +9,12 @@ import {
   createConnection,
   closeSession,
   createTerminalSession,
+  environments,
   getAppSettings,
   getRetainedTerminalOutput,
   getThread,
   getTerminalSession,
+  linkThreadEnvironment,
   listTerminalSessions,
   createNativeTerminalThread,
   setNativeTerminalThreadTerminal,
@@ -23,9 +25,11 @@ import {
 } from "@bb/db";
 import {
   TERMINAL_DATA_MAX_BYTES,
+  threadEnvironmentHolder,
   type EnvironmentStatus,
   type TerminalSessionCloseReason,
 } from "@bb/domain";
+import { eq } from "drizzle-orm";
 import {
   hostDaemonOnlineRpcResponseMessageSchema,
   hostDaemonServerWsMessageSchema,
@@ -518,6 +522,7 @@ describe("public terminal routes", () => {
           value: "terminal-secret",
           source: { core: "machine-git" },
           reason: "Server gh login",
+          recordValue: false,
         },
       ]);
     try {
@@ -1657,7 +1662,12 @@ describe("public terminal routes", () => {
       sinceSeq: 0,
       terminalId: stored.id,
     });
-    const attachMessage = await waitForDaemonMessage(fixture.socket);
+    expect(await waitForDaemonMessage(fixture.socket, 0)).toEqual({
+      type: "terminal.stream",
+      terminalId: stored.id,
+      enabled: true,
+    });
+    const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
     expect(attachMessage).toMatchObject({
       type: "terminal.attach",
       terminalId: stored.id,
@@ -1707,7 +1717,7 @@ describe("public terminal routes", () => {
         dataBase64: Buffer.from("pwd\n").toString("base64"),
       },
     });
-    const inputMessage = await waitForDaemonMessage(fixture.socket, 1);
+    const inputMessage = await waitForDaemonMessage(fixture.socket, 2);
     expect(inputMessage).toMatchObject({
       type: "terminal.input",
       terminalId: stored.id,
@@ -1825,6 +1835,128 @@ describe("public terminal routes", () => {
         reason: "never_attached",
         environmentStatus: null,
       },
+    });
+  });
+
+  it("opens a server thread's terminal in its one worktree unasked, and with several only in the one named", async () => {
+    const fixture = await createTerminalRouteFixture();
+    harnesses.push(fixture.harness);
+    const { harness } = fixture;
+    const serverThread = seedThread(harness.deps, {
+      environmentId: null,
+      projectId: fixture.environment.projectId,
+      status: "idle",
+    });
+    const make = (path: string, createdAt: number) => {
+      const environment = seedEnvironment(harness.deps, {
+        hostId: fixture.host.id,
+        path,
+        projectId: fixture.environment.projectId,
+        status: "ready",
+      });
+      harness.db
+        .update(environments)
+        .set({ heldBy: threadEnvironmentHolder(serverThread.id), createdAt })
+        .where(eq(environments.id, environment.id))
+        .run();
+      linkThreadEnvironment(harness.db, {
+        threadId: serverThread.id,
+        environmentId: environment.id,
+        origin: "made",
+      });
+      return environment;
+    };
+    const older = make("/tmp/terminal-work-older", 1_000);
+
+    const open = async (
+      target: Record<string, string>,
+      messageIndex: number,
+    ) => {
+      const responsePromise = harness.app.request("/api/v1/terminals", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cols: 100, rows: 30, target }),
+      });
+      const openMessage = await waitForDaemonMessage(
+        fixture.socket,
+        messageIndex,
+      );
+      if (openMessage.type !== "terminal.open") {
+        throw new Error(`Expected terminal.open, received ${openMessage.type}`);
+      }
+      acknowledgeTerminalOpen(fixture, openMessage);
+      const response = await responsePromise;
+      expect(response.status).toBe(201);
+      return {
+        openMessage,
+        session: terminalSessionSchema.parse(await readJson(response)),
+      };
+    };
+
+    const onlyOne = await open(
+      { kind: "thread", threadId: serverThread.id },
+      0,
+    );
+    expect(onlyOne.openMessage).toMatchObject({
+      threadId: serverThread.id,
+      target: { kind: "workspace", environmentId: older.id },
+    });
+    expect(onlyOne.session).toMatchObject({
+      threadId: serverThread.id,
+      environmentId: older.id,
+    });
+
+    const newer = make("/tmp/terminal-work-newer", 2_000);
+    const unnamed = await harness.app.request("/api/v1/terminals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        cols: 100,
+        rows: 30,
+        target: { kind: "thread", threadId: serverThread.id },
+      }),
+    });
+    expect(unnamed.status).toBe(400);
+    const unnamedError = apiErrorSchema.parse(await readJson(unnamed));
+    expect(unnamedError.code).toBe("invalid_request");
+    expect(unnamedError.message).toContain(newer.id);
+    expect(unnamedError.message).toContain(older.id);
+
+    const chosen = await open(
+      { kind: "thread", threadId: serverThread.id, environmentId: newer.id },
+      1,
+    );
+    expect(chosen.openMessage).toMatchObject({
+      threadId: serverThread.id,
+      target: { kind: "workspace", environmentId: newer.id },
+    });
+
+    const listResponse = await harness.app.request(
+      `/api/v1/terminals?threadId=${serverThread.id}`,
+    );
+    expect(
+      terminalListResponseSchema
+        .parse(await readJson(listResponse))
+        .sessions.map((session) => session.environmentId)
+        .sort(),
+    ).toEqual([newer.id, older.id].sort());
+
+    const refused = await harness.app.request("/api/v1/terminals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        cols: 100,
+        rows: 30,
+        target: {
+          kind: "thread",
+          threadId: serverThread.id,
+          environmentId: fixture.environment.id,
+        },
+      }),
+    });
+    expect(refused.status).toBe(400);
+    expect(apiErrorSchema.parse(await readJson(refused))).toMatchObject({
+      code: "invalid_request",
     });
   });
 
@@ -4184,7 +4316,7 @@ describe("public terminal routes", () => {
           sinceSeq: 0,
           terminalId: stored.id,
         });
-        const attachMessage = await waitForDaemonMessage(fixture.socket);
+        const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
         if (attachMessage.type !== "terminal.attach") {
           throw new Error(
             `Expected terminal.attach, received ${attachMessage.type}`,
@@ -4238,10 +4370,15 @@ describe("public terminal routes", () => {
       });
 
       expect(
-        readDaemonOperationMessages(replacementSocket).find(
-          (message) => message.type === "terminal.attach",
+        readDaemonOperationMessages(replacementSocket).filter(
+          (message) =>
+            message.type === "terminal.stream" ||
+            message.type === "terminal.attach",
         ),
-      ).toMatchObject({ terminalId: stored.id, sinceSeq: 3 });
+      ).toMatchObject([
+        { type: "terminal.stream", terminalId: stored.id, enabled: true },
+        { type: "terminal.attach", terminalId: stored.id, sinceSeq: 3 },
+      ]);
       const reconnectAttach = readDaemonOperationMessages(
         replacementSocket,
       ).find((message) => message.type === "terminal.attach")!;
@@ -5197,7 +5334,7 @@ describe("public terminal routes", () => {
       socket: firstSocket,
       sinceSeq: 0,
     });
-    const firstAttach = await waitForDaemonMessage(fixture.socket, 0);
+    const firstAttach = await waitForDaemonMessage(fixture.socket, 1);
     if (firstAttach.type !== "terminal.attach") {
       throw new Error(`Expected terminal.attach, received ${firstAttach.type}`);
     }
@@ -5221,7 +5358,7 @@ describe("public terminal routes", () => {
       socket: secondSocket,
       sinceSeq: 0,
     });
-    const secondAttach = await waitForDaemonMessage(fixture.socket, 1);
+    const secondAttach = await waitForDaemonMessage(fixture.socket, 2);
     if (secondAttach.type !== "terminal.attach") {
       throw new Error(
         `Expected terminal.attach, received ${secondAttach.type}`,
@@ -5245,7 +5382,7 @@ describe("public terminal routes", () => {
       message: { type: "resize", cols: 120, rows: 40, claim: true },
     });
 
-    expect(await waitForDaemonMessage(fixture.socket, 2)).toMatchObject({
+    expect(await waitForDaemonMessage(fixture.socket, 3)).toMatchObject({
       type: "terminal.resize",
       terminalId: stored.id,
       cols: 120,
@@ -5532,7 +5669,7 @@ describe("public terminal routes", () => {
       socket: browserSocket,
       sinceSeq: 0,
     });
-    const attachMessage = await waitForDaemonMessage(fixture.socket);
+    const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
     if (attachMessage.type !== "terminal.attach") {
       throw new Error(
         `Expected terminal.attach, received ${attachMessage.type}`,
@@ -5564,10 +5701,14 @@ describe("public terminal routes", () => {
       socket: browserSocket,
     });
 
-    expect(readDaemonOperationMessages(fixture.socket).slice(1)).toEqual([
-      { type: "terminal.flow-control", terminalId: stored.id, enabled: true },
+    expect(
+      readDaemonOperationMessages(fixture.socket).filter(
+        (message) => message.type !== "terminal.attach",
+      ),
+    ).toEqual([
+      { type: "terminal.stream", terminalId: stored.id, enabled: true },
       { type: "terminal.ack", terminalId: stored.id, nextSeq: 3 },
-      { type: "terminal.flow-control", terminalId: stored.id, enabled: false },
+      { type: "terminal.stream", terminalId: stored.id, enabled: false },
     ]);
   });
 
@@ -5594,7 +5735,7 @@ describe("public terminal routes", () => {
       socket: browserSocket,
       sinceSeq: 0,
     });
-    const attachMessage = await waitForDaemonMessage(fixture.socket);
+    const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
     if (attachMessage.type !== "terminal.attach") {
       throw new Error(
         `Expected terminal.attach, received ${attachMessage.type}`,
@@ -5669,7 +5810,15 @@ describe("public terminal routes", () => {
         dataBase64: Buffer.from("pwd\n", "utf8").toString("base64"),
       },
     });
-    const inputMessage = await waitForDaemonMessage(fixture.socket, 1);
+    expect(
+      readDaemonOperationMessages(fixture.socket).filter(
+        (message) => message.type === "terminal.ack",
+      ),
+    ).toEqual([
+      { type: "terminal.ack", terminalId: stored.id, nextSeq: 1 },
+      { type: "terminal.ack", terminalId: stored.id, nextSeq: 2 },
+    ]);
+    const inputMessage = await waitForDaemonMessage(fixture.socket, 4);
     expect(inputMessage).toMatchObject({
       type: "terminal.input",
       terminalId: stored.id,
@@ -5701,7 +5850,7 @@ describe("public terminal routes", () => {
         claim: true,
       },
     });
-    const resizeMessage = await waitForDaemonMessage(fixture.socket, 2);
+    const resizeMessage = await waitForDaemonMessage(fixture.socket, 5);
     expect(resizeMessage).toMatchObject({
       type: "terminal.resize",
       terminalId: stored.id,
@@ -5727,7 +5876,7 @@ describe("public terminal routes", () => {
         body: JSON.stringify({ mode: "force", reason: "user" }),
       },
     );
-    const closeMessage = await waitForDaemonMessage(fixture.socket, 3);
+    const closeMessage = await waitForDaemonMessage(fixture.socket, 6);
     expect(closeMessage).toMatchObject({
       type: "terminal.close",
       terminalId: stored.id,
@@ -5839,10 +5988,13 @@ describe("public terminal routes", () => {
           socket,
           sinceSeq: args.nextSeq,
         });
-        const attachMessage = await waitForDaemonMessage(
-          fixture.socket,
-          before,
-        );
+        let attachMessage = await waitForDaemonMessage(fixture.socket, before);
+        if (attachMessage.type === "terminal.stream") {
+          attachMessage = await waitForDaemonMessage(
+            fixture.socket,
+            before + 1,
+          );
+        }
         if (attachMessage.type !== "terminal.attach") {
           throw new Error(
             `Expected terminal.attach, received ${attachMessage.type}`,
@@ -5908,12 +6060,12 @@ describe("public terminal routes", () => {
       );
       expect(
         readDaemonOperationMessages(fixture.socket).filter(
-          (message) => message.type === "terminal.flow-control",
+          (message) => message.type === "terminal.stream",
         ),
       ).toEqual([
-        { type: "terminal.flow-control", terminalId: stored.id, enabled: true },
+        { type: "terminal.stream", terminalId: stored.id, enabled: true },
         {
-          type: "terminal.flow-control",
+          type: "terminal.stream",
           terminalId: stored.id,
           enabled: false,
         },
@@ -5945,7 +6097,7 @@ describe("public terminal routes", () => {
       ]);
       expect(
         readDaemonOperationMessages(fixture.socket).filter(
-          (message) => message.type === "terminal.flow-control",
+          (message) => message.type === "terminal.stream",
         ),
       ).toEqual([]);
 
@@ -6212,7 +6364,7 @@ describe("public terminal routes", () => {
     const flowMessages = () =>
       readDaemonOperationMessages(fixture.socket).filter(
         (message) =>
-          message.type === "terminal.flow-control" ||
+          message.type === "terminal.stream" ||
           message.type === "terminal.ack",
       );
     const ack = (socket: FakeBrowserSocket, nextSeq: number) =>
@@ -6247,7 +6399,7 @@ describe("public terminal routes", () => {
     expect(outputSeqs(first)).toEqual([0, 1, 2, 3]);
     ack(first, 4);
     expect(flowMessages()).toEqual([
-      { type: "terminal.flow-control", terminalId: stored.id, enabled: true },
+      { type: "terminal.stream", terminalId: stored.id, enabled: true },
       { type: "terminal.ack", terminalId: stored.id, nextSeq: 4 },
     ]);
 
@@ -6256,7 +6408,7 @@ describe("public terminal routes", () => {
       terminalId: stored.id,
     });
     expect(flowMessages().at(-1)).toEqual({
-      type: "terminal.flow-control",
+      type: "terminal.stream",
       terminalId: stored.id,
       enabled: false,
     });
@@ -6288,7 +6440,7 @@ describe("public terminal routes", () => {
     expect(outputSeqs(second)).toEqual([4, 5, 6, 7]);
     ack(second, 8);
     expect(flowMessages().slice(flowCountAfterDetach)).toEqual([
-      { type: "terminal.flow-control", terminalId: stored.id, enabled: true },
+      { type: "terminal.stream", terminalId: stored.id, enabled: true },
       { type: "terminal.ack", terminalId: stored.id, nextSeq: 8 },
     ]);
 
@@ -6297,7 +6449,7 @@ describe("public terminal routes", () => {
       terminalId: stored.id,
     });
     expect(flowMessages().at(-1)).toEqual({
-      type: "terminal.flow-control",
+      type: "terminal.stream",
       terminalId: stored.id,
       enabled: false,
     });

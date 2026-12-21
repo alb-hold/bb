@@ -29,17 +29,6 @@ function ComposerRootProbe() {
   );
 }
 
-function renderCompactHome() {
-  return render(
-    <RootComposeHome
-      isCompact
-      composer={<div data-testid="composer" />}
-      compactScrollContent={<div data-testid="recents" />}
-      homepageSections={null}
-    />,
-  );
-}
-
 describe("RootComposeHome", () => {
   it.each([390, 360])(
     "cues more recents below the scroll edge at %ipx and clears the cue at the end",

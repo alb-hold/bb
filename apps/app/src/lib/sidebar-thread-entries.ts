@@ -26,6 +26,7 @@ import {
 import { sidebarNavigationPreviewQueryKey } from "@/hooks/cache-owners/sidebar-preview-cache";
 import { writeSidebarNavigation } from "@/hooks/cache-owners/query-cache";
 import { readCachedSidebarBootstrap } from "./sidebar-bootstrap-cache";
+import { readCompactSidebarNavigation } from "@/hooks/queries/compact-sidebar-pages";
 
 type ArchivedThreadsData = InfiniteData<ThreadListResponse, number>;
 type ThreadEntries = ReadonlyMap<string, ThreadListEntry>;
@@ -117,6 +118,7 @@ function readSidebarThreadEntries(queryClient: QueryClient): ThreadEntries {
     queryClient.getQueryData<SidebarBootstrapResponse | null>(
       sidebarNavigationPreviewQueryKey(),
     ) ??
+    readCompactSidebarNavigation(queryClient) ??
     readCachedSidebarBootstrap() ??
     undefined;
   let active = threadEntryMapFor(navigation);
@@ -144,6 +146,7 @@ const SOURCE_QUERY_HASHES: ReadonlySet<string> = new Set([
 function isSidebarEntriesSourceQuery(queryKey: readonly unknown[], queryHash: string): boolean {
   return (
     SOURCE_QUERY_HASHES.has(queryHash) ||
+    queryKey[0] === sidebarNavigationQueryKey()[0] ||
     (queryKey[0] === THREADS_QUERY_KEY &&
       queryKey[1] === SIDEBAR_SELECTED_THREAD_TARGET_KIND)
   );
@@ -290,7 +293,15 @@ export function useSidebarThreadEntry(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-export function useSidebarThreadEntries(): ThreadEntries {
+const subscribeToNothing = () => () => {};
+const emptyEntries = () => EMPTY_ENTRIES;
+
+export function useSidebarThreadEntries(enabled = true): ThreadEntries {
   const store = useSidebarThreadEntriesStore();
-  return useSyncExternalStore(store.subscribeAll, store.getAll, store.getAll);
+  const getSnapshot = enabled ? store.getAll : emptyEntries;
+  return useSyncExternalStore(
+    enabled ? store.subscribeAll : subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
+  );
 }

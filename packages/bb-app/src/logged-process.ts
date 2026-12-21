@@ -1,6 +1,16 @@
 import { hostToolchain, spawnHostProcess as spawn } from "@bb/process-utils";
 import type { ChildProcess } from "node:child_process";
-import { accessSync, constants, appendFileSync, mkdirSync } from "node:fs";
+import {
+  accessSync,
+  appendFileSync,
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const stdioLogWriter = `
@@ -1131,10 +1141,10 @@ recoveryTimer = setInterval(() => {
 recoveryTimer.unref();
 `;
 
+const MAX_STDIO_LOG_BYTES = 10 * 1024 * 1024;
 const MACOS_TASKPOLICY_PATH = "/usr/sbin/taskpolicy";
 
 interface SpawnLoggedProcessArgs {
-  appScheduling?: boolean;
   args: string[];
   command: string;
   env: NodeJS.ProcessEnv;
@@ -1168,11 +1178,7 @@ function resolveLoggedProcessLaunch(
   args: SpawnLoggedProcessArgs,
 ): ProcessLaunch {
   const direct = { command: args.command, args: args.args, env: args.env };
-  if (
-    !args.appScheduling ||
-    process.platform !== "darwin" ||
-    !isExecutable(MACOS_TASKPOLICY_PATH)
-  ) {
+  if (process.platform !== "darwin" || !isExecutable(MACOS_TASKPOLICY_PATH)) {
     return direct;
   }
   const launch = hostToolchain.command(args.command, args.args, {
@@ -1185,6 +1191,24 @@ function resolveLoggedProcessLaunch(
     args: ["-a", launch.command, ...launch.args],
     env: launch.env,
   };
+}
+
+function fileSize(path: string): number {
+  return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+}
+
+function keepLastBytes(path: string, maxBytes: number): void {
+  const size = fileSize(path);
+  if (size <= maxBytes) return;
+  const tail = Buffer.alloc(maxBytes);
+  const fd = openSync(path, "r");
+  let bytesRead: number;
+  try {
+    bytesRead = readSync(fd, tail, 0, maxBytes, size - maxBytes);
+  } finally {
+    closeSync(fd);
+  }
+  writeFileSync(path, tail.subarray(0, bytesRead), { mode: 0o600 });
 }
 
 export interface StdioLogWriterTestBarrier {
@@ -1234,6 +1258,8 @@ export function spawnLoggedProcess(
 ): LoggedChildProcess {
   mkdirSync(args.logDir, { recursive: true });
   const logPath = join(args.logDir, `${args.logName}-stdio.log`);
+  const previousLogPath = join(args.logDir, `${args.logName}-stdio.1.log`);
+  keepLastBytes(previousLogPath, MAX_STDIO_LOG_BYTES);
   const logWriter = spawn(
     process.execPath,
     [

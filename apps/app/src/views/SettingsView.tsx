@@ -1,16 +1,13 @@
 import { firstScreenMetrics } from "@/lib/first-screen-performance";
 import { ApplicationLinkApprovalsSettings } from "@/components/settings/ApplicationLinkApprovalsSettings";
+import { useOpenNewThread } from "@/hooks/useOpenNewThread";
 import { MobileAppSection } from "@/components/settings/MobileAppSection";
+import { DevicesSettingsSection } from "@/components/settings/DevicesSettingsSection";
 import { MachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
 import { MachineAccessSettings } from "@/components/settings/MachineAccessSettings";
 import { TerminalLatencyDiagnostics } from "@/components/settings/TerminalLatencyDiagnostics";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  Navigate,
-  useNavigate,
-  useLocation,
-  matchPath,
-} from "react-router-dom";
+import { Navigate, useLocation, matchPath } from "react-router-dom";
 import "@bb/shared-ui/icon-extended";
 import {
   builtInThemes,
@@ -46,7 +43,7 @@ import { PageShell } from "@/components/ui/page-shell.js";
 import {
   SettingsSection,
   SettingsWithControl,
-} from "@/components/ui/settings-section.js";
+} from "@bb/shared-ui/settings-section";
 import { WorkspaceOpenTargetIcon } from "@/components/workspace-open-target/WorkspaceOpenTargetIcon";
 import {
   setPreferredTheme,
@@ -56,19 +53,24 @@ import {
 import { useHostDaemon, useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
 import { useAppThemePreview } from "@/hooks/useAppThemePreview";
 import { ProvidersSettingsSection } from "@/components/settings/ProvidersSettingsSection";
-import { CodeRendererSettings } from "@/components/settings/CodeRendererSettings";
-import { SidebarThreadListSetting } from "@/components/settings/SidebarThreadListSetting";
-import { SidebarNavigationProviderSetting } from "@/components/settings/SidebarNavigationProviderSetting";
 import { SidebarFooterSettings } from "@/components/settings/SidebarFooterSettings";
+import {
+  MarkdownRendererChoicesSection,
+  FileOpenerChoicesSection,
+  PluginSlotChoiceRows,
+} from "@/components/settings/PluginChoiceSettings";
 import { SplitDimmingSetting } from "@/components/settings/SplitDimmingSetting";
 import { useSettingsNavState } from "@/components/settings/settings-nav";
 import { MobileSettingsCategoryBar } from "@/components/settings/SettingsCategoryNav";
+import {
+  SettingsPage,
+  settingsPageOwnsHeader,
+} from "@/components/settings/SettingsPage";
 import { useRevealSettingsSearchTarget } from "@/components/settings/useRevealSettingsSearchTarget";
 import { PluginsOverview } from "@/components/plugin/PluginsOverview";
 import { PluginDetailPaneView } from "@/views/ToolsView";
 import { SETTINGS_PLUGIN_ROUTE_PATH } from "@/lib/route-paths";
 import { PluginSettingsPage } from "@/components/plugin/PluginSettings";
-import { FileOpenersSettingsSection } from "@/components/settings/FileOpenersSettingsSection";
 import { VoiceInputSettingsSection } from "@/components/settings/VoiceInputSettingsSection";
 import { WritingAssistanceSettingsSection } from "@/components/settings/WritingAssistanceSettingsSection";
 import { ContentMeasureSetting } from "@/components/settings/ContentMeasureSetting";
@@ -83,13 +85,14 @@ import { ArchivedThreadsSettingsSection } from "@/components/settings/ArchivedTh
 import { CliCommandSettingsSection } from "@/components/settings/CliCommandSettingsSection";
 import { CliSkillsSettingsSection } from "@/components/settings/CliSkillsSettingsSection";
 import { MarketplacesSettingsSection } from "@/components/settings/MarketplacesSettingsSection";
+import { useUpdateGeneralSettings } from "@/hooks/mutations/settings-mutations";
 import {
-  useUpdateGeneralSettings,
   useUpdateAppearance,
   useUpdateExperiments,
-} from "@/hooks/mutations/settings-mutations";
+} from "@/hooks/mutations/settings-page-mutations";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useWorkspaceOpenTargets } from "@/hooks/useWorkspaceOpenTargets";
+import { useIsDesktopLocalServerActive } from "@/hooks/useServerChoices";
 import { isDesktopBrowserAvailable } from "@/lib/bb-desktop";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
 import {
@@ -99,10 +102,7 @@ import {
 import { useOpenLinksInAppBrowserPreference } from "@/lib/in-app-browser-link-preference";
 import { useRewriteLocalhostLinksPreference } from "@/lib/localhost-link-rewrite-preference";
 import { localhostLinkRewriteDescription } from "@/lib/localhost-link-rewrite-description";
-import {
-  SETTINGS_ROUTE_PATH,
-  getRootComposeRoutePath,
-} from "@/lib/route-paths";
+import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import { useNavigateToThreadAfterCreatePreference } from "@/lib/root-compose-create-preference";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
@@ -116,6 +116,7 @@ import {
 import { getWorkspaceOpenTargetFallbackLabel } from "@/components/workspace-open-target/workspace-open-target-display";
 import type { LocalHostDaemonAccessState } from "@/lib/local-host-daemon-access";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 const LOCAL_EDITOR_INTEGRATION_DOCS_URL =
   "https://github.com/get-bb/bb/blob/main/docs/multiple-devices.md#open-bb-from-another-browser";
@@ -176,6 +177,9 @@ interface AppearanceSettingsSectionProps {
 }
 
 interface GeneralSettingsSectionProps {
+  confirmDesktopQuit: boolean;
+  desktopQuitConfirmationAvailable: boolean;
+  onConfirmDesktopQuitChange: (enabled: boolean) => void;
   confirmThreadArchive: boolean;
   onConfirmThreadArchiveChange: (enabled: boolean) => void;
   keepHistoryAfterContextClear: boolean;
@@ -191,7 +195,6 @@ interface GeneralSettingsSectionProps {
   onManagedBranchPrefixChange: (prefix: string) => Promise<void> | void;
   onNavigateToThreadAfterCreateChange: (enabled: boolean) => void;
   onOpenLinksInAppBrowserChange: (enabled: boolean) => void;
-  onReplaySetupGuide: () => void;
   onRewriteLocalhostLinksChange: (enabled: boolean) => void;
   onSteerActiveThreadOnEnterChange: (enabled: boolean) => void;
   onTerminalCopyOnSelectChange: (enabled: boolean) => void;
@@ -549,7 +552,7 @@ export function LocalOpenTargetSettingsSection({
           : "Enable";
 
     return (
-      <SettingsSection title="File preferences">
+      <SettingsSection title="Default apps">
         <SettingsWithControl
           label="Local editor integration"
           description={
@@ -590,7 +593,7 @@ export function LocalOpenTargetSettingsSection({
   }
 
   return (
-    <SettingsSection title="File preferences">
+    <SettingsSection title="Default apps">
       <div className="space-y-5">
         <LocalOpenTargetPreferenceControl
           definition={DIRECTORY_TARGET_PREFERENCE}
@@ -689,11 +692,11 @@ function ManagedBranchPrefixSetting({
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          if (isNonImeKey(event, "Enter")) {
             event.preventDefault();
             commit();
           }
-          if (event.key === "Escape") {
+          if (isNonImeKey(event, "Escape")) {
             event.preventDefault();
             setDraft(value);
           }
@@ -727,8 +730,8 @@ export function AppearanceSettingsSection({
     onAppearanceThemeChange(themeId);
   };
   return (
-    <div className="space-y-6">
-      <SettingsSection title="Appearance">
+    <>
+      <SettingsSection title="Theme">
         <div className="space-y-5">
           <SettingsWithControl label="Theme">
             <DropdownMenu>
@@ -864,22 +867,24 @@ export function AppearanceSettingsSection({
             faviconColor={faviconColor}
             onFaviconColorChange={onFaviconColorChange}
           />
-          <SplitDimmingSetting />
         </div>
       </SettingsSection>
       <SettingsSection title="Interface">
         <div className="space-y-5">
-          <SidebarNavigationProviderSetting />
-          <SidebarThreadListSetting />
-          <CodeRendererSettings />
+          <SplitDimmingSetting />
+          <PluginSlotChoiceRows />
           <SidebarFooterSettings />
         </div>
       </SettingsSection>
-    </div>
+      <MarkdownRendererChoicesSection />
+    </>
   );
 }
 
 export function GeneralSettingsSection({
+  confirmDesktopQuit,
+  desktopQuitConfirmationAvailable,
+  onConfirmDesktopQuitChange,
   confirmThreadArchive,
   onConfirmThreadArchiveChange,
   keepHistoryAfterContextClear,
@@ -895,7 +900,6 @@ export function GeneralSettingsSection({
   onManagedBranchPrefixChange,
   onNavigateToThreadAfterCreateChange,
   onOpenLinksInAppBrowserChange,
-  onReplaySetupGuide,
   onRewriteLocalhostLinksChange,
   onSteerActiveThreadOnEnterChange,
   onTerminalCopyOnSelectChange,
@@ -909,7 +913,7 @@ export function GeneralSettingsSection({
   );
   return (
     <>
-      <SettingsSection title="Threads & editing">
+      <SettingsSection title="Threads">
         <div className="space-y-5">
           <SettingsWithControl
             label={NAVIGATE_TO_THREAD_AFTER_CREATE_SETTING_LABEL}
@@ -974,6 +978,20 @@ export function GeneralSettingsSection({
             </DropdownMenu>
           </SettingsWithControl>
 
+          {desktopQuitConfirmationAvailable ? (
+            <SettingsWithControl
+              label="Ask before quitting"
+              description="Ask first when quitting the desktop app would stop agents working on this computer's bb server. Shown only while this window uses that server."
+            >
+              <Switch
+                checked={confirmDesktopQuit}
+                disabled={generalSettingsDisabled}
+                onCheckedChange={onConfirmDesktopQuitChange}
+                aria-label="Ask before quitting"
+              />
+            </SettingsWithControl>
+          ) : null}
+
           <SettingsWithControl
             label="Thread archive confirmation"
             description="Ask before archiving a thread with unarchived child threads."
@@ -1020,21 +1038,6 @@ export function GeneralSettingsSection({
               onCheckedChange={onSummarizeShellCommandsChange}
               aria-label="Summarize shell commands"
             />
-          </SettingsWithControl>
-
-          <SettingsWithControl
-            label="Setup guide"
-            description="Walk through connecting an agent, adding projects, plugins, and devices again."
-          >
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={generalSettingsDisabled}
-              onClick={onReplaySetupGuide}
-            >
-              Show setup guide
-            </Button>
           </SettingsWithControl>
         </div>
       </SettingsSection>
@@ -1167,20 +1170,10 @@ const EXPERIMENT_DEFINITIONS: Record<
   ExperimentKey,
   { label: string; description: string }
 > = {
-  agentCpuPriority: {
-    label: "Lower agent CPU priority",
-    description:
-      "Keep bb responsive when agents saturate the CPU. Agent processes, setup and teardown scripts, and the builds and tests they launch run at a lower CPU priority; on macOS the bb server and machine daemon also get app-level scheduling. Terminals keep normal priority. Turning it on or off takes effect after restarting bb, including restarts for updates.",
-  },
   compactExpiredCache: {
     label: "Compact before resuming expired sessions",
     description:
       "When an idle thread holds at least 100k tokens and its prompt cache has expired, the composer offers to compact before your next send. Works with supported providers (e.g. Claude Code, Pi).",
-  },
-  keyedPluginCss: {
-    label: "Faster styles inside plugins",
-    description:
-      "Load each plugin's stylesheet so the browser can skip it inside other plugins' UI, such as the sidebar and composer, which makes style updates there cheaper. bb marks plugin UI that a plugin labeled the old way so its styles still apply. Applies after a reload.",
   },
   performanceDiagnostics: {
     label: "Server performance diagnostics",
@@ -1192,31 +1185,40 @@ const EXPERIMENT_DEFINITIONS: Record<
     description:
       "List plugins with updates on the Updates page, update them one by one or all at once, and count them in the sidebar updates badge.",
   },
-  resumeDaemonSessions: {
-    label: "Keep machines connected through network drops",
+  serverRoutes: {
+    label: "Multiple server routes and device sign-in",
     description:
-      "When a machine's connection to the server drops for under 30 seconds, it picks up where it left off instead of reconnecting from scratch, so its terminals and running requests carry on. Applies from the next drop.",
+      "Machines learn every route in Settings → Machines (such as bb connect, Tailscale, the local network or your own address) and connect over the highest one in your order that answers. Adds Settings → Devices, where you sign in other browsers, phones and computers and can require sign-in, which the Local network route needs. Turning this off also turns off Require sign-in.",
   },
-
+  inlineVisEmbedAssets: {
+    label: "Show images in remote inline visualizations",
+    description:
+      "Inline visualizations of HTML files carry the images, stylesheets, scripts and media they reference, so those load when you use bb through bb connect. A page with many or large files takes longer to appear.",
+  },
+  replyToThreads: {
+    label: "Reply to several threads",
+    description:
+      "Select threads in the sidebar and choose Reply to N threads to send one follow-up to all of them from a single composer. Threads that are working queue it or take it now, following your follow-up setting.",
+  },
+  bbHarness: {
+    label: "bb harness",
+    description:
+      "An agent that runs inside the bb server and reaches your machines through its tools, so a thread needs no project and no machine to start. Adds bb harness to the model picker; sign in to a model provider under Settings → Plugins → bb harness. While this is off, bb harness threads can be read but not continued.",
+  },
+  mcpGateway: {
+    label: "MCP connections",
+    description:
+      "Connect an MCP server to bb once and its tools are there for agents. Manage connections with bb mcp-gateway; header values such as API keys are stored encrypted on this server and are never shown again.",
+  },
+  sidebarPagination: {
+    label: "Sidebar pagination",
+    description:
+      "Load the Custom thread list in pages on desktop and mobile when using default sorting and grouping. Pinned threads are always shown.",
+  },
   serverMove: {
     label: "Server move",
     description:
       "Move the bb server to another machine from Settings → Machines, and export or import server data with bb server.",
-  },
-  skipFocusedThreadNotifications: {
-    label: "Skip notifications for the thread you're viewing",
-    description:
-      "Don't show a system notification for a thread that is open in a visible, focused bb window or tab. Other threads, and the same thread in a window you're not using, still notify.",
-  },
-  threadContextCard: {
-    label: "Thread context card",
-    description:
-      "Show a thread's changes, pull request, and parent and child threads in a card at the upper-right of each thread pane instead of above the composer. A header button opens or pins it; wide panes keep it beside the transcript.",
-  },
-  walCheckpointWorker: {
-    label: "Background database checkpoints",
-    description:
-      "Copy recent writes into bb's database files on a background thread instead of during a save, so heavy writing doesn't pause the server. Applies immediately.",
   },
 };
 export function visibleExperimentKeys(
@@ -1242,8 +1244,6 @@ export function ExperimentsSettingsSection({
   return (
     <>
       <SettingsSection
-        title="Experiments"
-        description="Early features that are off by default. Opt in to try them."
         banner={
           <section
             data-settings-anchor={EARLY_ADOPTER_LABEL}
@@ -1310,7 +1310,7 @@ export function ExperimentsSettingsSection({
 }
 
 export function SettingsView() {
-  const navigate = useNavigate();
+  const openNewThread = useOpenNewThread();
   const themePreference = useThemePreference();
   const systemConfigQuery = useSystemConfig();
   const { hasDaemon } = useHostDaemon();
@@ -1329,6 +1329,7 @@ export function SettingsView() {
   const [navigateToThreadAfterCreate, setNavigateToThreadAfterCreate] =
     useNavigateToThreadAfterCreatePreference();
   const [desktopBrowserAvailable] = useState(isDesktopBrowserAvailable);
+  const desktopQuitConfirmationAvailable = useIsDesktopLocalServerActive();
   const experiments = systemConfigQuery.data?.experiments ?? defaultExperiments;
   const updateExperimentsMutation = useUpdateExperiments();
   const generalSettings =
@@ -1342,6 +1343,12 @@ export function SettingsView() {
   const { activePluginId, activeSection, hasUnknownSection } = navigation;
   useRevealSettingsSearchTarget();
   if (hasUnknownSection) {
+    return <Navigate to={SETTINGS_ROUTE_PATH} replace />;
+  }
+  if (
+    activeSection === "devices" &&
+    systemConfigQuery.data?.experiments.serverRoutes === false
+  ) {
     return <Navigate to={SETTINGS_ROUTE_PATH} replace />;
   }
 
@@ -1403,11 +1410,9 @@ export function SettingsView() {
         onAppearanceThemePrefetch={appThemePreview.prefetchThemes}
         onAppearanceThemePreview={appThemePreview.previewTheme}
         onCreatePalette={() =>
-          void navigate(getRootComposeRoutePath(), {
-            state: {
-              focusPrompt: true,
-              initialPrompt: CREATE_CUSTOM_PALETTE_PROMPT,
-            },
+          openNewThread({
+            focusPrompt: true,
+            initialPrompt: CREATE_CUSTOM_PALETTE_PROMPT,
           })
         }
         onFaviconColorChange={(faviconColor) =>
@@ -1436,17 +1441,16 @@ export function SettingsView() {
           onRequestAccess={requestAccess}
           targets={workspaceOpenTargets}
         />
-        <FileOpenersSettingsSection />
+        <FileOpenerChoicesSection />
       </>
     );
   } else if (activeSection === "projects") {
     content = <ProjectsSettingsSection />;
   } else if (activeSection === "machines") {
     content = (
-      <>
-        <MachinesSettingsSection />
+      <MachinesSettingsSection>
         <MachineAccessSettings />
-      </>
+      </MachinesSettingsSection>
     );
   } else if (activeSection === "environment-variables") {
     content = <MachineEnvironmentSettings />;
@@ -1454,6 +1458,8 @@ export function SettingsView() {
     content = <UpdatesSettingsSection />;
   } else if (activeSection === "mobile") {
     content = <MobileAppSection />;
+  } else if (activeSection === "devices") {
+    content = <DevicesSettingsSection />;
   } else if (activeSection === "experiments") {
     content = (
       <ExperimentsSettingsSection
@@ -1474,13 +1480,30 @@ export function SettingsView() {
   } else if (activeSection === "marketplaces") {
     content = <MarketplacesSettingsSection />;
   } else if (activeSection === "community") {
-    content = <CommunitySettingsSection />;
+    content = (
+      <CommunitySettingsSection
+        setupGuideDisabled={systemConfigQuery.data === undefined}
+        onReplaySetupGuide={() =>
+          updateGeneralSettingsMutation.mutate({
+            ...generalSettings,
+            onboardingCompletedAt: null,
+          })
+        }
+      />
+    );
   } else if (activeSection === "archived") {
     content = <ArchivedThreadsSettingsSection />;
   } else {
     content = (
       <>
         <GeneralSettingsSection
+          confirmDesktopQuit={generalSettings.confirmDesktopQuit}
+          desktopQuitConfirmationAvailable={desktopQuitConfirmationAvailable}
+          onConfirmDesktopQuitChange={(enabled) =>
+            updateGeneralSettingsMutation.mutate({
+              confirmDesktopQuit: enabled,
+            })
+          }
           confirmThreadArchive={generalSettings.confirmThreadArchive}
           onConfirmThreadArchiveChange={(enabled) =>
             updateGeneralSettingsMutation.mutate({
@@ -1506,12 +1529,6 @@ export function SettingsView() {
           onSummarizeShellCommandsChange={(enabled) =>
             updateGeneralSettingsMutation.mutate({
               summarizeShellCommands: enabled,
-            })
-          }
-          onReplaySetupGuide={() =>
-            updateGeneralSettingsMutation.mutate({
-              ...generalSettings,
-              onboardingCompletedAt: null,
             })
           }
           desktopBrowserAvailable={desktopBrowserAvailable}
@@ -1573,9 +1590,13 @@ export function SettingsView() {
 
   return (
     <PageShell contentClassName="pt-4 md:pt-5">
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="mx-auto w-full max-w-3xl pb-10">
         <MobileSettingsCategoryBar navigation={navigation} className="mb-5" />
-        <div className="space-y-10">{content}</div>
+        {activeSection === null || settingsPageOwnsHeader(activeSection) ? (
+          content
+        ) : (
+          <SettingsPage section={activeSection}>{content}</SettingsPage>
+        )}
       </div>
     </PageShell>
   );

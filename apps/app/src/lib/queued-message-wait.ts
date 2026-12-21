@@ -161,7 +161,7 @@ export function describeQueuedMessageWait(
         : `${base}${held ? ", or" : " for"} ${formatScheduledTime({ now: args.now, timestamp: args.sendAt })}`;
     }
     case "provisioning":
-      return "Waiting for workspace";
+      return "Waiting for environment";
     case "host-offline":
       return `Waiting for ${args.waitingOn.hostName} to be ready`;
     case "interaction":

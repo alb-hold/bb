@@ -301,7 +301,8 @@ export function resolveThreadRevealExpansion({
   const expansion = getThreadSidebarExpansion({
     organizationMode,
     isPinned: effectivePinnedThreadIds.has(thread.id),
-    thread,
+    thread:
+      organizationMode === "chronological" ? (currentThread ?? thread) : thread,
     sidebarProjectId: resolveSidebarProjectId(thread, threadById),
     personalProjectId,
   });

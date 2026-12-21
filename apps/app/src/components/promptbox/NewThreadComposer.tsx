@@ -1,4 +1,5 @@
 import { flushPendingPromptDraftPersists } from "@/hooks/usePromptDraftStorage";
+import { useThreads } from "@/hooks/queries/thread-queries";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
@@ -7,8 +8,18 @@ import {
   readPendingAttachmentUploads,
   usePendingAttachmentUploads,
 } from "./usePendingAttachmentUploads";
-import { useInitialPromptDraft } from "./mentions/initial-prompt-draft";
+import {
+  useInitialPromptDraft,
+  type InitialPromptSeed,
+} from "./mentions/initial-prompt-draft";
 import { ProviderRequirementBanner } from "./banner/ProviderRequirementBanner";
+import {
+  findServerPlacedProvider,
+  resolveServerPlacedSignInPrompt,
+  SERVER_PLACED_NO_PROJECT_ICON,
+  SERVER_PLACED_NO_PROJECT_LABEL,
+  SERVER_PLACED_THREAD_ENVIRONMENT,
+} from "./server-placed-provider";
 import { Button } from "@bb/shared-ui/button";
 import { recordTelemetryEvent } from "@/components/onboarding/onboarding-telemetry";
 import { operationFailureReason } from "@/components/onboarding/operation-failure-reason";
@@ -16,10 +27,7 @@ import {
   getComposerCreateData,
   clearSubmittedComposerCreateData,
 } from "@/lib/composer-create-data";
-import {
-  getPluginConfigurationRoutePath,
-  getSettingsRoutePath,
-} from "@/lib/route-paths";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 import {
   useCallback,
   useEffect,
@@ -31,6 +39,7 @@ import {
   type RefObject,
 } from "react";
 import { useNavigate } from "react-router-dom";
+import { useImmediateRouteNavigate } from "@/components/ui/app-route-anchor";
 import {
   findLocalPathProjectSourceForHost,
   PERSONAL_PROJECT_ID,
@@ -48,7 +57,6 @@ import type {
   PluginEnvironmentProviderInputsChange,
 } from "@get-bb/plugin-sdk";
 import type {
-  CreateThreadRequest,
   CreateExecutionInputSources,
   SidebarBootstrapResponse,
   SystemEnvironmentProvider,
@@ -100,7 +108,7 @@ import { usePluginSlotKind } from "@/lib/plugin-slots";
 import { useUploadPromptAttachment } from "@/hooks/mutations/prompt-attachment-mutation";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
-import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
+import { usePluginShellSummary } from "@/hooks/queries/plugin-shell-summary-queries";
 import {
   selectHosts,
   selectPrimaryHost,
@@ -122,6 +130,7 @@ import {
 } from "@/hooks/queries/system-queries";
 import type { CommandSuggestionSource } from "@/hooks/useCommandSuggestions";
 import {
+  sendPromptDraft,
   usePromptDraftController,
   type PromptDraftController,
   type PromptDraftScope,
@@ -131,6 +140,7 @@ import {
   type PromptMentionSource,
 } from "@/hooks/usePromptMentions";
 import { usePromptBoxMachinePreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
+import type { ProviderRouting } from "@/hooks/thread-creation-options/selection-state";
 import { useThreadCreationOptions } from "@/hooks/useThreadCreationOptions";
 import { useComposerTextEffects } from "@/lib/composer-text-effects";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
@@ -146,7 +156,6 @@ import {
 } from "@bb/client-core";
 import {
   getProjectComposeRoutePath,
-  getThreadRoutePath,
   isProjectlessProjectId,
 } from "@/lib/route-paths";
 import { sdk } from "@/lib/sdk";
@@ -155,7 +164,7 @@ import {
   resolveHostEnvironmentProvider,
   resolveNewThreadHostEnvironmentProvider,
   resolveRootComposeEffectiveEnvironmentValue,
-  type SeededReuseEnvironment,
+  type SelectedReuseEnvironment,
 } from "@/views/root-compose-environment-selection";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { resolveRootComposeThreadEnvironment } from "@/views/root-compose-thread-environment";
@@ -163,6 +172,7 @@ import {
   MACHINE_SERVER_ACCESS_TITLE,
   machineServerAccessBlockedReason,
 } from "@/components/machines/machine-server-access";
+import { openThread } from "@/lib/split-layout/openThread";
 
 type NewThreadComposerSelectionScope = "new-thread" | "component-local";
 
@@ -173,7 +183,7 @@ export interface NewThreadComposerSeed {
   serviceTier?: ServiceTier;
   permissionMode?: PermissionMode;
   environment?: NewThreadRequest["environment"];
-  initialPrompt?: string;
+  initialPrompt?: InitialPromptSeed;
 }
 
 interface NewThreadComposerLocks {
@@ -394,6 +404,7 @@ export interface ResolveNewThreadSubmitDisabledReasonArgs {
   isSubmitting: boolean;
   isUploading: boolean;
   modelLoadError: SystemExecutionOptionsModelLoadError | null;
+  signInRequiredMessage?: string | null;
   projectDefaultsStatus: ProjectDefaultsState["status"];
   projectDefaultsUnavailable: boolean;
   promptInputEmpty: boolean;
@@ -427,6 +438,7 @@ export function resolveNewThreadBlocker({
   isSubmitting,
   isUploading,
   modelLoadError,
+  signInRequiredMessage = null,
   projectDefaultsStatus,
   projectDefaultsUnavailable,
   promptInputEmpty,
@@ -473,6 +485,9 @@ export function resolveNewThreadBlocker({
             ? "sign_in"
             : "model_unavailable",
     };
+  }
+  if (signInRequiredMessage !== null) {
+    return { message: signInRequiredMessage, reason: "sign_in" };
   }
   if (!selectedThreadModel) {
     return { message: "Select a model.", reason: "model_selection" };
@@ -797,14 +812,10 @@ async function submitNewThreadRequest({
   isSubmittingRef.current = true;
   setIsSubmitting(true);
   setAttachmentError(null);
-  const clearedSubmittedDraft =
-    promptDraft.clearIfCurrentMatches(submittedDraft);
-  recordTelemetryEvent({
-    name: "new_thread_submit",
-    properties: { outcome: "started" },
-  });
   try {
-    await onSubmit(request);
+    await sendPromptDraft(promptDraft, submittedDraft, async () => {
+      await onSubmit(request);
+    });
     clearSubmittedComposerCreateData(promptDraft.storageKey, creationData);
     recordTelemetryEvent({
       name: "new_thread_submit",
@@ -819,9 +830,6 @@ async function submitNewThreadRequest({
         failure_reason: operationFailureReason(submitError),
       },
     });
-    if (clearedSubmittedDraft) {
-      promptDraft.restoreIfEmpty(submittedDraft);
-    }
     throw submitError;
   } finally {
     isSubmittingRef.current = false;
@@ -842,6 +850,7 @@ export function NewThreadComposer({
   children,
 }: NewThreadComposerProps) {
   const navigate = useNavigate();
+  const navigateRoute = useImmediateRouteNavigate();
   const [localPromptBoxFocusRequest, setLocalPromptBoxFocusRequest] = useState<
     number | null
   >(null);
@@ -924,18 +933,47 @@ export function NewThreadComposer({
       ? null
       : new Map(hosts.map((host) => [host.id, host.name]));
   }, [availableHosts]);
+  const machineByHostId = useMemo(
+    () => new Map(availableHosts.map((host) => [host.id, host])),
+    [availableHosts],
+  );
+  const [requestedReuseOptions, setRequestedReuseOptions] = useState(false);
+  const hasPartialNavigation = sidebarNavigationQuery.data?.page !== undefined;
+  const projectThreadQuery = useThreads(
+    { projectId, archived: false },
+    {
+      enabled:
+        hasPartialNavigation &&
+        requestedReuseOptions &&
+        sidebarNavigationSettled,
+    },
+  );
   const projectThreads = useMemo(() => {
     const navigation = sidebarNavigationQuery.data;
     if (!navigation) return undefined;
+    if (hasPartialNavigation && projectThreadQuery.data !== undefined) {
+      return projectThreadQuery.data;
+    }
     if (isProjectless) return navigation.personalProject.threads;
     return navigation.projects.find((project) => project.id === projectId)
       ?.threads;
-  }, [isProjectless, projectId, sidebarNavigationQuery.data]);
+  }, [
+    hasPartialNavigation,
+    isProjectless,
+    projectId,
+    projectThreadQuery.data,
+    sidebarNavigationQuery.data,
+  ]);
   const reuseThreadOptionsLoading =
-    projectThreads === undefined && !sidebarNavigationSettled;
+    !sidebarNavigationSettled || projectThreadQuery.isLoading;
   const threadDerivedReuseOptions = useMemo(
-    () => buildReuseThreadOptions(projectThreads ?? [], worktreeHostNameById),
-    [projectThreads, worktreeHostNameById],
+    () =>
+      buildReuseThreadOptions(
+        projectThreads ?? [],
+        worktreeHostNameById,
+        machineByHostId,
+      ),
+    [projectThreads, worktreeHostNameById, machineByHostId],
   );
 
   const { providers: registeredEnvironmentProviders } =
@@ -987,7 +1025,7 @@ export function NewThreadComposer({
     ],
   );
   const { providers: machineProviders } = useSystemMachineProviders();
-  const pluginList = usePluginList({ enabled: true });
+  const pluginList = usePluginShellSummary();
 
   const seedSignature = JSON.stringify([
     projectId,
@@ -1007,65 +1045,70 @@ export function NewThreadComposer({
         : newThreadEnvironmentArgsToSeed(seedEnvironment),
     [seedEnvironment],
   );
-  const seededReuseEnvironmentId = useMemo(() => {
-    if (environmentSeed === null) return null;
-    const parsed = parseEnvironmentValue(environmentSeed.selectionValue);
-    return parsed?.type === "reuse" ? parsed.environmentId : null;
-  }, [environmentSeed]);
-  const seededReuseIsThreadDerived =
-    seededReuseEnvironmentId !== null &&
+  const [selectedReuseEnvironmentId, setSelectedReuseEnvironmentId] = useState<
+    string | null
+  >(null);
+  const selectedReuseIsThreadDerived =
+    selectedReuseEnvironmentId !== null &&
     threadDerivedReuseOptions.some(
-      (option) => option.environmentId === seededReuseEnvironmentId,
+      (option) => option.environmentId === selectedReuseEnvironmentId,
     );
-  const seededReuseLookupId =
-    seededReuseEnvironmentId !== null && !seededReuseIsThreadDerived
-      ? seededReuseEnvironmentId
+  const selectedReuseLookupId =
+    selectedReuseEnvironmentId !== null && !selectedReuseIsThreadDerived
+      ? selectedReuseEnvironmentId
       : null;
-  const seededReuseEnvironmentQuery = useEnvironment(seededReuseLookupId);
-  const seededReuseEnvironmentRow =
-    seededReuseLookupId !== null &&
-    seededReuseEnvironmentQuery.data?.id === seededReuseLookupId &&
-    seededReuseEnvironmentQuery.data.status !== "destroyed"
-      ? seededReuseEnvironmentQuery.data
+  const selectedReuseEnvironmentQuery = useEnvironment(selectedReuseLookupId);
+  const selectedReuseEnvironmentRow =
+    selectedReuseLookupId !== null &&
+    selectedReuseEnvironmentQuery.data?.id === selectedReuseLookupId &&
+    selectedReuseEnvironmentQuery.data.projectId === projectId &&
+    selectedReuseEnvironmentQuery.data.status !== "destroyed"
+      ? selectedReuseEnvironmentQuery.data
       : null;
-  const seededReuseEnvironment = useMemo<SeededReuseEnvironment | null>(() => {
-    if (seededReuseEnvironmentId === null) return null;
-    if (seededReuseIsThreadDerived) {
-      return { environmentId: seededReuseEnvironmentId, status: "available" };
-    }
-    if (seededReuseEnvironmentQuery.isPending) {
-      return { environmentId: seededReuseEnvironmentId, status: "pending" };
-    }
-    return {
-      environmentId: seededReuseEnvironmentId,
-      status: seededReuseEnvironmentRow === null ? "missing" : "available",
-    };
-  }, [
-    seededReuseEnvironmentId,
-    seededReuseEnvironmentQuery.isPending,
-    seededReuseEnvironmentRow,
-    seededReuseIsThreadDerived,
-  ]);
+  const selectedReuseEnvironment =
+    useMemo<SelectedReuseEnvironment | null>(() => {
+      if (selectedReuseEnvironmentId === null) return null;
+      if (selectedReuseIsThreadDerived) {
+        return {
+          environmentId: selectedReuseEnvironmentId,
+          status: "available",
+        };
+      }
+      if (selectedReuseEnvironmentQuery.isPending) {
+        return { environmentId: selectedReuseEnvironmentId, status: "pending" };
+      }
+      return {
+        environmentId: selectedReuseEnvironmentId,
+        status: selectedReuseEnvironmentRow === null ? "missing" : "available",
+      };
+    }, [
+      selectedReuseEnvironmentId,
+      selectedReuseEnvironmentQuery.isPending,
+      selectedReuseEnvironmentRow,
+      selectedReuseIsThreadDerived,
+    ]);
   const reuseThreadOptions = useMemo(() => {
-    if (seededReuseEnvironmentRow === null) return threadDerivedReuseOptions;
+    if (selectedReuseEnvironmentRow === null) return threadDerivedReuseOptions;
     return [
       ...threadDerivedReuseOptions,
       {
-        environmentId: seededReuseEnvironmentRow.id,
-        branchName: seededReuseEnvironmentRow.branchName,
-        name: seededReuseEnvironmentRow.name,
-        path: seededReuseEnvironmentRow.path,
+        environmentId: selectedReuseEnvironmentRow.id,
+        branchName: selectedReuseEnvironmentRow.branchName,
+        name: selectedReuseEnvironmentRow.name,
+        path: selectedReuseEnvironmentRow.path,
         environmentProviderId:
-          seededReuseEnvironmentRow.environmentProviderId ?? null,
+          selectedReuseEnvironmentRow.environmentProviderId ?? null,
         hostName:
-          worktreeHostNameById?.get(seededReuseEnvironmentRow.hostId) ?? null,
+          worktreeHostNameById?.get(selectedReuseEnvironmentRow.hostId) ?? null,
+        host: machineByHostId.get(selectedReuseEnvironmentRow.hostId) ?? null,
         threads: [],
       },
     ];
   }, [
-    seededReuseEnvironmentRow,
+    selectedReuseEnvironmentRow,
     threadDerivedReuseOptions,
     worktreeHostNameById,
+    machineByHostId,
   ]);
   const { value: storedMachineId, setValue: setStoredMachineId } =
     usePromptBoxMachinePreference(projectId);
@@ -1148,7 +1191,7 @@ export function NewThreadComposer({
   );
 
   const resolveProviderRouting = useCallback(
-    (environmentSelectionValue: string) => {
+    (environmentSelectionValue: string): ProviderRouting => {
       const effectiveValue = resolveRootComposeEffectiveEnvironmentValue({
         environmentSelectionValue,
         environmentProviders,
@@ -1158,18 +1201,28 @@ export function NewThreadComposer({
         projectSources,
         reuseThreadOptions,
         reuseThreadOptionsLoading,
-        seededReuseEnvironment,
+        selectedReuseEnvironment,
       });
       const providerSelection = resolveProviderSelection(effectiveValue);
       if (providerSelection !== null) {
-        return providerSelection.machine?.type !== "existing"
-          ? {}
-          : { hostId: providerSelection.machine.hostId };
+        const { machine, provider } = providerSelection;
+        if (machine?.type === "existing") {
+          return { query: { hostId: machine.hostId }, newMachine: false };
+        }
+        return {
+          query: {},
+          newMachine:
+            provider.machineProviderId !== null || machine?.type === "new",
+        };
       }
       const parsed = parseEnvironmentValue(effectiveValue);
-      return parsed?.type === "reuse" && parsed.environmentId !== null
-        ? { environmentId: parsed.environmentId }
-        : {};
+      return {
+        query:
+          parsed?.type === "reuse" && parsed.environmentId !== null
+            ? { environmentId: parsed.environmentId }
+            : {},
+        newMachine: false,
+      };
     },
     [
       environmentProviders,
@@ -1180,7 +1233,7 @@ export function NewThreadComposer({
       resolveProviderSelection,
       reuseThreadOptions,
       reuseThreadOptionsLoading,
-      seededReuseEnvironment,
+      selectedReuseEnvironment,
     ],
   );
   const projectDefaultsQuery = useProjectDefaultExecutionOptions(
@@ -1269,6 +1322,32 @@ export function NewThreadComposer({
   } = creationOptions;
   const modelPickerIsLoading =
     projectDefaultsState.status === "pending" || isLoadingModels;
+  const serverPlacedProvider = useMemo(
+    () =>
+      findServerPlacedProvider(creationOptions.providers, selectedProviderId),
+    [creationOptions.providers, selectedProviderId],
+  );
+  const offeredModelCount = modelOptions.length + moreModelOptions.length;
+  const serverPlacedSignInPrompt = useMemo(
+    () =>
+      resolveServerPlacedSignInPrompt({
+        provider: serverPlacedProvider,
+        isLoadingModels,
+        modelLoadFailed,
+        modelCount: offeredModelCount,
+      }),
+    [isLoadingModels, modelLoadFailed, offeredModelCount, serverPlacedProvider],
+  );
+  const parsedEnvironmentSelection = parseEnvironmentValue(
+    environmentSelectionValue,
+  );
+  const currentReuseEnvironmentId =
+    parsedEnvironmentSelection?.type === "reuse"
+      ? parsedEnvironmentSelection.environmentId
+      : null;
+  if (currentReuseEnvironmentId !== selectedReuseEnvironmentId) {
+    setSelectedReuseEnvironmentId(currentReuseEnvironmentId);
+  }
   const selectedThreadModel = activeModel?.model ?? selectedModel;
   const canSubmitPendingCatalog =
     isLoadingModels &&
@@ -1382,7 +1461,7 @@ export function NewThreadComposer({
         projectSources,
         reuseThreadOptions,
         reuseThreadOptionsLoading,
-        seededReuseEnvironment,
+        selectedReuseEnvironment,
       }),
     [
       environmentSelectionValue,
@@ -1393,7 +1472,7 @@ export function NewThreadComposer({
       projectSources,
       reuseThreadOptions,
       reuseThreadOptionsLoading,
-      seededReuseEnvironment,
+      selectedReuseEnvironment,
     ],
   );
   const parsedEnvironment = useMemo(
@@ -1492,7 +1571,7 @@ export function NewThreadComposer({
   const configurationPlugin =
     configurationMachineProvider === undefined
       ? undefined
-      : pluginList.data?.plugins.find(
+      : pluginList.data?.find(
           (plugin) => plugin.id === configurationMachineProvider.pluginId,
         );
   const setupRequiredProvider =
@@ -1739,7 +1818,7 @@ export function NewThreadComposer({
   );
 
   const initialPromptDraft = useInitialPromptDraft(seed?.initialPrompt ?? null);
-  const seedInitialPrompt = promptDraft.restoreIfEmpty;
+  const seedInitialPrompt = promptDraft.seedIfEmpty;
   const focusPromptBox = useCallback(() => {
     setLocalPromptBoxFocusRequest((current) => (current ?? 0) + 1);
   }, []);
@@ -1861,12 +1940,11 @@ export function NewThreadComposer({
       if (resource.kind === "thread") {
         const targetProjectId = resource.projectId ?? projectId;
         return () =>
-          void navigate(
-            getThreadRoutePath({
-              projectId: targetProjectId,
-              threadId: resource.threadId,
-            }),
-          );
+          openThread({
+            navigate: navigateRoute,
+            projectId: targetProjectId,
+            threadId: resource.threadId,
+          });
       }
       if (resource.kind === "project") {
         return () =>
@@ -1874,7 +1952,7 @@ export function NewThreadComposer({
       }
       return null;
     },
-    [navigate, projectId],
+    [navigate, navigateRoute, projectId],
   );
   const providerPromptActions = useMemo(
     () => buildProviderPromptActionProps(selectedProviderComposerActions),
@@ -1943,16 +2021,29 @@ export function NewThreadComposer({
       supportsServiceTier,
     ],
   );
-  const submissionEnvironment = selectedProviderMachineUnavailable
+  const pickedEnvironment = selectedProviderMachineUnavailable
     ? null
     : (selectedEnvironment ??
       (selectionScope === "new-thread" ? seed?.environment : undefined) ??
       null);
+  const environmentIsHint = serverPlacedProvider !== null;
+  const hintHidden = environmentIsHint && isProjectless;
+  const submissionEnvironment = !environmentIsHint
+    ? pickedEnvironment
+    : hintHidden
+      ? SERVER_PLACED_THREAD_ENVIRONMENT
+      : (pickedEnvironment ?? SERVER_PLACED_THREAD_ENVIRONMENT);
   const submissionBlocker = resolveNewThreadBlocker({
     environmentProviderInputsBlocker:
-      machineProviderInputs.blockedReason ?? environmentProviderInputsBlocker,
+      serverPlacedProvider !== null
+        ? null
+        : (machineProviderInputs.blockedReason ??
+          environmentProviderInputsBlocker),
     environmentSetupRequiredReason:
-      environmentSetupRequiredReason ?? machineServerAccessReason,
+      serverPlacedProvider !== null
+        ? null
+        : (environmentSetupRequiredReason ?? machineServerAccessReason),
+    signInRequiredMessage: serverPlacedSignInPrompt?.description ?? null,
     isCopyingAttachments,
     isLoadingModels: isLoadingModels && !canSubmitPendingCatalog,
     isSubmitting,
@@ -2107,6 +2198,7 @@ export function NewThreadComposer({
     [changeEnvironment],
   );
   const handleSelectReuse = useCallback(() => {
+    setRequestedReuseOptions(true);
     changeEnvironment(REUSE_VALUE_WITHOUT_ENVIRONMENT);
   }, [changeEnvironment]);
 
@@ -2114,7 +2206,10 @@ export function NewThreadComposer({
   const selectionState =
     useCommittedComposerState<NewThreadComposerSelectionState>((version) => ({
       version,
-      isSettled: modelCatalogIsSettled && !environmentInputsPending,
+      isSettled:
+        modelCatalogIsSettled &&
+        !environmentInputsPending &&
+        selectedReuseEnvironment?.status !== "pending",
       requestedProjectId: requestedCandidate,
       projectId,
       selectedProviderId,
@@ -2271,6 +2366,7 @@ export function NewThreadComposer({
           promptActions={promptActions}
           modeConfig={{
             environment: {
+              hidden: hintHidden,
               value: effectiveEnvironmentValue,
               sources: projectSources,
               disabled: locks.environment,
@@ -2312,7 +2408,29 @@ export function NewThreadComposer({
             machineProviderInputsSlot: machineProviderInputs.control,
             banner:
               options.banner ??
-              (machineServerAccessReason !== null ? (
+              (serverPlacedSignInPrompt !== null ? (
+                <ProviderRequirementBanner
+                  title={serverPlacedSignInPrompt.title}
+                  description={serverPlacedSignInPrompt.description}
+                  action={
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 shrink-0 px-3"
+                      onClick={() =>
+                        void navigate(
+                          getSettingsTargetPath({
+                            pluginId: serverPlacedSignInPrompt.pluginId,
+                          }),
+                        )
+                      }
+                    >
+                      Sign in
+                    </Button>
+                  }
+                />
+              ) : serverPlacedProvider !==
+                null ? null : machineServerAccessReason !== null ? (
                 <ProviderRequirementBanner
                   title={MACHINE_SERVER_ACCESS_TITLE}
                   description={machineServerAccessReason}
@@ -2322,7 +2440,9 @@ export function NewThreadComposer({
                       size="sm"
                       className="h-8 shrink-0 px-3"
                       onClick={() =>
-                        void navigate(getSettingsRoutePath("machines"))
+                        void navigate(
+                          getSettingsTargetPath({ section: "machines" }),
+                        )
                       }
                     >
                       Set up machine access
@@ -2348,7 +2468,7 @@ export function NewThreadComposer({
                       className="h-8 shrink-0 px-3"
                       onClick={() =>
                         void navigate(
-                          getPluginConfigurationRoutePath({
+                          getSettingsTargetPath({
                             pluginId: setupRequiredProvider.pluginId,
                           }),
                         )
@@ -2365,6 +2485,12 @@ export function NewThreadComposer({
             value: options.allowNoProject && isProjectless ? null : projectId,
             onChange: handleProjectChange,
             allowNoProject: options.allowNoProject,
+            ...(environmentIsHint
+              ? {
+                  noProjectLabel: SERVER_PLACED_NO_PROJECT_LABEL,
+                  noProjectIcon: SERVER_PLACED_NO_PROJECT_ICON,
+                }
+              : {}),
             createProject: options.createProject,
             isLoading: projectPickerIsLoading,
             disabled:
@@ -2494,6 +2620,10 @@ export function NewThreadComposer({
       submitDisabledReason,
       submissionBlockerReason,
       machineServerAccessReason,
+      serverPlacedProvider,
+      environmentIsHint,
+      hintHidden,
+      serverPlacedSignInPrompt,
       setupRequiredProvider,
       environmentSetupRequiredReason,
       navigate,

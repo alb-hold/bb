@@ -353,10 +353,7 @@ describe("Account Pooler archive undo grace", () => {
     expect(await host.bb.storage.kv.get(`retry-route:${thread.id}`)).toBeUndefined();
 
     const secretDir = path.join(
-      dataDir,
-      "plugins",
-      "account-pool",
-      "secrets",
+      host.bb.storage.experimental_directory(),
       "accounts",
     );
     const postMintFiles = await readdir(secretDir);

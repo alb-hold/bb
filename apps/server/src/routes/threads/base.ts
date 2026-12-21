@@ -1,8 +1,10 @@
 import { finishThreadPage, parseThreadCursor } from "./list-pagination.js";
 import { nativeThreadExitRuntime } from "../../services/threads/thread-runtime-display.js";
+import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { and, eq, ne } from "drizzle-orm";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
+import { readSidebarThreadPage } from "../../services/threads/sidebar-thread-page.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
 import {
   THREAD_SEARCH_LIMIT_PER_GROUP_DEFAULT,
@@ -92,6 +94,11 @@ import { syncThreadTitleToProvider } from "../../services/threads/thread-command
 import { requestThreadStorageDeletion } from "../../services/threads/thread-lifecycle.js";
 import { createThreadFromRequest } from "../../services/threads/thread-create.js";
 import { createThreadForkFromRequest } from "../../services/threads/thread-fork.js";
+import {
+  attributeToVerifiedCaller,
+  getRequestSource,
+  getRequestUser,
+} from "../../request-context.js";
 import { requireChildThreadsConfirmation } from "../../services/threads/child-thread-confirmation.js";
 import {
   toThreadListEntryResponses,
@@ -258,6 +265,7 @@ function buildThreadSearchGroupResponse(
 
   return {
     total: args.group.total,
+    totalCapped: args.group.totalCapped,
     results: args.group.results.flatMap((result) => {
       const thread = threadEntriesById.get(result.thread.id);
       if (thread === undefined) {
@@ -360,6 +368,15 @@ export function registerThreadBaseRoutes(
     return context.json(
       listRunningThreadsWithIntendedHosts(deps) satisfies ThreadRunningResponse,
     );
+  });
+
+  get(routes.sidebarPage, (context, query) => {
+    if (query.sectionId) requireThreadSection(deps, query.sectionId);
+    const { rows, nextCursor } = readSidebarThreadPage(deps, query);
+    return context.json({
+      threads: toThreadListEntryResponses(deps, { threads: rows }),
+      nextCursor,
+    });
   });
 
   get(routes.list, async (context, query) => {
@@ -542,6 +559,11 @@ export function registerThreadBaseRoutes(
       deps,
       {
         ...payload,
+        ...attributeToVerifiedCaller(deps.logger, getRequestSource(context), {
+          senderThreadId: payload.senderThreadId,
+          originPluginId: payload.originPluginId,
+        }),
+        createdByUserId: getRequestUser(context),
         origin: payload.origin,
       },
       {
@@ -559,6 +581,7 @@ export function registerThreadBaseRoutes(
 
   post(routes.fork, async (context, payload) => {
     const thread = await createThreadForkFromRequest(deps, payload, {
+      createdByUserId: getRequestUser(context),
       ...(context.req.header(DEVICE_HANDOFF_CLIENT_TOKEN_HEADER) === undefined
         ? {}
         : {
@@ -1036,6 +1059,6 @@ export function registerThreadBaseRoutes(
           : getEnvironment(deps.db, deleted.environmentId),
       );
     }
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 }

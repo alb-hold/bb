@@ -354,6 +354,7 @@ async function renderPhoneHomeSidebar({
         activeProjectId: null,
         isCompactViewport,
         experimental_isVisible: true,
+        experimental_scrollElement: document.createElement("div"),
         onNavigate: vi.fn(),
         searchQuery: "",
       },

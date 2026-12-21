@@ -1,4 +1,5 @@
 import { WINDOW_FIND_OPEN_EVENT } from "@/lib/window-find";
+import { hasTextSelectionWithin } from "./gesture-dom.js";
 
 export type ScrollHoldEdge = "top" | "bottom";
 
@@ -77,6 +78,12 @@ const PROGRAMMATIC_SMOOTH_SESSION_MS = 1_000;
 const SESSION_EXTENSION_MS = 150;
 const MOMENTUM_SESSION_MS = 3_000;
 const FREE: ReadingPosition = { kind: "free" };
+const CONTENT_MUTATIONS: MutationObserverInit = {
+  attributeFilter: ["class", "hidden", "open"],
+  characterData: true,
+  childList: true,
+  subtree: true,
+};
 
 export function getDirectTimelineRows(list: Element): NodeListOf<HTMLElement> {
   return list.querySelectorAll<HTMLElement>(DIRECT_ROW_SELECTOR);
@@ -420,13 +427,13 @@ export class ScrollPositionKeeper {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener(WINDOW_FIND_OPEN_EVENT, onWindowFindOpen);
     window.addEventListener("focus", onWindowFocus);
+    const content = this.options.getContentElement();
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(() => {
         this.remeasure();
       });
       observer.observe(scrollElement);
-      const content = this.options.getContentElement();
       if (content !== null) {
         observer.observe(content);
         const parent = content.parentElement;
@@ -435,10 +442,25 @@ export class ScrollPositionKeeper {
         }
       }
     }
+    let mutationObserver: MutationObserver | undefined;
+    if (content !== null && typeof MutationObserver !== "undefined") {
+      let contentHeight = content.getBoundingClientRect().height;
+      const onContentMutation = () => {
+        const height = content.getBoundingClientRect().height;
+        if (height === contentHeight) {
+          return;
+        }
+        contentHeight = height;
+        this.remeasure();
+      };
+      mutationObserver = new MutationObserver(onContentMutation);
+      mutationObserver.observe(content, CONTENT_MUTATIONS);
+    }
     this.syncFloor();
     this.reconcile();
     return () => {
       observer?.disconnect();
+      mutationObserver?.disconnect();
       releaseTouchTargets();
       this.clearFloor();
       scrollElement.removeEventListener("scroll", onScroll);
@@ -690,18 +712,41 @@ export class ScrollPositionKeeper {
     } else {
       if (position.kind === "anchor")
         this.apply(scrollElement, false, true, true);
-      const current = this.position;
-      if (current.kind !== "anchor" || !this.isInView(scrollElement, current)) {
-        this.setPosition(this.capture(scrollElement) ?? FREE);
-      }
-      this.notifyLists();
-      if (this.position.kind === "anchor")
-        this.apply(scrollElement, false, true, true);
       this.setPosition(this.capture(scrollElement) ?? FREE);
     }
     if (this.deferred !== 0) this.scheduleDeferredWrite();
-    if (movedDown) this.attachDetachedAtEnd(scrollElement);
+    if (movedDown && this.attachDetachedAtEnd(scrollElement)) return;
+    if (position.kind === "bottom") {
+      this.notifyLists();
+      return;
+    }
+    const beforePosition = this.position;
+    const content = this.options.getContentElement();
+    const beforeContentHeight =
+      content !== null ? content.getBoundingClientRect().height : null;
+    const beforeElement =
+      beforePosition.kind === "anchor" ? beforePosition.element : null;
+    const beforeTop =
+      beforeElement !== null && beforeElement.isConnected
+        ? beforeElement.getBoundingClientRect().top
+        : null;
     this.notifyLists();
+    const layoutChanged =
+      beforePosition.kind !== "anchor" ||
+      beforeElement === null ||
+      !beforeElement.isConnected ||
+      (content !== null &&
+        content.getBoundingClientRect().height !== beforeContentHeight) ||
+      (beforeTop !== null &&
+        beforeElement.getBoundingClientRect().top !== beforeTop);
+    if (layoutChanged) {
+      if (this.position.kind === "anchor") this.apply(scrollElement, false);
+      this.setPosition(this.capture(scrollElement) ?? FREE);
+      if (this.deferred !== 0) this.scheduleDeferredWrite();
+      if (!(movedDown && this.attachDetachedAtEnd(scrollElement))) {
+        this.notifyLists();
+      }
+    }
   }
 
   remeasure(): void {
@@ -838,17 +883,6 @@ export class ScrollPositionKeeper {
       this.topRow.offset = this.edgeTop(scrollElement, this.topRow.element, "top");
     }
     if (notify) this.notifyLists(urgent);
-  }
-
-  private isInView(
-    scrollElement: HTMLElement,
-    position: Extract<ReadingPosition, { kind: "anchor" }>,
-  ): boolean {
-    const element = position.element;
-    if (element === null || !element.isConnected) return false;
-    const height = element.getBoundingClientRect().height;
-    const viewportHeight = this.viewportHeight || scrollElement.clientHeight;
-    return position.offset > -height && position.offset < viewportHeight;
   }
 
   private advancePendingRestore(scrollElement: HTMLElement): boolean {
@@ -1077,12 +1111,19 @@ export class ScrollPositionKeeper {
   }
 
   private followsUnexplainedScroll(): boolean {
-    return (
+    if (
       this.windowFindOpen ||
       (this.position.kind !== "bottom" &&
         this.pendingRestore === null &&
-        window.performance.now() >= this.restoreHoldUntil) ||
-      this.options.getScrollElement()?.querySelector("iframe:hover") != null
+        window.performance.now() >= this.restoreHoldUntil)
+    ) {
+      return true;
+    }
+    const scrollElement = this.options.getScrollElement();
+    return (
+      scrollElement !== null &&
+      (scrollElement.querySelector("iframe:hover") !== null ||
+        hasTextSelectionWithin(scrollElement))
     );
   }
 
@@ -1217,10 +1258,11 @@ export class ScrollPositionKeeper {
     }, RESTORE_WAIT_MS);
   }
 
-  private attachDetachedAtEnd(scrollElement: HTMLElement): void {
-    if (!this.isDetachedAtEnd(scrollElement)) return;
+  private attachDetachedAtEnd(scrollElement: HTMLElement): boolean {
+    if (!this.isDetachedAtEnd(scrollElement)) return false;
     this.setPosition({ kind: "bottom" });
     this.reconcile();
+    return true;
   }
 
   private scheduleAttachAtEnd(scrollElement: HTMLElement): void {

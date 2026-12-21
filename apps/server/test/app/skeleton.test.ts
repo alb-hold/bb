@@ -57,30 +57,6 @@ describe("server skeleton", () => {
     });
   });
 
-  it("serves install version metadata without auth", async () => {
-    const harness = await createTestAppHarness();
-    const { app } = createApp(harness.deps, {
-      bbAppArtifactService: {
-        getArtifact: async () => ({
-          digest: "a".repeat(64),
-          path: "/unused",
-          size: 0,
-        }),
-        getVersion: async () => "3.2.1-test",
-      },
-    });
-    try {
-      const response = await app.request("/install/version");
-      expect(response.status).toBe(200);
-      await expect(readJson(response)).resolves.toEqual({
-        version: "3.2.1-test",
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-      });
-    } finally {
-      await harness.cleanup();
-    }
-  });
-
   it("serves the cached server bb-app tarball without auth", async () => {
     const harness = await createTestAppHarness();
     const tarballPath = join(harness.config.dataDir, "fixture.tgz");
@@ -184,22 +160,6 @@ describe("server skeleton", () => {
       log.mockRestore();
       await harness.cleanup();
     }
-  });
-
-  it("echoes the launcher's launch id on /health only when one was given", async () => {
-    await withTestHarness({ launchId: "launch-123" }, async (harness) => {
-      const response = await harness.app.request("/health");
-      expect(response.status).toBe(200);
-      await expect(readJson(response)).resolves.toEqual({
-        ok: true,
-        launchId: "launch-123",
-      });
-    });
-    await withTestHarness(async (harness) => {
-      await expect(
-        readJson(await harness.app.request("/health")),
-      ).resolves.toEqual({ ok: true });
-    });
   });
 
   it("rejects internal routes without a bearer token", async () => {

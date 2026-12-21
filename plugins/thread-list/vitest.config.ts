@@ -8,6 +8,7 @@ const hasAppSources = existsSync(
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
+    globalSetup: ["@get-bb/plugin-sdk/testing/vitest-global-setup"],
     silent: "passed-only",
     name: "bb-plugin-thread-list",
     testTimeout: 20_000,

@@ -61,10 +61,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  SidebarContentElementProvider,
   SidebarGroupContent,
   SidebarStickyStack,
-  useSidebarContentElementRef,
+  useSidebarScrollArea,
 } from "../ui/sidebar.js";
 import {
   ChronologicalSectionThreadSections,
@@ -332,8 +331,8 @@ export function getSidebarThreadComparator(
     normalizedSort === "created"
       ? compareByCreatedAtDescending
       : compareStandardThreads;
-  return (left, right) => {
-    const comparison = base(left, right);
+  return (left, right, level) => {
+    const comparison = base(left, right, level);
     if (
       normalizedSort === "updated" &&
       (left.status === "active") !== (right.status === "active")
@@ -392,7 +391,9 @@ function ActiveThreadPagesControl({
 }: {
   activePages: PluginSidebarThreadsState["experimental_activePages"];
 }) {
-  const scrollElementRef = useSidebarContentElementRef();
+  const scrollArea = useSidebarScrollArea();
+  const scrollElement =
+    scrollArea.kind === "sidebar" ? scrollArea.element : null;
   const hasNextPage = activePages?.hasNextPage === true;
   const isFetchingNextPage = activePages?.isFetchingNextPage === true;
   const isFetchNextPageError = activePages?.isFetchNextPageError === true;
@@ -403,12 +404,11 @@ function ActiveThreadPagesControl({
       !hasNextPage ||
       isFetchingNextPage ||
       isFetchNextPageError ||
-      !fetchNextPage
+      !fetchNextPage ||
+      !scrollElement
     ) {
       return;
     }
-    const scrollElement = scrollElementRef?.current ?? null;
-    if (!scrollElement) return;
     const handleScroll = () => {
       if (scrollElement.scrollTop <= 0) return;
       if (
@@ -427,7 +427,7 @@ function ActiveThreadPagesControl({
     hasNextPage,
     isFetchNextPageError,
     isFetchingNextPage,
-    scrollElementRef,
+    scrollElement,
   ]);
 
   if (!hasNextPage || !fetchNextPage) return null;
@@ -452,13 +452,11 @@ function ActiveThreadPagesControl({
 export function ProjectListShell({ children }: ProjectListShellProps) {
   return (
     <ThreadRowNavigationProvider>
-      <SidebarContentElementProvider>
-        <div className="w-full min-w-0 overflow-x-clip">
-          <SidebarStickyStack data-sidebar-sticky-density="compact-actions">
-            <SidebarGroupContent>{children}</SidebarGroupContent>
-          </SidebarStickyStack>
-        </div>
-      </SidebarContentElementProvider>
+      <div className="w-full min-w-0 overflow-x-clip">
+        <SidebarStickyStack data-sidebar-sticky-density="compact-actions">
+          <SidebarGroupContent>{children}</SidebarGroupContent>
+        </SidebarStickyStack>
+      </div>
     </ThreadRowNavigationProvider>
   );
 }
@@ -581,7 +579,7 @@ interface ProjectModeSectionsProps
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   effectivePinnedThreadIds: ReadonlySet<string>;
-  onCreateProjectThread: (projectId: string) => void;
+  onCreateProjectThread: (projectId: string, split: boolean) => void;
   onProjectSelect?: () => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
   onToggleThreadCollapsed: ToggleCollapsedId;
@@ -846,7 +844,7 @@ function ProjectModeSections({
       onNewThread:
         personalProjectId === null
           ? undefined
-          : () => onCreateProjectThread(personalProjectId),
+          : (split: boolean) => onCreateProjectThread(personalProjectId, split),
       renderContent: (close: () => void) => (
         <ProjectThreadTree
           projectId={personalProjectId ?? undefined}
@@ -875,7 +873,8 @@ function ProjectModeSections({
         id,
         title: row.project.name,
         threads: getProjectThreadItemDescendants(items),
-        onNewThread: () => onCreateProjectThread(row.project.id),
+        onNewThread: (split: boolean) =>
+          onCreateProjectThread(row.project.id, split),
         renderContent: (close: () => void) => (
           <ProjectThreadTree
             projectId={row.project.id}
@@ -978,8 +977,8 @@ interface SectionModeSectionsProps extends BuiltInSectionRenderState {
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   sections: readonly SidebarSectionDefinition[];
-  onCreateThread: () => void;
-  onCreateThreadInSection: (sectionId: string) => void;
+  onCreateThread: (split: boolean) => void;
+  onCreateThreadInSection: (sectionId: string, split: boolean) => void;
   onProjectSelect?: () => void;
   onRemoveSection: (section: SidebarSectionDefinition) => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
@@ -1092,7 +1091,7 @@ interface MachineModeSectionsProps
   collapsedThreadIds: Set<string>;
   compareThreads: ThreadComparator;
   effectivePinnedThreadIds: ReadonlySet<string>;
-  onCreateThread?: () => void;
+  onCreateThread?: (split: boolean) => void;
   onProjectSelect?: () => void;
   onToggleEnvironmentCollapsed: ToggleCollapsedId;
   onToggleThreadCollapsed: ToggleCollapsedId;
@@ -1489,6 +1488,7 @@ function ProjectListComponent({
     personalProject,
     archived,
     activePages,
+    page,
     projectNamesById,
   } = useSidebarData(true);
   const requestNextActivePage = useCallback(() => {
@@ -1561,36 +1561,47 @@ function ProjectListComponent({
     latestComposeTarget.current = { navigate, onProjectSelect };
   });
   const openRootComposeForProject = useCallback(
-    (
-      projectId: string | null,
-      sectionId?: string,
-      hostId?: string,
+    ({
+      projectId,
+      sectionId = null,
+      hostId,
       pinned = false,
-    ) => {
+      split,
+    }: {
+      projectId: string | null;
+      sectionId?: string | null;
+      hostId?: string;
+      pinned?: boolean;
+      split: boolean;
+    }) => {
       const target = latestComposeTarget.current;
       target.onProjectSelect?.();
       target.navigate.toCompose({
         ...(projectId !== null ? { projectId } : {}),
-        placement: { sectionId: sectionId ?? null, pinned },
+        placement: { sectionId, pinned },
         ...(hostId ? { hostId } : {}),
         focusPrompt: true,
+        ...(split ? { split: true } : {}),
       });
     },
     [],
   );
   const handleCreateProjectThread = useCallback(
-    (projectId: string) => {
-      openRootComposeForProject(projectId);
+    (projectId: string, split: boolean) => {
+      openRootComposeForProject({ projectId, split });
     },
     [openRootComposeForProject],
   );
   const projectActions = experimental_useSidebarProjectActions();
-  const handleCreateProjectlessThread = useCallback(() => {
-    openRootComposeForProject(personalProjectId);
-  }, [openRootComposeForProject, personalProjectId]);
+  const handleCreateProjectlessThread = useCallback(
+    (split: boolean) => {
+      openRootComposeForProject({ projectId: personalProjectId, split });
+    },
+    [openRootComposeForProject, personalProjectId],
+  );
   const handleCreateThreadInSection = useCallback(
-    (sectionId: string) => {
-      openRootComposeForProject(null, sectionId);
+    (sectionId: string, split: boolean) => {
+      openRootComposeForProject({ projectId: null, sectionId, split });
     },
     [openRootComposeForProject],
   );
@@ -1747,17 +1758,16 @@ function ProjectListComponent({
       <SidebarHeaderControls
         label={label}
         sectionId={sectionId}
-        onNewThread={
-          hostId
-            ? () =>
-                openRootComposeForProject(personalProjectId, undefined, hostId)
-            : () =>
-                openRootComposeForProject(
-                  sectionId === "pinned" ? null : personalProjectId,
-                  undefined,
-                  undefined,
-                  sectionId === "pinned",
-                )
+        onNewThread={(split) =>
+          openRootComposeForProject(
+            hostId
+              ? { projectId: personalProjectId, hostId, split }
+              : {
+                  projectId: sectionId === "pinned" ? null : personalProjectId,
+                  pinned: sectionId === "pinned",
+                  split,
+                },
+          )
         }
         showNewProject={sectionId === "threads"}
         open={openSidebarMenu === menuId}
@@ -2030,7 +2040,7 @@ function ProjectListComponent({
       }}
     >
       <ProjectListShell>
-        <SidebarDraftPresenceSync />
+        <SidebarDraftPresenceSync threads={threads} />
         <ActiveSidebarModeSections
           mode={organizationMode}
           renderMachine={() => (
@@ -2107,6 +2117,21 @@ function ProjectListComponent({
           )}
         />
         <ActiveThreadPagesControl activePages={activePages} />
+        {!activePages?.hasNextPage && page?.hasNextPage && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={page.isFetchingNextPage}
+            onClick={() => void page.fetchNextPage()}
+            aria-label="Load more threads"
+          >
+            {page.isFetchingNextPage
+              ? "Loading…"
+              : page.isFetchNextPageError
+                ? "Retry loading"
+                : "Load more threads"}
+          </Button>
+        )}
         {archived !== null && (
           <>
             {status === "ready" && archived.status !== "ready" && (

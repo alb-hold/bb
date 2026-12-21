@@ -1,5 +1,6 @@
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
 import { CLEANUP_SETTLE_TIMEOUT_MS } from "./constants.js";
+import { isSignInRequired } from "./services/access/require-sign-in.js";
 import {
   AUTO_UPDATE_CHECK_MS,
   createScheduledAppUpdateService,
@@ -44,10 +45,11 @@ import { initDb } from "./db.js";
 import { createApp } from "./server.js";
 import { PendingInteractionLifecycle } from "./services/interactions/pending-interactions.js";
 import { createMachineAuthService } from "./services/machine-auth.js";
+import { createThreadTokens } from "./services/threads/thread-tokens.js";
 import { resolveBuiltinSkillsRootPath } from "./services/skills/builtin-skills-copy.js";
 import { SkillTreeRegistry } from "./services/skills/injected-skills.js";
 import { PluginHostArtifactRegistry } from "./services/plugins/plugin-host-artifact-registry.js";
-import { createProviderNativeRootsCache } from "./services/providers/native-roots.js";
+import { createProjectSkillIndexCache } from "./services/skills/skill-listing.js";
 import { createProviderLiveCommandsCache } from "./services/providers/provider-live-commands.js";
 import { createAiServiceRegistry } from "./services/ai/ai-service-registry.js";
 import { createAppUpdateService } from "./services/system/app-update.js";
@@ -66,7 +68,6 @@ import { watchLauncherDisconnect } from "./services/system/launcher-disconnect.j
 import { createBbAppManagedConfigReloader } from "./services/system/bb-app-managed-config.js";
 import { startGatedPerformanceDiagnostics } from "./services/system/performance-diagnostics.js";
 import { createGatedQueryPlanObserver } from "./services/system/query-plan-audit.js";
-import { startGatedWalCheckpointer } from "./services/system/wal-checkpoint-experiment.js";
 import { startEventLoopStallMonitor } from "./services/system/event-loop-stall-monitor.js";
 import {
   runPeriodicSweeps,
@@ -74,6 +75,7 @@ import {
 } from "./services/system/periodic-sweeps.js";
 import { installProviderModelCatalogPrewarm } from "./services/providers/provider-model-catalog-prewarm.js";
 import { installProviderCliStatusPrewarm } from "./services/system/provider-cli-status-prewarm.js";
+import { installHostDerivedStateBaseline } from "./services/hosts/host-derived-state.js";
 import {
   createProviderRegistryService,
   type ProviderRegistryService,
@@ -99,6 +101,7 @@ import {
 } from "./ws/terminal-protocol.js";
 import { startDaemonLivenessChecks } from "./ws/daemon-protocol.js";
 import { WatchInterestCoordinator } from "./ws/watch-interests.js";
+import { notifyThreadsOfWorkEnvironmentChanges } from "./services/threads/thread-work-environment-changes.js";
 import { HostSharedPortCoordinator } from "./ws/host-shared-ports.js";
 import { disconnectImportedDaemonSessions } from "./internal/session-owner-side-effects.js";
 import {
@@ -106,9 +109,23 @@ import {
   refuseInterruptedServerImport,
   repairLastServerMoveHostName,
 } from "./services/server-move/pending-boot.js";
+import { Server as HttpServer } from "node:http";
+import {
+  LocalNetworkAccess,
+  setLocalNetworkAccess,
+} from "./services/server-routes/local-network.js";
+import {
+  isLocalNetworkOn,
+  refreshServerAccessOrigins,
+} from "./services/machines/server-access.js";
 import { createConnectHold } from "./services/server-move/connect-hold.js";
 import { isServerMoveFrozen } from "./services/server-move/freeze-state.js";
 import { reconcileServerMoveRunAtBoot } from "./services/server-move/reconcile.js";
+import {
+  createAccessService,
+  readOrCreateAccessSigningKey,
+  readOrCreateLocalAccessToken,
+} from "./services/access/access-service.js";
 import {
   retireServerProcess as retireProcessWithDeadline,
   SERVER_RETIRE_FORCE_EXIT_MS,
@@ -117,6 +134,8 @@ import {
   PluginToolCallRegistry,
   setPluginToolCallRegistry,
 } from "./services/plugins/plugin-tool-calls.js";
+
+const ADVERTISED_ROUTES_REFRESH_INTERVAL_MS = 60_000;
 
 const shutdownSockets = new WeakMap<HttpServer, Set<Socket>>();
 
@@ -415,6 +434,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   const walCheckpointer = startGatedWalCheckpointer({ db, hub, logger });
   walCheckpointer.attach(db.$client);
   const watchInterests = new WatchInterestCoordinator({ db, hub });
+  notifyThreadsOfWorkEnvironmentChanges({ db, hub });
   const sharedPorts = new HostSharedPortCoordinator({ db, hub });
   const lifecycleDedupers = createLifecycleDedupers();
   const appUrl = toOptionalString(serverConfig.BB_APP_URL);
@@ -429,7 +449,6 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     appVersion: serverConfig.BB_APP_VERSION,
     builtinSkillsRootPath: resolveBuiltinSkillsRootPath(),
     marketplaceUrl: serverConfig.BB_MARKETPLACE_URL,
-    connectGateKeysUrl: serverConfig.BB_CONNECT_GATE_KEYS_URL,
     customModels: [],
     dataDir: serverConfig.BB_DATA_DIR,
     featureFlags: serverConfig.featureFlags,
@@ -476,7 +495,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   });
 
   const telemetry = await createTelemetryService({
-    apiKey: serverConfig.BB_POSTHOG_API_KEY,
+    url: serverConfig.BB_TELEMETRY_URL,
     appInstall: appInstallFromServerConfig(serverConfig),
     appSurface: serverConfig.BB_APP_SURFACE,
     appVersion: serverConfig.BB_APP_VERSION,
@@ -493,9 +512,13 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     logger,
   });
   await machineAuth.ensureReady();
+  const threadTokens = await createThreadTokens({
+    dataDir: serverConfig.BB_DATA_DIR,
+    db,
+  });
   const skillTreeRegistry = new SkillTreeRegistry();
   const pluginHostArtifacts = new PluginHostArtifactRegistry();
-  const providerNativeRoots = createProviderNativeRootsCache();
+  const projectSkillIndexes = createProjectSkillIndexCache();
   const providerLiveCommands = createProviderLiveCommandsCache();
   const aiServices = createAiServiceRegistry({
     onStatusChange: () => hub.notifySystem(["config-changed"]),
@@ -507,6 +530,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     lifecycleDedupers,
     logger,
     machineAuth,
+    threadTokens,
     providerRegistry,
     pluginHostArtifacts,
     aiServices,
@@ -515,7 +539,8 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     terminalSessions,
   });
   pendingInteractions.start();
-  setPluginToolCallRegistry(new PluginToolCallRegistry({ logger }));
+  const pluginToolCalls = new PluginToolCallRegistry({ logger });
+  setPluginToolCallRegistry(pluginToolCalls);
 
   const appVersion = createAppVersionService({
     installKind: serverConfig.BB_APP_INSTALL_KIND ?? null,
@@ -539,6 +564,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     lifecycleDedupers,
     logger,
     machineAuth,
+    threadTokens,
     pendingInteractions,
     pluginHostArtifacts,
     providerRegistry,
@@ -601,6 +627,11 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     platform: process.platform,
     windowsUserPath: createWindowsUserPath(process.env),
   });
+  const access = createAccessService({
+    db,
+    localToken: await readOrCreateLocalAccessToken(runtimeConfig.dataDir),
+    signingKey: await readOrCreateAccessSigningKey(runtimeConfig.dataDir),
+  });
   const {
     app,
     closeWebSockets,
@@ -608,9 +639,9 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     pluginCatalogService,
     pluginService,
     serverMove,
-    tunnelIngress,
   } = createApp(
     {
+      access,
       cleanupSettleTimeoutMs: CLEANUP_SETTLE_TIMEOUT_MS,
       appUpdate,
       appVersion,
@@ -622,10 +653,11 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       lifecycleDedupers,
       logger,
       machineAuth,
+      threadTokens,
       pendingInteractions,
       providerRegistry,
       pluginHostArtifacts,
-      providerNativeRoots,
+      projectSkillIndexes,
       providerLiveCommands,
       aiServices,
       skillTreeRegistry,
@@ -656,6 +688,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       lifecycleDedupers,
       logger,
       machineAuth,
+      threadTokens,
       pendingInteractions,
       providerRegistry,
       pluginHostArtifacts,
@@ -688,6 +721,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     lifecycleDedupers,
     logger,
     machineAuth,
+    threadTokens,
     pendingInteractions,
     providerRegistry,
     pluginHostArtifacts,
@@ -705,6 +739,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     lifecycleDedupers,
     logger,
     machineAuth,
+    threadTokens,
     pendingInteractions,
     providerRegistry,
     pluginHostArtifacts,
@@ -724,6 +759,10 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     pendingServerMove === null
       ? installProviderCliStatusPrewarm(sweepDeps)
       : null;
+  const hostDerivedStateBaseline =
+    pendingServerMove === null
+      ? installHostDerivedStateBaseline(sweepDeps)
+      : null;
   if (pendingServerMove === null) {
     releaseSendsHeldAcrossRestart(sweepDeps);
     await runStartupRecoverySweep(sweepDeps).catch((error) => {
@@ -731,10 +770,13 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     });
   }
 
-  if (!isLoopbackHostname(serverConfig.BB_SERVER_BIND_HOST)) {
+  if (
+    !isLoopbackHostname(serverConfig.BB_SERVER_BIND_HOST) &&
+    !isSignInRequired(db)
+  ) {
     logger.warn(
       { bindHost: serverConfig.BB_SERVER_BIND_HOST },
-      "SECURITY WARNING: The public API is unauthenticated and permits command execution and file reads. Wildcard server binding must only be used behind a trusted network boundary.",
+      "SECURITY WARNING: Require sign-in is off, so anyone who can reach this address gets full access, including command execution and file reads. Turn it on with `bb access require-sign-in on`, or bind only behind a trusted network boundary.",
     );
   }
 
@@ -743,6 +785,9 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     logger,
     serverConfig,
   });
+  if (!(server instanceof HttpServer)) {
+    throw new Error("The bb server listener must be an HTTP/1.1 server");
+  }
   injectWebSocket(server);
   const terminalDataPlane =
     server instanceof HttpServer
@@ -788,6 +833,30 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       terminalDataPlane.hasAttachInFlight,
     );
   }
+  const localNetwork = new LocalNetworkAccess({
+    bindHost: serverConfig.BB_SERVER_BIND_HOST,
+    port: serverConfig.BB_SERVER_PORT,
+    logger,
+    isEnabled: () => isLocalNetworkOn({ db }),
+  });
+  setLocalNetworkAccess(localNetwork);
+  if (pendingServerMove === null) localNetwork.attach(server);
+  const refreshAdvertisedRoutes = () =>
+    refreshServerAccessOrigins({ db, hub, logger });
+  const stopRouteRefresh = hub.onChangedMessage((message) => {
+    if (
+      message.entity === "system" &&
+      message.changes.includes("config-changed")
+    ) {
+      localNetwork.reconcile();
+      refreshAdvertisedRoutes();
+    }
+  });
+  const routeRefreshInterval = setInterval(
+    refreshAdvertisedRoutes,
+    ADVERTISED_ROUTES_REFRESH_INTERVAL_MS,
+  );
+  routeRefreshInterval.unref();
 
   logger.info(
     {
@@ -819,10 +888,12 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
         pluginService,
         providerRegistry,
       }).finally(() => {
+        refreshAdvertisedRoutes();
         void serverMove.handlePluginsStarted();
       });
     }
     sweepInterval = setInterval(() => {
+      access.sweepExpired();
       if (!isServerMoveFrozen(db)) {
         void runPeriodicSweeps(sweepDeps);
       }
@@ -846,10 +917,15 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       appUpdate.dispose();
       providerModelCatalogPrewarm?.stop();
       providerCliStatusPrewarm?.stop();
+      hostDerivedStateBaseline?.stop();
       eventLoopStallMonitor.stop();
       await performanceDiagnostics.stop();
       stopDaemonLivenessChecks();
       stopWorkspaceWriteClaimHeartbeat({ db });
+      stopRouteRefresh();
+      clearInterval(routeRefreshInterval);
+      localNetwork.stop();
+      setLocalNetworkAccess(null);
       if (sweepInterval !== null) {
         clearInterval(sweepInterval);
       }
@@ -860,9 +936,11 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
         logger,
         stopPlugins: async () => {
           if (pendingServerMove !== null) return;
+          pluginToolCalls.deferDeliveriesToRestart();
           await pluginService.stop().catch((error: unknown) => {
             logger.warn({ err: error }, "Plugin shutdown failed");
           });
+          await pluginToolCalls.settleDeliveries();
         },
         stopPeriodicUpdateChecks: () =>
           pluginService.stopPeriodicUpdateChecks(),
@@ -874,7 +952,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
           await terminalSessions.flushRetainedOutputBeforeClose(signal);
         },
       });
-      await tunnelIngress.closeAll();
+      await telemetry.stop();
       await walCheckpointer.stop();
     })();
     return shutdownPromise;

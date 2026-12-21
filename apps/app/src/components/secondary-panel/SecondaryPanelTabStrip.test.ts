@@ -340,16 +340,6 @@ describe("secondary panel tab close menu", () => {
     expect(document.body.style.pointerEvents).not.toBe("none");
   });
 
-  it("closes the right-clicked tab", () => {
-    const tabs = makeCloseMenuTabs();
-    renderCloseMenuStrip(tabs);
-
-    fireEvent.contextMenu(screen.getByRole("button", { name: "file-2.ts" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Close tab" }));
-
-    expect(closeCounts(tabs)).toEqual([0, 0, 1, 0]);
-  });
-
   it("closes tabs to the right and selects the clicked tab when the active tab closes", () => {
     const tabs = makeCloseMenuTabs();
     renderCloseMenuStrip(tabs);

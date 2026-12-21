@@ -4,7 +4,7 @@ import {
   resolveContextProjectId,
   resolveContextThreadId,
 } from "./context-env.js";
-import { Agent, type Dispatcher } from "undici";
+import { getGlobalDispatcher, type Dispatcher } from "undici";
 import { cliFetch } from "./client.js";
 
 export interface PluginCliContributionEntry {
@@ -378,12 +378,14 @@ async function writePluginCliOutput(
 }
 
 export const PLUGIN_CLI_HEADERS_TIMEOUT_MS = 65 * 60 * 1000;
-let pluginCliDispatcher: Dispatcher | undefined;
 function getPluginCliDispatcher(): Dispatcher {
-  pluginCliDispatcher ??= new Agent({
-    headersTimeout: PLUGIN_CLI_HEADERS_TIMEOUT_MS,
-  });
-  return pluginCliDispatcher;
+  return getGlobalDispatcher().compose(
+    (dispatch) => (options, handler) =>
+      dispatch(
+        { ...options, headersTimeout: PLUGIN_CLI_HEADERS_TIMEOUT_MS },
+        handler,
+      ),
+  );
 }
 
 export async function runPluginCliCommand(

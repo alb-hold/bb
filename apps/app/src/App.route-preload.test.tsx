@@ -23,11 +23,18 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import {
+  startSplitPreloading,
+  whenCriticalLoadsSettled,
+} from "./lib/split-prefetch";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { AppRoutes, AuthCallbackRoute } from "./App";
-import { startSplitPreloading } from "./lib/split-prefetch";
 import { settleLazyModulesExcept } from "./test/lazy-modules";
+import {
+  LazyMarkdownHtml,
+  markdownHtmlSupport,
+} from "./components/ui/lazy-markdown-html";
 
 const downloads = await vi.hoisted(async () => {
   const { createDeferredPromise } = await import("@bb/test-helpers");
@@ -68,6 +75,7 @@ vi.mock("./views/thread-detail/ThreadDetailView", () => {
   return { ThreadDetailView: () => <p>Thread ready</p> };
 });
 
+afterAll(() => whenCriticalLoadsSettled());
 afterEach(() => {
   cleanup();
   appQueryClient.clear();
@@ -98,7 +106,7 @@ it("keeps the workspace chunk off routes that do not use it", async () => {
   expect(downloads.workspaceStarted).not.toHaveBeenCalled();
 });
 
-it("test-change-reason: the held-import harness makes Testing Library waitFor wait for the never-resolving workspace download, so vi.waitFor is used as upstream does; starts destination code before the workspace settles and keeps thread code off new-thread startup", async () => {
+it("test-change-reason: the held-import harness makes Testing Library waitFor wait for the never-resolving workspace download, so vi.waitFor is used as upstream does; starts destination code, with the html renderer for threads, before the workspace settles and keeps thread code off new-thread startup", async () => {
   const providers = vi.spyOn(sdk.providers, "list").mockResolvedValue([]);
   const environments = vi
     .spyOn(sdk.environments, "listProviders")
@@ -136,6 +144,7 @@ it("test-change-reason: the held-import harness makes Testing Library waitFor wa
     await new Promise((resolve) => setTimeout(resolve, 1200));
   });
   expect(downloads.thread).not.toHaveBeenCalled();
+  expect(LazyMarkdownHtml.isLoaded()).toBe(false);
   await vi.waitFor(() => expect(environments).toHaveBeenCalledTimes(1));
   expect(machines).toHaveBeenCalledTimes(1);
   expect(providers).toHaveBeenCalledTimes(1);
@@ -166,6 +175,8 @@ it("test-change-reason: the held-import harness makes Testing Library waitFor wa
   fireEvent.click(screen.getByRole("button", { name: "Open personal thread" }));
   await vi.waitFor(() => expect(downloads.thread).toHaveBeenCalledTimes(1));
   await settleLazyModulesExcept("./views/SplitWorkspaceRoute");
+  expect(LazyMarkdownHtml.isLoaded()).toBe(true);
+  expect(markdownHtmlSupport()).not.toBeNull();
   await vi.waitFor(() =>
     expect(downloads.prefetch).toHaveBeenCalledWith("thr_example"),
   );

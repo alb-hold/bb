@@ -1,6 +1,8 @@
-import { SecondaryPanelActions, SecondaryPanelActionsProvider } from "./SecondaryPanelActions";
+import {
+  SecondaryPanelActions,
+  SecondaryPanelActionsProvider,
+} from "./SecondaryPanelActions";
 import { TerminalSizeClaimSlot } from "@/components/thread/terminal/TerminalSizeClaimControl";
-import { ThreadInfoContentContext } from "@/components/secondary-panel/thread-info-registration";
 import {
   type CSSProperties,
   type FocusEvent,
@@ -15,9 +17,9 @@ import {
   useState,
 } from "react";
 import { useAtomValue } from "jotai";
+import { CORE_PLUGIN_ID } from "@bb/domain";
 import { Icon } from "@bb/shared-ui/icon";
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
-import { SecondaryPanelContentSkeleton } from "./SecondaryPanelContentSkeleton";
 import { TabVisibleContext } from "./tab-visibility";
 import { Panel, PanelResizeHandle } from "react-resizable-panels";
 import { Button } from "@bb/shared-ui/button";
@@ -26,7 +28,8 @@ import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome
 import { COARSE_POINTER_COMPACT_ICON_BUTTON_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
-  PANEL_COLLAPSE_TRANSITION_CLASS,
+  getPanelCollapseTransitionClass,
+  usePanelCollapseTransitionsReadyContext,
   PANEL_RESIZE_HANDLE_LAYER_CLASS,
   PANEL_RESIZE_HIT_TARGET_CLASS,
 } from "./panelTransitionTokens";
@@ -201,7 +204,6 @@ export interface ThreadSecondaryPanelProps {
   canNavigateTabs?: boolean;
   areFixedTabsReady?: boolean;
   environmentId?: string;
-  metadataContent: ReactNode;
   tabs: readonly SecondaryPanelRenderableTab[];
   fixedTabs: readonly SecondaryPanelFixedTab[];
   onTabReorder: SecondaryPanelTabReorderHandler;
@@ -249,21 +251,13 @@ function panelTabPluginId(
     case "plugin-page-fixed":
       return tab.pluginId;
     case "plugin-fixed":
-      return tab.pluginId === "core" ? null : tab.pluginId;
+      return tab.pluginId === CORE_PLUGIN_ID ? null : tab.pluginId;
     default:
       return null;
   }
 }
 
-export function ThreadSecondaryPanel(props: ThreadSecondaryPanelProps) {
-  return (
-    <ThreadInfoContentContext.Provider value={props.metadataContent}>
-      <ThreadSecondaryPanelContent {...props} />
-    </ThreadInfoContentContext.Provider>
-  );
-}
-
-function ThreadSecondaryPanelContent({
+export function ThreadSecondaryPanel({
   activeTab,
   canNavigateTabs = true,
   areFixedTabsReady = true,
@@ -297,6 +291,7 @@ function ThreadSecondaryPanelContent({
   renderAsDrawer,
   isAtWindowTop = false,
 }: ThreadSecondaryPanelProps) {
+  const transitionsReady = usePanelCollapseTransitionsReadyContext();
   const newTabShortcut = useAppCommandShortcut("panel.newTab");
   const togglePanelShortcut = useAppCommandShortcut("panel.toggle");
   const boundFullScreenShortcut = useAppCommandShortcut(
@@ -777,7 +772,8 @@ function ThreadSecondaryPanelContent({
               className={cn(
                 "flex min-w-0 flex-1 items-center gap-1",
                 renderAsDrawer && "gap-0",
-                `transition-[padding] ${PANEL_COLLAPSE_TRANSITION_CLASS}`,
+                "transition-[padding]",
+                getPanelCollapseTransitionClass(transitionsReady),
                 reserveLeadingChrome &&
                   collapsedPanelTrafficLightReserveClassName,
               )}
@@ -837,9 +833,8 @@ function ThreadSecondaryPanelContent({
               <TitleBarScrollFade tone="sidebar" />
             ) : null}
             {browserSurface}
-            {isBrowserSurfaceActive ? null : holdsPanelContent ? (
-              <SecondaryPanelContentSkeleton />
-            ) : hasActiveSurfaceTab ? (
+            {isBrowserSurfaceActive ||
+            holdsPanelContent ? null : hasActiveSurfaceTab ? (
               <div
                 className={
                   isSurfaceTerminalActive || surfaceContentFillsRegion
@@ -885,9 +880,10 @@ function ThreadSecondaryPanelContent({
     );
   };
 
-  const shouldEnableSidebarSplits =
-    canRenderSidebarSplits(renderAsDrawer, splitPanelStateId) &&
-    areFixedTabsReady;
+  const shouldEnableSidebarSplits = canRenderSidebarSplits(
+    renderAsDrawer,
+    splitPanelStateId,
+  );
   useCompactTerminalLayoutRequest({
     enabled:
       !canRenderSidebarSplits(renderAsDrawer, splitPanelStateId) && isOpen,
@@ -938,6 +934,7 @@ function ThreadSecondaryPanelContent({
       canNavigateTabs={canNavigateTabs && isLayoutOpen}
       fixedTabIds={fixedTabs.map((tab) => tab.tab.id)}
       hasNewTabButton={showNewTabButton}
+      isTabListReady={areFixedTabsReady}
       onTabNavigated={(paneId, isNewTabButton) => {
         window.requestAnimationFrame(() => {
           const control = isNewTabButton
@@ -1206,6 +1203,7 @@ function SecondaryPanelResizeHandle({
   matchesSplitDividers,
   hitTargetRef,
 }: SecondaryPanelResizeHandleProps) {
+  const transitionsReady = usePanelCollapseTransitionsReadyContext();
   const isResizing = useAtomValue(threadSecondaryPanelResizingAtom);
   const dividerClass = useIsSidebarFramed() ? "bg-border" : "bg-border-seam";
   return (
@@ -1218,7 +1216,7 @@ function SecondaryPanelResizeHandle({
       className={cn(
         "group relative shrink-0 overflow-visible transition-[opacity,background-color]",
         PANEL_RESIZE_HANDLE_LAYER_CLASS,
-        PANEL_COLLAPSE_TRANSITION_CLASS,
+        getPanelCollapseTransitionClass(transitionsReady),
         isConversationCollapsed ? "cursor-default" : "cursor-col-resize",
         matchesSplitDividers
           ? [

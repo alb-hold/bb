@@ -14,43 +14,35 @@ import {
 } from "@testing-library/react";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-
-import type { ReactNode } from "react";
-
+import { useState, type ReactNode } from "react";
 import { Provider, createStore } from "jotai";
 
 import { mobileRecentsCollapsedThreadIdsAtom } from "./mobile-recents-collapse";
 
 import { MemoryRouter } from "react-router-dom";
-
 import { RouteLoadingSkeleton } from "@/components/ui/route-loading-skeleton";
-
 import {
   writeCachedSidebarBootstrap,
   readCachedSidebarBootstrap,
   SIDEBAR_BOOTSTRAP_CACHE_KEY,
   resetSidebarBootstrapCacheForTest,
 } from "@/lib/sidebar-bootstrap-cache";
-
 import {
   makeSidebarBootstrapResponse,
   makeProjectWithThreadsResponse,
 } from "@/test/fixtures/projects";
-
-import { afterEach, describe, expect, it, vi } from "vitest";
-
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
-
 import type { SystemEnvironmentProvider } from "@bb/server-contract";
-
 import { systemEnvironmentProvidersQueryKey } from "@/hooks/queries/environment-provider-queries";
-
 import {
   RecentThreadProviderMark,
   RecentThreadRowContent,
 } from "./RootComposeRecentRows";
-
-import { RootComposeMobileRecents } from "./RootComposeMobileRecents";
+import {
+  MOBILE_RECENT_ROW_HEIGHT_PX,
+  RootComposeMobileRecents,
+} from "./RootComposeMobileRecents";
 import { RECENT_THREAD_ROW_CLASS } from "./RootComposeRecentRows";
 
 import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
@@ -70,6 +62,7 @@ import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import { CORE_THREAD_ACTIONS } from "@/lib/thread-actions/core-thread-actions";
 
 import { ThreadActionCollectors } from "@/lib/thread-actions/thread-action-registry";
+import { holdSidebarThreads } from "@/test/fixtures/related-threads";
 
 
 const threadActions = vi.hoisted(() => ({
@@ -96,7 +89,6 @@ const sdkThreads = vi.hoisted(() => ({
 
 vi.mock("@/lib/sdk", () => ({ sdk: { threads: sdkThreads } }));
 
-
 const personalProvider: SystemEnvironmentProvider = {
   machineProviderId: null,
   id: "personal-workspace",
@@ -117,16 +109,22 @@ const personalProvider: SystemEnvironmentProvider = {
   inputs: null,
 };
 
-
 function TestProviders({
   children,
   store = createStore(),
+  threads = [],
   withSidebarEntries = false,
 }: {
   children: ReactNode;
   store?: ReturnType<typeof createStore>;
+  threads?: readonly ThreadListEntry[];
   withSidebarEntries?: boolean;
 }) {
+  const [queryClient] = useState(() => {
+    const client = new QueryClient();
+    holdSidebarThreads(client, threads);
+    return client;
+  });
   const body = (
     <>
       <ThreadActionCollectors
@@ -138,7 +136,7 @@ function TestProviders({
   );
   return (
     <Provider store={store}>
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <MemoryRouter>
           {withSidebarEntries ? (
             <SidebarThreadEntriesProvider navigation={undefined}>
@@ -213,11 +211,121 @@ function makeIdleThread(
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 
+describe("mobile recents pagination", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+  });
+
+  function renderRecents(highlightedThreadId: string | null = null) {
+    const threads = Array.from({ length: 120 }, (_, index) =>
+      makeIdleThread({
+        id: `thr_recent_${index + 1}`,
+        title: `Recent thread ${index + 1}`,
+        latestAttentionAt: 120 - index,
+      }),
+    );
+    return render(
+      <TestProviders threads={threads}>
+        <div data-page-scroll-viewport="">
+          <RootComposeMobileRecents
+            highlightedThreadId={highlightedThreadId}
+            projectNamesById={new Map()}
+            providersById={new Map()}
+            showCreatingRow={false}
+            threads={threads}
+          />
+        </div>
+      </TestProviders>,
+    );
+  }
+
+  const initialRowCount = Math.max(
+    30,
+    Math.ceil(window.innerHeight / MOBILE_RECENT_ROW_HEIGHT_PX) + 1 + 15,
+  );
+
+  it("keeps the initial window bounded after effects and timers flush", async () => {
+    vi.useFakeTimers();
+    renderRecents();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(screen.getAllByRole("link")).toHaveLength(initialRowCount);
+    expect(
+      screen.queryByRole("link", { name: /^Open Recent thread 120\b/ }),
+    ).toBeNull();
+  });
+
+  it("loads 40 more rows per sentinel intersection and disconnects at the end", () => {
+    const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const observerOptions = vi.fn();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(
+          callback: (entries: { isIntersecting: boolean }[]) => void,
+          options: IntersectionObserverInit,
+        ) {
+          callbacks.push(callback);
+          observerOptions(options);
+        }
+
+        observe = observe;
+        disconnect = disconnect;
+      },
+    );
+    const { container } = renderRecents();
+    const sentinel = container.querySelector("[data-mobile-recents-sentinel]");
+    expect(sentinel).not.toBeNull();
+    expect(observe).toHaveBeenCalledWith(sentinel);
+    expect(observerOptions).toHaveBeenCalledWith({
+      root: container.querySelector("[data-page-scroll-viewport]"),
+      rootMargin: "300px 0px",
+    });
+
+    act(() => callbacks[0]?.([{ isIntersecting: false }]));
+    expect(screen.getAllByRole("link")).toHaveLength(initialRowCount);
+
+    for (const [index, rowCount] of [
+      initialRowCount + 40,
+      initialRowCount + 80,
+      120,
+    ].entries()) {
+      act(() => callbacks[index]?.([{ isIntersecting: true }]));
+      expect(screen.getAllByRole("link")).toHaveLength(rowCount);
+    }
+    expect(
+      container.querySelector("[data-mobile-recents-sentinel]"),
+    ).toBeNull();
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(disconnect).toHaveBeenCalledTimes(3);
+  });
+
+  it("includes a highlighted thread beyond the initial window", () => {
+    renderRecents("thr_recent_85");
+
+    expect(screen.getAllByRole("link")).toHaveLength(85);
+    expect(
+      screen.getByRole("link", { name: /^Open Recent thread 85\b/ }),
+    ).not.toBeNull();
+  });
+});
 
 describe("mobile recents hierarchy interaction", () => {
   function renderTree() {
@@ -727,7 +835,7 @@ describe("RootComposeMobileRecents", () => {
     vi.useFakeTimers();
     const thread = makeThread();
     render(
-      <TestProviders>
+      <TestProviders threads={[thread]}>
         <CompactViewportOverrideProvider isCompactViewport>
           <RootComposeMobileRecents
             highlightedThreadId={null}

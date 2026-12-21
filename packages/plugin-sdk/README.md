@@ -28,7 +28,7 @@ thread-context action tab resolves against `experimental_newThreadPanelAction`
 with the same id. `toggleTab(options)` closes the panel when that tab is
 showing and otherwise opens it, and `close()` closes the panel. Commands,
 thread actions, message actions and panel actions receive the same controller
-as `experimental_panel`.
+as `panel`.
 
 Use `UrlLink` for a real anchor that applies BB's current
 in-app/external-browser preference on ordinary HTTP(S) activation, or
@@ -39,7 +39,7 @@ adds `noopener noreferrer` unless `rel` explicitly contains `opener`, so a
 newly opened page cannot control BB by accident. The frontend harness records
 both forms in `navigateCalls` and accepts an `openUrl` behavior option.
 
-Use `experimental_FileLink` for an explicit live workspace, host, or
+Use `experimental_FileLink` for an explicit live folder, host, or
 thread-storage file. Ordinary activation opens the shared BB preview and its
 context menu exposes built-in/plugin viewers, preferred external opening, and
 copy actions. Valid targets expose an encoded, scheme-safe anchor href so
@@ -55,7 +55,7 @@ the current host accepted the intent. Pass `opener: "<id>"` to
 `experimental_useCanOpenFileExternally(target)` hook reports whether the
 external open can succeed now (false while loading) and re-renders the
 component when that changes; use it to disable an Open externally control.
-Targets never infer an ambient workspace.
+Targets never infer an ambient environment.
 The frontend harness records both methods and accepts `openFilePreview`,
 `openFileExternally`, and `canOpenFileExternally` behavior options.
 
@@ -208,7 +208,9 @@ await scripts.lifecycle.dispose();
 ```
 
 `loadPluginApp` installs the runtime and validates all registrations; pass the
-imported module or a thunk. `@get-bb/plugin-sdk/app` exports look the runtime
+imported module or a thunk, and `{ hasServers: true }` to define the app as bb
+Desktop or the mobile app would (`experimental_hasServers()` is false
+otherwise). `@get-bb/plugin-sdk/app` exports look the runtime
 up when they are called or rendered, so a static import of `app.tsx` or of
 components works too. `mountPluginContentScripts` mirrors the host's ordered mount,
 rollback, independent per-window signal, and exact-once disposal. `renderSlot` supplies

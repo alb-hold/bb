@@ -8,6 +8,7 @@ export interface BundledPluginDefinition {
   pluginId: string;
   autoInstall: boolean;
   defaultEnabled: boolean;
+  buildsFromSource?: boolean;
 }
 
 export interface BundledPluginRegistration extends BundledPluginDefinition {
@@ -76,11 +77,6 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
-    name: "connect-next",
-    pluginId: "bb--connect-next",
-    defaultEnabled: false,
-  },
-  {
     name: "environment-project-checkout",
     pluginId: "environment-project-checkout",
     defaultEnabled: true,
@@ -134,6 +130,12 @@ export const BUILTIN_PLUGINS = [
     name: "provider-pi",
     pluginId: "provider-pi",
     defaultEnabled: true,
+  },
+  {
+    name: "bb-harness",
+    pluginId: "bb--harness",
+    defaultEnabled: true,
+    buildsFromSource: true,
   },
   {
     name: "provider-usage",
@@ -196,6 +198,11 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
+    name: "skills",
+    pluginId: "bb--skills",
+    defaultEnabled: true,
+  },
+  {
     name: "navigation",
     pluginId: "navigation",
     defaultEnabled: true,
@@ -206,6 +213,11 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: false,
   },
   {
+    name: "mcp-gateway",
+    pluginId: "bb--mcp-gateway",
+    defaultEnabled: true,
+  },
+  {
     name: "mcp",
     pluginId: "bb--mcp",
     defaultEnabled: false,
@@ -213,6 +225,11 @@ export const BUILTIN_PLUGINS = [
   {
     name: "scheduled-send",
     pluginId: "scheduled-send",
+    defaultEnabled: true,
+  },
+  {
+    name: "bulk-reply",
+    pluginId: "bulk-reply",
     defaultEnabled: true,
   },
   {
@@ -244,6 +261,11 @@ export const BUILTIN_PLUGINS = [
     name: "github-star",
     pluginId: "bb--github-star",
     defaultEnabled: true,
+  },
+  {
+    name: "server-switcher",
+    pluginId: "bb--server-switcher",
+    defaultEnabled: false,
   },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
@@ -284,6 +306,11 @@ export const OFFICIAL_PLUGINS = [
   {
     name: "theme-preview",
     pluginId: "theme-preview",
+    defaultEnabled: true,
+  },
+  {
+    name: "tailscale",
+    pluginId: "bb--tailscale",
     defaultEnabled: true,
   },
 ].map((plugin): BundledPluginDefinition => ({

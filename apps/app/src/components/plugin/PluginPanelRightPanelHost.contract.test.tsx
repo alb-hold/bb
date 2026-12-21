@@ -18,7 +18,7 @@ import {
   collectPluginAppRegistrations,
   definePluginApp,
 } from "@/lib/plugin-app-definition";
-import { resetFocusedAppPanelControllersForTest } from "@/lib/app-fixed-tab-navigation";
+import { resetFocusedAppNavigationSurfacesForTest } from "@/lib/app-navigation-host";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import {
   CONTRACT_PLUGIN_ID,
@@ -29,6 +29,7 @@ import {
   contractActionPanelTabId,
   contractTarget,
   describePanelControllerContract,
+  readContractNavigate,
   readContractPanel,
   readContractTabs,
   snapshotFromState,
@@ -36,6 +37,7 @@ import {
   type ContractStateSink,
   type PanelContractSurface,
 } from "@/test/panel-controller-contract";
+import { makeTerminalSession } from "@/test/fixtures/terminal-sessions";
 import { PluginContext } from "./plugin-context";
 import { getPluginPagePanelStateId } from "./plugin-page-panel-state";
 import { PluginPanelRightPanelHost } from "./PluginPanelRightPanelHost";
@@ -59,6 +61,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandHandler: (command: string, handler: () => boolean | void) => {
     appCommandHandlers.set(command, handler);
   },
+  useAppCommandFocusedPluginPage: () => undefined,
   useAppCommandShortcut: () => null,
 }));
 vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
@@ -66,6 +69,7 @@ vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
 }));
 vi.mock("@/hooks/queries/plugin-settings-queries", () => ({
   usePluginList: () => ({ data: { plugins: [] } }),
+  useCachedPluginList: () => undefined,
 }));
 vi.mock("@/hooks/queries/plugin-catalog-queries", () => ({
   usePluginCatalogSearch: () => ({ data: { entries: [], collections: [] } }),
@@ -76,9 +80,10 @@ vi.mock("@/hooks/queries/host-queries", () => ({
 vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemConfig: () => ({ data: { primaryHostId: null } }),
 }));
-vi.mock("@/lib/bb-desktop", () => ({
+vi.mock("@/lib/bb-desktop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/bb-desktop")>()),
   getDesktopBrowserApi: () => null,
-  isDesktopBrowserAvailable: () => false,
+  isDesktopBrowserAvailable: () => true,
 }));
 vi.mock("react-resizable-panels", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-resizable-panels")>()),
@@ -182,7 +187,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   removePluginSlotRegistrations(CONTRACT_PLUGIN_ID);
-  resetFocusedAppPanelControllersForTest();
+  resetFocusedAppNavigationSurfacesForTest();
 });
 
 async function mountSurface(
@@ -252,6 +257,22 @@ async function mountSurface(
     );
   return {
     panel: () => readContractPanel(probe),
+    navigation: {
+      navigate: () => readContractNavigate(probe),
+      open: {
+        terminal: makeTerminalSession({
+          id: "term_contract",
+          threadId: null,
+          environmentId: null,
+          hostId: "host_contract",
+        }),
+        file: {
+          target: { kind: "host", hostId: "host_contract", path: "/a.md" },
+          location: null,
+        },
+        url: "https://example.com/contract",
+      },
+    },
     snapshot: () => snapshotFromState(sink),
     tabs: () => readContractTabs(probe),
     renderedTabVisible: () =>
@@ -278,7 +299,7 @@ async function mountSurface(
 
 describePanelControllerContract(
   "plugin nav-panel page",
-  { fixedTabs: true },
+  { fixedTabs: true, actionTabs: true, navigation: true },
   mountSurface,
 );
 

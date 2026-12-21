@@ -32,20 +32,6 @@ async function configExperiments(harness: TestAppHarness) {
 }
 
 describe("experiments settings", () => {
-  it.each([false, true])(
-    "reports startup permission %s independently of the experiment",
-    async (available) => {
-      await withTestHarness(async (harness) => {
-        harness.deps.config.performanceDiagnosticsAvailable = available;
-        await putExperiments(harness, { performanceDiagnostics: true });
-        const response = await harness.app.request("/api/v1/system/config");
-        const body = systemConfigResponseSchema.parse(await readJson(response));
-        expect(body.performanceDiagnosticsAvailable).toBe(available);
-        expect(body.experiments.performanceDiagnostics).toBe(true);
-      });
-    },
-  );
-
   it("persists every experiment a PUT sets and serves it in /system/config", async () => {
     await withTestHarness(async (harness) => {
       const allOn = Object.fromEntries(
@@ -62,19 +48,12 @@ describe("experiments settings", () => {
   it("changes only the experiments a PUT names", async () => {
     await withTestHarness(async (harness) => {
       await putExperiments(harness, { serverMove: true });
-      const put = await putExperiments(harness, { threadContextCard: true });
+      const put = await putExperiments(harness, { serverRoutes: true });
       expect(put.status).toBe(200);
       expect(experimentsSchema.parse(await readJson(put))).toEqual({
-        agentCpuPriority: false,
-        compactExpiredCache: false,
-        keyedPluginCss: false,
+        ...defaultExperiments,
         serverMove: true,
-        performanceDiagnostics: false,
-        pluginUpdates: false,
-        resumeDaemonSessions: false,
-        skipFocusedThreadNotifications: false,
-        threadContextCard: true,
-        walCheckpointWorker: false,
+        serverRoutes: true,
       });
       expect(
         harness.db.$client
@@ -83,7 +62,7 @@ describe("experiments settings", () => {
           )
           .all()
           .map((row) => row.key),
-      ).toEqual(["serverMove", "threadContextCard"]);
+      ).toEqual(["serverMove", "serverRoutes"]);
     });
   });
 
@@ -121,6 +100,13 @@ describe("experiments settings", () => {
       harness.db.$client.prepare("DELETE FROM system_experiments").run();
       expect(await configExperiments(harness)).toEqual(earlyAdopterExperiments);
       expect((await configExperiments(harness)).pluginUpdates).toBe(true);
+      expect((await configExperiments(harness)).sidebarPagination).toBe(true);
+
+      expect(
+        (await putExperiments(harness, { sidebarPagination: false })).status,
+      ).toBe(200);
+      expect((await configExperiments(harness)).sidebarPagination).toBe(false);
+      harness.db.$client.prepare("DELETE FROM system_experiments").run();
 
       const { earlyAdopter: omitted, ...legacy } = defaultAppSettings;
       expect(omitted).toBe(false);
@@ -132,6 +118,11 @@ describe("experiments settings", () => {
         earlyAdopter: false,
       });
       expect(await configExperiments(harness)).toEqual(defaultExperiments);
+      expect((await configExperiments(harness)).sidebarPagination).toBe(false);
+      expect(
+        (await putExperiments(harness, { sidebarPagination: true })).status,
+      ).toBe(200);
+      expect((await configExperiments(harness)).sidebarPagination).toBe(true);
     });
   });
 });

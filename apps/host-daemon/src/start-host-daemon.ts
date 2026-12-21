@@ -1,3 +1,4 @@
+import { readLocalAccessTokenSync } from "@bb/config/local-access-token";
 import { hostToolchain } from "@bb/process-utils";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
@@ -29,9 +30,15 @@ import {
 } from "./runtime-shell-env.js";
 import type { HostDaemonLogger } from "./logger.js";
 import {
+  signedMachineProxyTarget,
   startMachineAuthProxy,
   type MachineAuthProxy,
 } from "./machine-auth-proxy.js";
+import {
+  ServerRouteResolver,
+  persistServerRoutes,
+  readPersistedServerRoutes,
+} from "./server-routes.js";
 
 interface StartHostDaemonOptions {
   enrollKey?: string;
@@ -133,11 +140,28 @@ export async function startHostDaemon(
       dataDir,
     });
     lockDiagnosticsLogger = logger;
-    if (options.serverHeaders !== undefined) {
+    const routes = new ServerRouteResolver({
+      anchorUrl: serverUrl,
+      anchorHeaders: options.serverHeaders ?? {},
+      persisted: await readPersistedServerRoutes(dataDir, logger),
+      persist: persistServerRoutes(dataDir),
+      logger,
+    });
+    const sharesServerDataDir = readLocalAccessTokenSync(dataDir) !== null;
+    const proxyTarget = () =>
+      signedMachineProxyTarget({
+        hostKey,
+        target: routes.active(),
+        sharesServerDataDir,
+      });
+    if (
+      options.serverHeaders !== undefined ||
+      routes.candidates().length > 1 ||
+      Object.keys(proxyTarget().headers).length > 0
+    ) {
       machineAuthProxy = await startMachineAuthProxy({
         logger,
-        serverHeaders: options.serverHeaders,
-        serverUrl,
+        target: proxyTarget,
       });
     }
     setParcelWatcherBackend(
@@ -157,6 +181,7 @@ export async function startHostDaemon(
     const resolveRuntimeShellEnv = async () => {
       await hostToolchain.refresh();
       return prepareRuntimeShellEnv({
+        dataDir,
         bbExecutableDirectory,
         bbExecutablePath,
         hostDaemonPort: localApiConfig.port,
@@ -170,9 +195,8 @@ export async function startHostDaemon(
     const runtimeShellEnvResolvedAtMs = Date.now();
     app = await createHostDaemonApp({
       dataDir,
-      serverUrl,
+      routes,
       hostKey,
-      serverHeaders: options.serverHeaders,
       autoUpdate: options.autoUpdate,
       supervised: options.supervised,
       bridgeBundleDir: options.bridgeBundleDir,

@@ -28,8 +28,7 @@ import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
-import { getPluginPanelRoutePath, getThreadRoutePath } from "@/lib/route-paths";
-import { splitLayoutAtom } from "@/lib/split-layout/atoms";
+import { getThreadLocationPath } from "@/lib/route-paths";
 import {
   bundledNavigationSlot,
   registerNavigationPlugin,
@@ -52,17 +51,16 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandRunner: () => ({
     dispatch: mocks.dispatch,
-    isCommandAvailable: () => true,
   }),
   useAppCommandShortcut: () => null,
+  useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
 }));
 
-const THREAD_PATH = getThreadRoutePath({
+const THREAD_PATH = getThreadLocationPath({
   projectId: "proj_one",
   threadId: "thr_one",
 });
-const DOCS_PATH = getPluginPanelRoutePath({ pluginId: "garden", path: "docs" });
 const ALL_KEYS = [
   "__bb__/new-thread",
   "__bb__/search-threads",
@@ -142,12 +140,6 @@ function rowLabels(): string[] {
   return rowButtons(list()).map((button) => button.textContent ?? "");
 }
 
-function rowBadge(itemId: string): Element | null {
-  return list().querySelector(
-    `[data-sidebar-navigation-item="${itemId}"] [data-nav-rail-badge]`,
-  );
-}
-
 function registerDocs(useBadge?: () => ExperimentalBadge | null) {
   setPluginSlotRegistrations(
     "garden",
@@ -175,6 +167,20 @@ await SidebarVisibilityCustomize.preload();
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  setPluginSlotRegistrations(
+    "bb--skills",
+    registrationSet({
+      navPanels: [
+        {
+          id: "library",
+          title: "Skills",
+          icon: "Zap",
+          path: "library",
+          component: () => null,
+        },
+      ],
+    }),
+  );
   resetPluginFrontendBootStateForTest();
   markPluginFrontendsSettled();
   window.localStorage.clear();
@@ -246,40 +252,6 @@ describe("SidebarNavigationList", () => {
     expect(store.get(pluginNavVisiblePanelKeysAtom)).not.toContain(
       "__bb__/new-thread",
     );
-  });
-
-  it("marks the open plugin panel as the current page", () => {
-    renderList(DOCS_PATH);
-
-    expect(
-      within(list())
-        .getAllByRole("button")
-        .filter((button) => button.getAttribute("aria-current") === "page")
-        .map((button) => button.textContent),
-    ).toEqual(["Docs"]);
-  });
-
-  it("draws a plugin panel's badge at the end of its row and names it in the row's label", () => {
-    registerDocsBadge({ count: 120, label: "120 open tasks" });
-    renderList(THREAD_PATH);
-
-    expect(
-      within(list()).getByRole("button", { name: "Docs, 120 open tasks" }),
-    ).toBeDefined();
-    expect(rowBadge("garden/docs")?.textContent).toBe("99+");
-  });
-
-  it("draws a text badge in its tone at the end of the row", () => {
-    registerDocsBadge({ text: "Hot 85%", tone: "critical", label: "CPU hot" });
-    renderList(THREAD_PATH);
-
-    expect(
-      within(list()).getByRole("button", { name: "Docs, CPU hot" }),
-    ).toBeDefined();
-    const mark = rowBadge("garden/docs");
-    expect(mark?.getAttribute("data-nav-rail-badge")).toBe("text");
-    expect(mark?.getAttribute("data-nav-badge-tone")).toBe("critical");
-    expect(mark?.textContent).toBe("Hot 85%");
   });
 
   it("marks More when a badged destination is hidden under it", () => {

@@ -2,7 +2,11 @@ import { BbRequestTimeoutError } from "@bb/sdk/browser";
 import { asHttpError } from "@/lib/http-error";
 
 export type OperationFailureReason =
-  "host_unavailable" | "timed_out" | "not_found" | "permission" | "other";
+  | "host_unavailable"
+  | "timed_out"
+  | "not_found"
+  | "permission"
+  | "other";
 
 export function operationFailureReason(error: unknown): OperationFailureReason {
   if (error instanceof BbRequestTimeoutError) return "timed_out";

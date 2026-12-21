@@ -23,7 +23,6 @@ import type {
   ThreadCreateOrigin,
   ThreadQueuedMessage,
 } from "@bb/domain";
-import type { SendMessageRequest } from "@bb/server-contract";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
 import {
   applyPreparedThreadModelOverrideRecovery,
@@ -36,6 +35,7 @@ import {
 } from "../plugins/plugin-thread-events.js";
 import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
+import { ensureThreadQueueIsWritable } from "./thread-send.js";
 
 type QueueWaitDeps = {
   db: DbQueryConnection;
@@ -66,7 +66,7 @@ export function createQueuedMessageAutoSendPausedError(): ApiError {
 }
 
 export interface SettleQueueRowArgs {
-  row: QueuedThreadMessageRow;
+  rows: readonly QueuedThreadMessageRow[];
 }
 
 export interface QueuedDispatchMessage {
@@ -79,6 +79,7 @@ export interface QueuedDispatchMessage {
    */
   origin: ThreadCreateOrigin | null;
   originPluginId: string | null;
+  senderUserId?: string | null;
   requestedBy: StartedOnBehalfOf | null;
   payload: QueuedMessagePayload;
   systemNotice: QueuedMessageSystemNotice | null;
@@ -86,7 +87,8 @@ export interface QueuedDispatchMessage {
   resendOfClientRequestId?: string | null;
   overrideRecovery?: PreparedThreadModelOverrideRecovery | null;
   requestedModel?: string;
-  executionInputSources?: SendMessageRequest["executionInputSources"];
+  executionInputSources?: QueuedThreadMessageRow["executionInputSources"];
+  compactFirst?: boolean;
 }
 
 export interface RecordQueuedMessageWaitArgs {
@@ -94,7 +96,19 @@ export interface RecordQueuedMessageWaitArgs {
   message: QueuedDispatchMessage;
   placement: "back" | "front";
   waitingOn: QueuedMessageWaitingOn;
+  /**
+   * The sender's time, while it is still ahead. Passed every time the wait is
+   * written rather than left alone, because writing a wait is a fresh
+   * statement of when this row may run. Only the sender's time lives here, so
+   * whatever the row waits on, it never dispatches before it.
+   */
   sendAt: number | null;
+  recheckAt?: number | null;
+  /**
+   * Rows already claimed from the queue that this call is RETURNING rather
+   * than creating. Present on every drain re-attempt; absent when an inline
+   * send is queued for the first time.
+   */
   claimed: readonly ClaimedQueuedThreadMessageRow[] | null;
   requireThreadStatus?: Thread["status"];
 }
@@ -105,17 +119,18 @@ export function recordQueuedMessageWait(
 ): ThreadQueuedMessage | null {
   const claimed = args.claimed ?? [];
   const leadClaim = claimed[0];
-  let row: QueuedThreadMessageRow | null;
+  let rows: QueuedThreadMessageRow[];
 
   if (leadClaim === undefined) {
-    row = deps.db.transaction(
+    const queued = deps.db.transaction(
       (tx) => {
-        assertThreadHostAcceptsWork(tx, args.thread);
         const currentThread = getThread(tx, args.thread.id);
-        if (
-          !currentThread ||
-          currentThread.parentThreadId !== args.thread.parentThreadId
-        ) {
+        if (!currentThread) {
+          throw new ApiError(404, "thread_not_found", "Thread not found");
+        }
+        ensureThreadQueueIsWritable(currentThread);
+        assertThreadHostAcceptsWork(tx, args.thread);
+        if (currentThread.parentThreadId !== args.thread.parentThreadId) {
           throw new ThreadQueueScopeChangedError();
         }
         if (
@@ -134,6 +149,7 @@ export function recordQueuedMessageWait(
           threadId: args.thread.id,
           content: args.message.input,
           senderThreadId: args.message.senderThreadId,
+          senderUserId: args.message.senderUserId ?? null,
           origin: args.message.origin,
           originPluginId: args.message.originPluginId,
           requestedBy: args.message.requestedBy,
@@ -143,10 +159,13 @@ export function recordQueuedMessageWait(
           serviceTier: args.message.execution.serviceTier,
           waitingOn: args.waitingOn,
           sendAt: args.sendAt,
+          ...(args.recheckAt == null ? {} : { recheckAt: args.recheckAt }),
           payload: args.message.payload,
           systemNotice: args.message.systemNotice,
           deliveryMode: args.message.deliveryMode,
           resendOfClientRequestId: args.message.resendOfClientRequestId ?? null,
+          executionInputSources: args.message.executionInputSources ?? {},
+          compactFirst: args.message.compactFirst ?? false,
         });
         return args.placement === "front"
           ? moveQueuedThreadMessageToFrontInTransaction(tx, created)
@@ -154,8 +173,9 @@ export function recordQueuedMessageWait(
       },
       { behavior: "immediate" },
     );
+    rows = [queued];
   } else {
-    row = requeueClaimedQueuedThreadMessages(deps.db, deps.hub, {
+    rows = requeueClaimedQueuedThreadMessages(deps.db, deps.hub, {
       claims: claimed.map((claim) => ({
         id: claim.id,
         claimToken: claim.claimToken,
@@ -163,20 +183,27 @@ export function recordQueuedMessageWait(
       threadId: args.thread.id,
       waitingOn: args.waitingOn,
       sendAt: args.sendAt,
+      recheckAt: args.recheckAt ?? null,
+      compactFirstDone: !(args.message.compactFirst ?? false),
     });
   }
 
-  if (row === null) {
+  const entries = rows.map(toThreadQueuedMessage);
+  const entry = entries[0];
+  if (entry === undefined) {
+    // The claim no longer holds: the row was deleted under the drain, or a
+    // stale-claim sweep reclaimed it. Either way there is no row left to queue.
     return null;
   }
-  const entry = toThreadQueuedMessage(row);
-  emitPluginMessageQueued(entry);
+  for (const queued of entries) emitPluginMessageQueued(queued);
   deps.hub.notifyThread(args.thread.id, ["queue-changed"]);
   return entry;
 }
 
 export function settleQueueRowDispatched(args: SettleQueueRowArgs): void {
-  emitPluginMessageDispatched(toThreadQueuedMessage(args.row));
+  for (const row of args.rows) {
+    emitPluginMessageDispatched(toThreadQueuedMessage(row));
+  }
 }
 
 export function clearQueuedMessageWait(

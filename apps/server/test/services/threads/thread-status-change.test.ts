@@ -13,6 +13,7 @@ import {
   putThreadRowState,
   upsertHost,
   type DbConnection,
+  getOwnerUserId,
 } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import {
@@ -137,6 +138,7 @@ function setup(status: ThreadStatus): Setup {
     status: "ready",
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     environmentId: environment.id,
     providerId: "codex",
@@ -232,9 +234,11 @@ describe("applyLoggedThreadLifecycleEvent", () => {
           status: "active",
           runtime: {
             displayStatus: "active",
+            failure: null,
           },
           activity: NO_ACTIVITY,
           latestAttentionAt: row?.latestAttentionAt,
+          statusChangedAt: row?.statusChangedAt,
           updatedAt: row?.updatedAt,
         },
       },

@@ -28,7 +28,7 @@ bb pool account refresh <id>
 bb pool status [--json]
 bb pool routing <claude|codex> [--off]
 bb pool config
-bb pool config set <anthropicUpstreamBaseUrl|codexUpstreamBaseUrl|switchThreshold|parentMode> <value>
+bb pool config set <anthropicUpstreamBaseUrl|codexUpstreamBaseUrl|switchThreshold|accountSelection|parentMode> <value>
 bb pool parent [proxy|isolate]
 bb pool token rotate --machine <id-or-name>
 bb pool bypass <thread-id> [--off]
@@ -94,7 +94,10 @@ Code or Codex sessions receive the pool route and a secret token scoped to
 their thread. The machine token itself is never handed to an agent. Claude Code
 also receives `ENABLE_TOOL_SEARCH=true`, so tool search stays on through the
 pool, and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so Opus keeps its 1M
-context window instead of the 200k fallback for custom base URLs.
+context window instead of the 200k fallback for custom base URLs. Its token is
+also sent as `x-bb-account-pool-token` through `ANTHROPIC_CUSTOM_HEADERS`,
+because a remote machine's bb proxy replaces `Authorization` with the machine's
+host key.
 Claude Code skips its served model catalog behind the pool and lists only the
 models it cached under a personal login, so the pool also contributes
 `BB_CLAUDE_MODELS_URL`. The Claude Code model picker then lists the models
@@ -109,8 +112,11 @@ local Claude login before the pool can be disabled safely. Rotation keeps the
 prior token valid for ten minutes. Agents should pipe API keys to
 `--api-key-stdin`; the CLI rejects inline secret values. Prefer `--import` for
 an existing Claude Code login. The CLI Codex import path reads
-`~/.codex/auth.json` on the bb server host. `bb pool account add --provider gemini --import [--home <dir>]` pools an Antigravity sign-in. It loads Code Assist from the daily endpoint first and falls back to prod, then onboarding, only when daily has no project. When onboarding would otherwise go to standard-tier on prod with no project and no `GOOGLE_CLOUD_PROJECT`, bb onboards on daily to the default tier daily offers and takes the Google-managed project instead. An account Google serves on prod also loads prod and keeps prod's project when prod has one. Every Code Assist call sends the Antigravity runtime User-Agent, `antigravity/acp/<version> (aidev_client; os_type=<os>; arch=<arch>)`, with the version read from the installed `antigravity-acp` agent's ACP `initialize` reply; the import fails with a clear message when that version cannot be read. A usage refresh keeps using the last version it read when a later read fails; if no version was ever read, the account's usage status shows a `runtime_version` error and no Code Assist call is made. Add `--dry-run` to run the same checks without adding or onboarding anything: it prints whether the sign-in came from a token file or the keychain, the last 6 characters of the OAuth client id and where that client came from, the stored and refreshed token expiry times, the request User-Agent, each endpoint's tier ids with ineligibility reason codes and whether it has a project, the endpoint the import would use, and how many usage windows `retrieveUserQuotaSummary` returned, never an email, token, client secret, full client id, project id, file path or keychain account. The RPC is `account.probeImport` with `{provider: "gemini", home?}`. OAuth quota refreshes on add or
-enable and every five minutes while an account is idle. When a request finds no
+`~/.codex/auth.json` on the bb server host. `bb pool account add --provider gemini --import [--home <dir>]` pools an Antigravity sign-in. It loads Code Assist from the daily endpoint first and falls back to prod, then onboarding, only when daily has no project. When onboarding would otherwise go to standard-tier on prod with no project and no `GOOGLE_CLOUD_PROJECT`, bb onboards on daily to the default tier daily offers and takes the Google-managed project instead. An account Google serves on prod also loads prod and keeps prod's project when prod has one. Every Code Assist call sends the Antigravity runtime User-Agent, `antigravity/acp/<version> (aidev_client; os_type=<os>; arch=<arch>)`, with the version read from the installed `antigravity-acp` agent's ACP `initialize` reply; the import fails with a clear message when that version cannot be read. A usage refresh keeps using the last version it read when a later read fails; if no version was ever read, the account's usage status shows a `runtime_version` error and no Code Assist call is made. Add `--dry-run` to run the same checks without adding or onboarding anything: it prints whether the sign-in came from a token file or the keychain, the last 6 characters of the OAuth client id and where that client came from, the stored and refreshed token expiry times, the request User-Agent, each endpoint's tier ids with ineligibility reason codes and whether it has a project, the endpoint the import would use, and how many usage windows `retrieveUserQuotaSummary` returned, never an email, token, client secret, full client id, project id, file path or keychain account. The RPC is `account.probeImport` with `{provider: "gemini", home?}`. OAuth quota refreshes on add,
+enable, or re-login of an enabled account and every five minutes while an account
+is idle. Usage checks for accounts of the same provider run one at a time, and a
+failed or rate-limited check backs off from 30 seconds up to five minutes
+(longer when the provider's `Retry-After` asks for it). When a request finds no
 eligible account, the pool first refreshes the OAuth accounts it considers
 exhausted, at most once every 30 seconds per account, so a plan upgrade or an
 early reset takes effect on the next turn. Use
@@ -171,6 +177,38 @@ that family without moving the session's main pin. Session pins survive hub
 restarts, expire after 30 idle minutes, and the pool retains the 4,096 most
 recently used pins.
 
+`accountSelection` (default `stay`; settings: **Account selection**)
+can replace that rotation for new conversations and failovers:
+
+- `first` picks the first eligible account in priority order, so new
+  conversations return to an earlier account as soon as it is back below the
+  switch threshold.
+- `spread` picks the eligible account with the fewest conversations used in
+  the last hour, then the most weekly quota left relative to the time until
+  that window resets (an account with no weekly reading counts as on pace).
+- `expiring-first` picks the eligible account whose longest limit window (the
+  weekly window for Claude and Codex) resets soonest, so quota about to expire
+  is spent first. Accounts with no known or an already passed reset sort last.
+
+Ties keep the priority order. The switch threshold, pins, family detours and
+retries work as above. When a request leaves an account after an HTTP 408, 500,
+502, 503, 504 or 529 response or a connection failure, these options sort that
+account last for one minute, so `first` does not try a failing account on
+every new conversation. A successful response on the account ends the minute
+early.
+
+Accounts new conversations start on are `active: true` in
+`bb pool status --json` and `bb pool account list --json`, the Active column of
+`bb pool account list`, and an Active badge in settings:
+
+- With `stay`, the current account per provider is active. No account is
+  active until the provider's first routed request succeeds.
+- With `first` and `expiring-first`, the account the next new conversation
+  would start on is active.
+- With `spread`, every account new conversations are spread across is active:
+  the eligible accounts that are not held by a rate limit or sorted last after
+  a failure.
+
 An HTTP 408, 500, 502, 503, 504 or 529 response, or a connection failure,
 before the response starts, retries a pinned conversation on its own account
 first: up to twice, after 1 and then 2 seconds, or after the response's
@@ -212,9 +250,8 @@ Codex credits use the same fallback policy and availability pill. The pool reads
 `credits.has_credits` and `credits.unlimited` from usage responses and the
 corresponding `x-codex-credits-*` headers. Credit-only updates are accepted;
 omitted fields preserve prior observations. Workspace hard stops (the
-`workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types,
-or a reached spend control) block routing even below the subscription switch
-threshold and survive restarts. Other limit types, including unknown ones, do
+`workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types) block routing even below the subscription switch
+threshold and survive restarts. A reached spend control blocks credit fallback. Included requests can still route when a current plan window shows capacity and no applicable window is exhausted. Other limit types, including unknown ones, do
 not restrict the account. A refreshed allowance or spending-control observation can
 clear the matching restriction. JSON account/status responses expose
 `usageRestriction` (reason and optional reset time); the pool does not change
@@ -284,6 +321,21 @@ for these methods.
 The Fleet preview currently evaluates model-neutral quota windows. A request
 family is not part of these RPC inputs, so a family-specific quota may change
 the account selected for an actual request.
+
+## Plugins in the bb server
+
+A plugin that calls a model API from inside the bb server, such as bb harness,
+asks for a route with the discoverable `account-pool.v1.route` RPC, naming the
+model API it speaks: `{ api: "anthropic-messages" }` for the pool's Claude
+accounts, served at `<baseUrl>/v1/messages`, or
+`{ api: "openai-codex-responses" }` for its Codex accounts, served at
+`<baseUrl>/responses` over HTTP (no WebSocket), with the ChatGPT account id
+added by the hub. It answers `routed` with the base URL and a bearer token that
+belongs to the calling plugin, or `unavailable` while that routing is off or no
+account can serve. Only plugins may call it; the app and
+the CLI are refused. `bb pool status` lists the token as `plugin-<plugin id>`
+beside the machines. The token survives the machine pruning and is removed when
+its plugin is no longer installed.
 
 ## Nested bb servers
 

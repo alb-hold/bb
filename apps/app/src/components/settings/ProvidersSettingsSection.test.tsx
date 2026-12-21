@@ -38,6 +38,9 @@ vi.mock("@/hooks/queries/system-queries", () => ({
     data: { providers: mocks.providerStates },
     isPending: false,
   }),
+}));
+
+vi.mock("@/hooks/queries/system-settings-queries", () => ({
   useSystemProviderCatalog: () => ({ data: mocks.catalog, isPending: false }),
 }));
 
@@ -245,9 +248,7 @@ describe("ProvidersSettingsSection", () => {
       />,
     );
 
-    const providersSection = screen
-      .getByRole("heading", { name: "Providers" })
-      .closest("section");
+    const providersSection = screen.getByText("Alpha").closest("section");
     if (providersSection === null) throw new Error("Providers section missing");
     const rows = within(providersSection).getAllByText(/Alpha|Beta|Gamma/);
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -370,16 +371,14 @@ describe("ProvidersSettingsSection", () => {
         info: null,
       },
     ];
-    render(
+    const { container } = render(
       <ProvidersSettingsSection
         disabled={false}
         generalSettings={defaultAppSettings}
         onGeneralSettingsChange={vi.fn()}
       />,
     );
-    const section = screen
-      .getByRole("heading", { name: "Providers" })
-      .closest("section")!;
+    const section = container.querySelector("section")!;
     expect(
       within(section)
         .getAllByText(/^(Codex|Claude Code)$/)

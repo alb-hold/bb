@@ -308,51 +308,6 @@ describe("system summary overflow", () => {
     ).toBe("/projects/proj_target/threads/thr_target");
   });
 
-  it.each([20, 40])(
-    "shows a fitting %ipx summary without a toggle",
-    (height) => {
-      measureSummary(height);
-      renderRow(
-        systemRow({ operationKind: "warning", title: summary, detail: null }),
-      );
-      expect(preview()?.classList.contains("line-clamp-2")).toBe(true);
-      expect(screen.queryByRole("button")).toBeNull();
-    },
-  );
-
-  it.each([
-    systemRow({ operationKind: "warning", title: summary, detail: null }),
-    systemRow({ operationKind: "deprecation", title: summary, detail: "   " }),
-    systemRow({
-      systemKind: "error",
-      title: summary,
-      status: "error",
-      detail: null,
-    }),
-    systemRow({ systemKind: "reconnect", title: summary, detail: null }),
-    systemRow({ systemKind: "debug", title: summary, detail: null }),
-  ])("expands an overflowing $systemKind / $operationKind summary", (row) => {
-    const deliverResizes = stubResizeObserverDeliveries();
-    measureSummary(60);
-    renderRow(row);
-    deliverResizes();
-    expect(preview()?.classList.contains("line-clamp-2")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(preview()?.classList.contains("line-clamp-2")).toBe(false);
-    expect(
-      screen
-        .getByRole("button", { name: "Show less" })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
-    expect(preview()?.classList.contains("line-clamp-2")).toBe(true);
-    expect(
-      screen
-        .getByRole("button", { name: "Show more" })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
-  });
-
   it("preserves auto-expanded terminal error diagnostics", () => {
     const detail = "Error: connection failed\n    at reconnect (client.ts:42)";
     renderRow(

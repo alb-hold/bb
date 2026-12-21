@@ -4,6 +4,8 @@ export * from "./api/prompt-history-search.js";
 export * from "./api/spend.js";
 export * from "./api/writing-assistance.js";
 export * from "./api/native-terminal-threads.js";
+export * from "./api/thread-background-tasks.js";
+export * from "./api/thread-environments.js";
 export * from "./api/thread-tabs.js";
 export * from "./api/thread-row-state.js";
 export * from "./common.js";

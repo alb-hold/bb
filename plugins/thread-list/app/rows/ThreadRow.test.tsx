@@ -350,6 +350,7 @@ function renderThreadRow({
         },
       }
     : thread;
+  renderedRowThreads.set(rowThread.id, rowThread);
   const slot = renderSlot(
     { component: ThreadRowHarness },
     { thread: rowThread, projects, providers, ...harness },
@@ -401,6 +402,7 @@ function renderThreadRow({
   );
   return Object.assign(slot, {
     rerenderThreadRow(nextThread: PluginSidebarThread) {
+      renderedRowThreads.set(nextThread.id, nextThread);
       slot.lifecycle.rerender(
         <ThreadRowHarness
           thread={nextThread}
@@ -482,6 +484,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+const renderedRowThreads = new Map<string, PluginSidebarThread>();
+
 interface RanThreadAction {
   key: string;
   threadId: string;
@@ -494,7 +498,9 @@ function hostThreadActions({
   ran?: RanThreadAction[];
   archiveRun?: () => Promise<void>;
 } = {}): TestThreadActionsResolver {
-  return (thread, { requestRename }) => {
+  return ({ id }, { requestRename }) => {
+    const thread = renderedRowThreads.get(id);
+    if (thread === undefined) return [];
     const entry = (
       key: string,
       label: string,
@@ -558,6 +564,7 @@ async function expectRenamePresentation(outcome: RenamePresentationOutcome) {
 }
 
 afterEach(() => {
+  renderedRowThreads.clear();
   cleanup();
   vi.useRealTimers();
   pointerState.coarse = false;
@@ -2623,7 +2630,10 @@ describe("ThreadRow", () => {
         link.parentElement?.classList.contains(
           "pr-(--bb-sidebar-hover-actions-inset)",
         ),
-      ).toBe(true);
+      ).toBe(isCollapsed);
+      expect(
+        link.parentElement?.classList.contains("bb-sidebar-hover-actions-inset"),
+      ).toBe(!isCollapsed);
       const row = link.closest("[data-sidebar-rename-row]");
       expect(
         Array.from(row?.querySelectorAll("button") ?? [], (button) =>
@@ -3178,8 +3188,10 @@ describe("ThreadRow", () => {
   it("renames inline after a fine-pointer double click on a compact viewport", async () => {
     renderThreadRow({ isCompactViewport: true });
     const link = screen.getByRole("link", { name: "Open Thread" });
-    expect(fireEvent.click(link)).toBe(true);
-    expect(fireEvent.click(link)).toBe(false);
+    expect(fireEvent.click(link, { detail: 0 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 0 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 1 })).toBe(true);
+    expect(fireEvent.click(link, { detail: 2 })).toBe(false);
     expect(
       await screen.findByRole("textbox", { name: "Thread name" }),
     ).toHaveProperty("value", "Thread");
@@ -3290,33 +3302,6 @@ describe("ThreadRow", () => {
     fireEvent.touchEnd(link, { touches: [] });
   });
 
-  it("starts touch reordering from the thread row", () => {
-    const onTouchStart = vi.fn();
-    renderThreadRow({
-      options: {
-        ...DEFAULT_OPTIONS,
-        dragBindings: {
-          attributes: {
-            role: "button",
-            tabIndex: 0,
-            "aria-disabled": false,
-            "aria-pressed": undefined,
-            "aria-roledescription": "sortable",
-            "aria-describedby": "thread-sortable",
-          },
-          disabled: false,
-          isDragging: false,
-          listeners: { onTouchStart },
-          setActivatorNodeRef: vi.fn(),
-        },
-      },
-    });
-
-    fireEvent.touchStart(screen.getByRole("link", { name: "Open Thread" }));
-    expect(onTouchStart).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Reorder Thread" })).toBeNull();
-  });
-
   it("suppresses the click that follows a drag and drops the suppression afterwards", () => {
     const consumeClickSuppression = vi
       .fn<() => boolean>()
@@ -3344,9 +3329,11 @@ describe("ThreadRow", () => {
     const { rerenderThreadRow } = renderThreadRow({ thread });
     const link = screen.getByRole("link", { name: "Open Thread" });
 
-    fireEvent.click(link);
+    fireEvent.click(link, { detail: 1 });
     rerenderThreadRow(thread);
-    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }));
+    fireEvent.click(screen.getByRole("link", { name: "Open Thread" }), {
+      detail: 1,
+    });
 
     expect(
       await screen.findByRole("textbox", { name: "Thread name" }),

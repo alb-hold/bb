@@ -88,9 +88,10 @@ function makeSearchResponse(thread: ThreadListEntry): ThreadSearchResponse {
   return {
     active: {
       total: 1,
+      totalCapped: false,
       results: [{ thread, matches: [] }],
     },
-    archived: { total: 0, results: [] },
+    archived: { total: 0, totalCapped: false, results: [] },
   };
 }
 

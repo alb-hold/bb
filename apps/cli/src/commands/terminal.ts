@@ -13,6 +13,8 @@ import {
   type TerminalListScope,
 } from "@bb/sdk";
 import { TerminalWebSocketTransport } from "@bb/client-core";
+import { createNodeWebsocketFactory } from "@bb/sdk/node-websocket";
+import { websocketHeaders } from "../server-auth.js";
 import {
   type TerminalSession,
   type ThreadOpenSkipReason,
@@ -29,6 +31,11 @@ import {
   writeNativeHolderAttachMarker,
   writeNativeHolderPidMarker,
 } from "../native-holder.js";
+import {
+  outputJson,
+  printJsonResult,
+  reportCommandResult,
+} from "../command-result.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import {
@@ -42,7 +49,6 @@ import {
   type HelpCommandGroup,
 } from "../help-groups.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
-import { outputJson } from "./helpers.js";
 import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
 import {
   DEFAULT_TERMINAL_WAIT_MAX_OUTPUT_BYTES,
@@ -854,8 +860,7 @@ export function registerTerminalCommands(
         const session = await createCliBbSdk(getUrl()).terminals.get({
           terminalId,
         });
-        if (outputJson(opts, session)) return;
-        console.log(JSON.stringify(session, null, 2));
+        printJsonResult(session);
       }),
     );
 
@@ -1181,8 +1186,24 @@ export function registerTerminalCommands(
           terminalId,
           mode: opts.ifClean ? "if-clean" : "force",
         });
-        if (outputJson(opts, session)) return;
-        console.log(`Closed terminal ${terminalId}`);
+        reportCommandResult(
+          opts,
+          session,
+          session.status === "exited"
+            ? { text: [`Closed terminal ${terminalId}`], failure: null }
+            : {
+                text: [],
+                failure: {
+                  message: opts.ifClean
+                    ? `Terminal ${terminalId} was left open because it received user input`
+                    : `Terminal ${terminalId} is still ${session.status}`,
+                  code: "terminal_not_closed",
+                  hint: opts.ifClean
+                    ? `Close it anyway with bb terminal close ${terminalId}.`
+                    : null,
+                },
+              },
+        );
       }),
     );
 
@@ -1247,6 +1268,24 @@ async function resolveTerminalCreateScope(
   opts: TerminalScopeOptions,
   serverUrl: string,
 ): Promise<TerminalCreateScope> {
+  if (opts.thread !== undefined && opts.environment !== undefined) {
+    if (resolveTerminalMachineSelector(opts) !== undefined) {
+      throw new CliUsageError({
+        code: "invalid_value",
+        hint: null,
+        message:
+          "--thread with --environment opens the terminal in one of the thread's environments; it cannot also name a machine.",
+      });
+    }
+    if (opts.cwd !== undefined) {
+      throw new Error("--cwd can only be used with --machine or --host.");
+    }
+    return {
+      kind: "thread",
+      threadId: opts.thread,
+      environmentId: opts.environment,
+    };
+  }
   const scope = await resolveTerminalListScope(opts, serverUrl);
   if (scope.kind !== "host_path") return scope;
   return { ...scope, cwd: scope.cwd ?? null };
@@ -1566,28 +1605,72 @@ export async function attachTerminal(args: {
       DEFAULT_TERMINAL_DETACH_KEY,
   );
 
+  const createSocket = createNodeWebsocketFactory({
+    headers: websocketHeaders,
+  });
+
   const previousRawMode = process.stdin.isRaw;
   let cleanup = () => {};
   const exit = await new Promise<TerminalSession | null>((resolve, reject) => {
     const transport = new TerminalWebSocketTransport({
       url: terminalWebsocketUrl(args),
       terminalId: args.terminalId,
-      createSocket: (url, protocols) => {
-        let socket: WebSocket;
-        try {
-          socket = new WebSocket(url, protocols);
-        } catch (error) {
-          reject(error);
-          throw error;
-        }
-        socket.addEventListener("open", () => {
+      createSocket: (url) => {
+        const rawSocket = createSocket(url);
+        let onopenHandler: ((event: Event) => void) | null = null;
+        let onerrorHandler: ((event: Event) => void) | null = null;
+        let onmessageHandler: ((event: MessageEvent) => void) | null = null;
+        let oncloseHandler: ((event: CloseEvent) => void) | null = null;
+        rawSocket.onopen = () => {
           process.stdin.setRawMode(true);
           process.stdin.resume();
-        });
-        socket.addEventListener("error", () =>
-          reject(new Error("Terminal websocket failed")),
-        );
-        return socket;
+          onopenHandler?.({} as Event);
+        };
+        rawSocket.onerror = () => {
+          onerrorHandler?.({} as Event);
+          reject(new Error("Terminal websocket failed"));
+        };
+        rawSocket.onmessage = (event) => {
+          onmessageHandler?.(event as MessageEvent);
+        };
+        rawSocket.onclose = () => {
+          oncloseHandler?.({ code: 1000, reason: "" } as CloseEvent);
+        };
+        return {
+          get readyState() {
+            return rawSocket.readyState;
+          },
+          get onopen() {
+            return onopenHandler;
+          },
+          set onopen(handler) {
+            onopenHandler = handler;
+          },
+          get onerror() {
+            return onerrorHandler;
+          },
+          set onerror(handler) {
+            onerrorHandler = handler;
+          },
+          get onmessage() {
+            return onmessageHandler;
+          },
+          set onmessage(handler) {
+            onmessageHandler = handler;
+          },
+          get onclose() {
+            return oncloseHandler;
+          },
+          set onclose(handler) {
+            oncloseHandler = handler;
+          },
+          send(data: string) {
+            rawSocket.send(data);
+          },
+          close() {
+            rawSocket.close();
+          },
+        };
       },
       shouldReconnect: () => false,
       onInputOverflow: () => reject(new Error("Terminal input queue is full")),

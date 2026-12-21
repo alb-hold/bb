@@ -2,6 +2,7 @@ import {
   resolveHostEnvironment,
   mergeHostAndProviderEnvironment,
 } from "../hosts/host-environment.js";
+import { THREAD_TOKEN_ENV_NAME } from "@bb/config/app-surface";
 import { getEnvironment, getHost, getProject } from "@bb/db";
 import { PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS } from "@get-bb/plugin-sdk/internal/host-policy";
 import type {
@@ -15,6 +16,7 @@ import type {
 import type {
   HostDaemonContributedEnvEntry,
   HostDaemonInjectedSkillSource,
+  HostDaemonMcpServer,
 } from "@bb/host-daemon-contract";
 import { ApiError } from "../../errors.js";
 import type { LoggedWorkSessionDeps } from "../../types.js";
@@ -25,6 +27,7 @@ import {
   listPluginInstructionContributions,
   getPluginSkillRootContributions,
   resolvePluginAgentConfiguration,
+  resolvePluginMcpServers,
   resolvePluginProviderEnv,
 } from "../plugins/plugin-agent-contributions.js";
 import { resolveSkillCatalog } from "../skills/skill-catalog.js";
@@ -36,12 +39,20 @@ import {
   readDataDirAgentInstructions,
 } from "./workspace-agent-instructions.js";
 import { readWorkspaceAgentContext } from "./workspace-agent-context.js";
+import { renderWorkspaceFolderInstructions } from "./workspace-folder-instructions.js";
+import { reportMissingWorkspaceFolders } from "./workspace-folder-notices.js";
+import { listEnvironmentExtraFolderPaths } from "../environments/environment-workspace-folders.js";
+import {
+  resolveEnvironmentRepos,
+  type EnvironmentReposTarget,
+} from "../environments/environment-repos.js";
 import { resolveDeprecatedWorkspaceProvisionType } from "../environments/environment-response.js";
 import { workspaceAwarenessInstructions } from "./workspace-awareness.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
+import { sliceUtf16Head } from "@bb/text-utils";
 
 const UPDATE_ENVIRONMENT_DIRECTORY_INSTRUCTIONS =
-  "If the user asks you to move this thread to another checkout, worktree, or directory, make sure the target directory exists, then call `update_environment_directory` with its absolute path. After it succeeds, end the current turn; bb starts the next turn in the updated environment automatically so you can continue there.";
+  "When the user asks you to move this thread to another checkout, worktree, or directory, or when you create a worktree or center this task's work in a different repository or checkout than this thread's directory, make sure the target directory exists, then call `update_environment_directory` with its absolute path so bb's working directory and Changes view match the active repository. After it succeeds, end the current turn; bb starts the next turn in the updated environment automatically so you can continue there.";
 
 export interface ThreadRuntimeCommandEnvironment {
   hostId: string;
@@ -62,11 +73,13 @@ interface ResolvePermissionEscalationArgs {
 }
 
 export interface ResolvedThreadRuntimeCommandConfig {
+  additionalWorkspaceFolders: string[];
   contributedEnv: HostDaemonContributedEnvEntry[];
   dynamicTools: DynamicTool[];
   injectedSkillSources: HostDaemonInjectedSkillSource[];
   instructionMode: InstructionMode;
   instructions: string;
+  mcpServers: HostDaemonMcpServer[];
   projectId: string;
   providerId: string;
   threadStoragePath: string;
@@ -116,18 +129,141 @@ export function resolvePermissionEscalation(
   return "ask";
 }
 
-interface ResolvedThreadPluginConfiguration {
-  conditionalConfiguration: Awaited<
-    ReturnType<typeof resolvePluginAgentConfiguration>
-  >;
+const REPO_DISCOVERY_WAIT_MS = 3_000;
+
+async function findReposInsideWorkspaceFolders(
+  deps: LoggedWorkSessionDeps,
+  environment: EnvironmentReposTarget,
+): Promise<string[]> {
+  try {
+    const found = await Promise.race([
+      resolveEnvironmentRepos(deps, environment),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), REPO_DISCOVERY_WAIT_MS).unref();
+      }),
+    ]);
+    if (found === null) return [];
+    return found.repos
+      .filter((repo) => repo.source === "discovered")
+      .map((repo) => repo.path);
+  } catch (error) {
+    deps.logger.warn(
+      { err: error, environmentId: environment.id },
+      "Could not find git repositories inside the thread's folders",
+    );
+    return [];
+  }
+}
+
+export async function resolveServerPlacedRuntimeConfig(
+  deps: LoggedWorkSessionDeps,
+  args: { model: string; thread: Thread },
+): Promise<
+  Pick<
+    ResolvedThreadRuntimeCommandConfig,
+    "dynamicTools" | "instructionMode" | "instructions"
+  >
+> {
+  const { thread } = args;
+  const project = getProject(deps.db, thread.projectId);
+  if (!project) {
+    throw new ApiError(404, "project_not_found", "Project not found");
+  }
+  const configuration = await resolvePluginAgentConfiguration({
+    context: {
+      thread: {
+        id: thread.id,
+        title: thread.title,
+        parentThreadId: thread.parentThreadId,
+        sourceThreadId: thread.sourceThreadId,
+      },
+      project: {
+        id: project.id,
+        kind: project.kind,
+        name: project.name,
+        gitRemoteUrl: project.gitRemoteUrl,
+      },
+      environment: null,
+      host: null,
+      provider: {
+        id: thread.providerId,
+        model: args.model,
+        capabilities: {
+          supportsNativeUserQuestion:
+            deps.providerRegistry.get(thread.providerId)?.info.capabilities
+              .supportsNativeUserQuestion ?? false,
+        },
+      },
+      origin: {
+        kind: thread.originKind,
+        pluginId: thread.originPluginId,
+      },
+    },
+    skillIdsByPlugin: await discoverPluginSkillIds(deps.logger, {
+      pluginSkillRoots: getPluginSkillRootContributions(),
+      skillTreeRegistry: deps.skillTreeRegistry,
+    }),
+  });
+  const instructionSections: string[] = [];
+  for (const contribution of configuration.tools) {
+    if (!contribution.instructions) continue;
+    instructionSections.push(
+      `The following instructions come from the BB plugin "${contribution.pluginId}" for its tool "${contribution.tool.name}":`,
+      contribution.instructions,
+    );
+  }
+  for (const contribution of listPluginInstructionContributions()) {
+    const text = contribution.provider({
+      threadId: thread.id,
+      projectId: thread.projectId,
+    });
+    if (text === null || text.trim().length === 0) continue;
+    instructionSections.push(
+      `The following instructions come from the BB plugin "${contribution.pluginId}":`,
+      sliceUtf16Head(text, PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS),
+    );
+  }
+  for (const contribution of configuration.dynamicInstructions) {
+    instructionSections.push(
+      `The following dynamic instructions come from the BB plugin "${contribution.pluginId}":`,
+      contribution.text,
+    );
+  }
+  const dataDirAgentInstructions = readDataDirAgentInstructions(
+    deps.logger,
+    deps.config.dataDir,
+  );
+  if (dataDirAgentInstructions) {
+    instructionSections.push(
+      `The following user instructions come from <dataDir>/${DATA_DIR_AGENT_INSTRUCTIONS_RELATIVE_PATH}:`,
+      dataDirAgentInstructions,
+    );
+  }
+  return {
+    dynamicTools: configuration.tools.map((contribution) => contribution.tool),
+    instructionMode: "append",
+    instructions: instructionSections.join("\n\n"),
+  };
+}
+
+interface ResolvedThreadRuntimeEntities {
+  environment: NonNullable<ReturnType<typeof getEnvironment>>;
   host: NonNullable<ReturnType<typeof getHost>>;
   project: NonNullable<ReturnType<typeof getProject>>;
 }
 
-async function resolveThreadPluginConfiguration(
-  deps: LoggedWorkSessionDeps,
+interface ResolvedThreadPluginConfiguration
+  extends ResolvedThreadRuntimeEntities {
+  conditionalConfiguration: Awaited<
+    ReturnType<typeof resolvePluginAgentConfiguration>
+  >;
+  mcpServers: HostDaemonMcpServer[];
+}
+
+function loadThreadRuntimeEntities(
+  deps: Pick<LoggedWorkSessionDeps, "db">,
   args: ResolveThreadRuntimeCommandConfigArgs,
-): Promise<ResolvedThreadPluginConfiguration> {
+): ResolvedThreadRuntimeEntities {
   const project = getProject(deps.db, args.thread.projectId);
   if (!project) {
     throw new ApiError(404, "project_not_found", "Project not found");
@@ -140,53 +276,66 @@ async function resolveThreadPluginConfiguration(
   if (!host) {
     throw new ApiError(404, "host_not_found", "Host not found");
   }
+  return { environment, host, project };
+}
 
+async function resolveThreadPluginConfiguration(
+  deps: LoggedWorkSessionDeps,
+  args: ResolveThreadRuntimeCommandConfigArgs,
+  entities: ResolvedThreadRuntimeEntities = loadThreadRuntimeEntities(
+    deps,
+    args,
+  ),
+): Promise<ResolvedThreadPluginConfiguration> {
+  const { environment, host, project } = entities;
   const pluginSkillRoots = getPluginSkillRootContributions();
   const skillIdsByPlugin = await discoverPluginSkillIds(deps.logger, {
     pluginSkillRoots,
     skillTreeRegistry: deps.skillTreeRegistry,
   });
-  const conditionalConfiguration = await resolvePluginAgentConfiguration({
-    context: {
-      thread: {
-        id: args.thread.id,
-        title: args.thread.title,
-        parentThreadId: args.thread.parentThreadId,
-        sourceThreadId: args.thread.sourceThreadId,
-      },
-      project: {
-        id: project.id,
-        kind: project.kind,
-        name: project.name,
-        gitRemoteUrl: project.gitRemoteUrl,
-      },
-      environment: {
-        id: environment.id,
-        name: environment.name,
-        path: environment.path,
-        branchName: environment.branchName,
-        workspaceProvisionType: resolveDeprecatedWorkspaceProvisionType(
-          environment.environmentProviderId,
-        ),
-      },
-      host: { id: host.id, name: host.name },
-      provider: {
-        id: args.thread.providerId,
-        model: args.model,
-        capabilities: {
-          supportsNativeUserQuestion:
-            deps.providerRegistry.get(args.thread.providerId)?.info.capabilities
-              .supportsNativeUserQuestion ?? false,
-        },
-      },
-      origin: {
-        kind: args.thread.originKind,
-        pluginId: args.thread.originPluginId,
+  const pluginContext = {
+    thread: {
+      id: args.thread.id,
+      title: args.thread.title,
+      parentThreadId: args.thread.parentThreadId,
+      sourceThreadId: args.thread.sourceThreadId,
+    },
+    project: {
+      id: project.id,
+      kind: project.kind,
+      name: project.name,
+      gitRemoteUrl: project.gitRemoteUrl,
+    },
+    environment: {
+      id: environment.id,
+      name: environment.name,
+      path: environment.path,
+      branchName: environment.branchName,
+      workspaceProvisionType: resolveDeprecatedWorkspaceProvisionType(
+        environment.environmentProviderId,
+      ),
+    },
+    host: { id: host.id, name: host.name },
+    provider: {
+      id: args.thread.providerId,
+      model: args.model,
+      capabilities: {
+        supportsNativeUserQuestion:
+          deps.providerRegistry.get(args.thread.providerId)?.info.capabilities
+            .supportsNativeUserQuestion ?? false,
       },
     },
+    origin: {
+      kind: args.thread.originKind,
+      pluginId: args.thread.originPluginId,
+    },
+  };
+  const conditionalConfiguration = await resolvePluginAgentConfiguration({
+    context: pluginContext,
     skillIdsByPlugin,
   });
-  return { conditionalConfiguration, host, project };
+  const mcpServers = await resolvePluginMcpServers({ context: pluginContext });
+  return { conditionalConfiguration, environment, host, mcpServers, project };
 }
 
 export async function resolveThreadDynamicTools(
@@ -208,28 +357,60 @@ export async function resolveThreadRuntimeCommandConfig(
 ): Promise<ResolvedThreadRuntimeCommandConfig> {
   markTurnTraceSpan("runtimeConfig.started");
   const workspacePath = requireWorkspacePath(args.environment);
+  const entities = loadThreadRuntimeEntities(deps, args);
+  const { environment, host, project } = entities;
+  const candidateFolders = listEnvironmentExtraFolderPaths(deps.db, {
+    additionalPaths: environment.additionalPaths,
+    hostId: args.environment.hostId,
+    mainPath: workspacePath,
+    projectId: project.id,
+  });
   const workspaceAgentContext = await readWorkspaceAgentContext(deps, {
     includeAgentInstructions: true,
     hostId: args.environment.hostId,
     workspacePath,
+    folderPaths:
+      candidateFolders.length > 0 ? [workspacePath, ...candidateFolders] : [],
   });
   markTurnTraceSpan("runtimeConfig.workspaceRead");
-  const { conditionalConfiguration, host, project } =
-    await resolveThreadPluginConfiguration(deps, args);
+  const [, ...additionalFolderStatuses] = workspaceAgentContext.folders;
+  const additionalWorkspaceFolders = additionalFolderStatuses
+    .filter((folder) => folder.exists)
+    .map((folder) => folder.path);
+  reportMissingWorkspaceFolders(deps, {
+    environmentId: environment.id,
+    missingPaths: additionalFolderStatuses
+      .filter((folder) => !folder.exists)
+      .map((folder) => folder.path),
+    threadId: args.thread.id,
+  });
+  const { conditionalConfiguration, mcpServers } =
+    await resolveThreadPluginConfiguration(deps, args, entities);
   markTurnTraceSpan("runtimeConfig.pluginConfig");
   const contributedEnv = mergeHostAndProviderEnvironment(
-    await resolveHostEnvironment(deps, {
-      hostId: host.id,
-      projectId: project.id,
-    }),
-    await resolvePluginProviderEnv({
-      providerId: args.thread.providerId,
-      context: {
-        threadId: args.thread.id,
-        projectId: project.id,
+    mergeHostAndProviderEnvironment(
+      await resolveHostEnvironment(deps, {
         hostId: host.id,
+        projectId: project.id,
+      }),
+      await resolvePluginProviderEnv({
+        providerId: args.thread.providerId,
+        context: {
+          threadId: args.thread.id,
+          projectId: project.id,
+          hostId: host.id,
+        },
+      }),
+    ),
+    [
+      {
+        name: THREAD_TOKEN_ENV_NAME,
+        value: deps.threadTokens.issue(args.thread.id),
+        source: { core: "thread-token" },
+        reason: "Proves bb CLI calls from this agent come from this thread",
+        recordValue: false,
       },
-    }),
+    ],
   );
   markTurnTraceSpan("runtimeConfig.env");
   const injectedSkillSources = (
@@ -250,6 +431,25 @@ export async function resolveThreadRuntimeCommandConfig(
     (contribution) => contribution.tool,
   );
   const instructionSections: string[] = [];
+  const reposInsideFolders =
+    candidateFolders.length > 0 || environment.isGitRepo !== true
+      ? await findReposInsideWorkspaceFolders(deps, {
+          additionalPaths: environment.additionalPaths,
+          hostId: args.environment.hostId,
+          id: environment.id,
+          path: workspacePath,
+          projectId: project.id,
+        })
+      : [];
+  const workspaceFolderInstructions = renderWorkspaceFolderInstructions(
+    workspaceAgentContext.folders.length > 0
+      ? workspaceAgentContext.folders
+      : [{ path: workspacePath, exists: true, isGitRepo: false }],
+    reposInsideFolders,
+  );
+  if (workspaceFolderInstructions !== null) {
+    instructionSections.push(workspaceFolderInstructions);
+  }
   for (const contribution of dynamicToolContributions) {
     if (!contribution.instructions) continue;
     if (contribution.pluginId === null) {
@@ -262,27 +462,12 @@ export async function resolveThreadRuntimeCommandConfig(
     }
   }
   for (const contribution of listPluginInstructionContributions()) {
-    let text: string | null;
-    try {
-      text = contribution.provider({
-        threadId: args.thread.id,
-        projectId: args.thread.projectId,
-      });
-    } catch (error) {
-      deps.logger.warn(
-        {
-          err: error,
-          pluginId: contribution.pluginId,
-          threadId: args.thread.id,
-        },
-        "Plugin instruction contribution threw; skipping",
-      );
-      continue;
-    }
+    let text = contribution.provider({
+      threadId: args.thread.id,
+      projectId: args.thread.projectId,
+    });
     if (text === null || text.trim().length === 0) continue;
-    if (text.length > PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS) {
-      text = text.slice(0, PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS);
-    }
+    text = sliceUtf16Head(text, PLUGIN_DYNAMIC_INSTRUCTIONS_MAX_CHARS);
     instructionSections.push(
       `The following instructions come from the BB plugin "${contribution.pluginId}":`,
       text,
@@ -302,7 +487,7 @@ export async function resolveThreadRuntimeCommandConfig(
   }
   if (workspaceAgentContext.agentInstructions) {
     instructionSections.push(
-      `The following workspace instructions come from ${WORKSPACE_AGENT_INSTRUCTIONS_RELATIVE_PATH}:`,
+      `The following folder instructions come from ${WORKSPACE_AGENT_INSTRUCTIONS_RELATIVE_PATH}:`,
       workspaceAgentContext.agentInstructions,
     );
   }
@@ -321,11 +506,13 @@ export async function resolveThreadRuntimeCommandConfig(
   });
   markTurnTraceSpan("runtimeConfig.built");
   return {
+    additionalWorkspaceFolders,
     contributedEnv,
     dynamicTools,
     injectedSkillSources,
     instructionMode: "append",
     instructions,
+    mcpServers,
     projectId: args.thread.projectId,
     providerId: args.thread.providerId,
     threadStoragePath,

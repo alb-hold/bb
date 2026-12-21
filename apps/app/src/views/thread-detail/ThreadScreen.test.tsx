@@ -6,17 +6,24 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingInteraction, ThreadListEntry } from "@bb/domain";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
-import type { TimelineWorkflowWorkRow } from "@bb/server-contract";
-import type { UseThreadTimelineControllerResult } from "@/components/thread/timeline";
-import type { ThreadTimelineEditMessageHandler } from "@/components/thread/timeline";
+import type {
+  ThreadFailedTurn,
+  TimelineWorkflowWorkRow,
+} from "@bb/server-contract";
+import type {
+  ThreadTimelineEditMessageHandler,
+  UseThreadTimelineControllerResult,
+} from "@/components/thread/timeline";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { CONTENT_MEASURE_MAX_WIDTH_CLASS } from "@/lib/content-measure";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
+import { sdk } from "@/lib/sdk";
 import { conversationRow, turnRow } from "@/test/fixtures/thread-timeline-rows";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import type { ThreadDetailSentMessageEdit } from "./ThreadDetailPromptArea";
@@ -72,37 +79,47 @@ vi.mock("@/hooks/queries/child-thread-pending-interactions", () => ({
 
 vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemConfig: () => ({ data: undefined }),
+  useProviderDirectory: () => ({ data: undefined }),
 }));
 
-vi.mock("@/hooks/mutations/thread-runtime-mutations", () => {
-  return {
-    useCreateThreadQueuedMessage: () => ({
-      mutate: vi.fn(),
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
-    useEditThreadMessage: () => ({
-      mutateAsync: mocks.editMessageMutateAsync,
-      isPending: false,
-    }),
-    useSendThreadMessage: () => ({
-      mutate: vi.fn(),
-      mutateAsync: vi.fn(),
-      isPending: false,
-    }),
-  };
-});
+vi.mock(
+  "@/hooks/mutations/thread-runtime-mutations",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@/hooks/mutations/thread-runtime-mutations")
+      >();
+    return {
+      ...actual,
+      useCreateThreadQueuedMessage: () => ({
+        mutate: vi.fn(),
+        mutateAsync: vi.fn(),
+        isPending: false,
+      }),
+      useEditThreadMessage: () => ({
+        isPending: false,
+        mutateAsync: mocks.editMessageMutateAsync,
+      }),
+      useSendThreadMessage: () => ({
+        mutate: vi.fn(),
+        isPending: false,
+        mutateAsync: vi.fn(),
+      }),
+    };
+  },
+);
 
 vi.mock("@/components/thread/timeline", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/components/thread/timeline")>();
+  const { useSelectionAddToChat } =
+    await import("@/components/thread/SelectionAddToChatContext");
   return {
     ...actual,
     useThreadTimelineController: () => mocks.timeline,
     ThreadTimelineSurface: (props: Record<string, unknown>) => {
       mocks.surfaceProps.push(props);
-      const addToChat = props.onSelectionAddToChat as
-        ((text: string) => void) | undefined;
+      const addToChat = useSelectionAddToChat();
       return (
         <button type="button" onClick={() => addToChat?.("Quoted line")}>
           Add selection to chat
@@ -151,6 +168,7 @@ const TIMELINE: UseThreadTimelineControllerResult = {
   isCatchingUpTimeline: false,
   isLoadingOlderTimelineRows: false,
   loadOlderTimelineRows: async () => {},
+  releaseRowsAboveLatestWindow: () => {},
   modelFallback: null,
   pendingTodos: null,
   providerCommands: null,
@@ -193,14 +211,21 @@ function workflowRow(): TimelineWorkflowWorkRow {
   };
 }
 
+interface RenderScreenOverrides {
+  hasUnseenTimelineEvents?: boolean;
+  thread?: ThreadResponse;
+  timeline?: UseThreadTimelineControllerResult;
+}
+
 function renderScreen(
   presentation: ThreadScreenPresentation,
-  overrides: {
-    hasUnseenTimelineEvents?: boolean;
-    thread?: ThreadResponse;
-    timeline?: UseThreadTimelineControllerResult;
-  } = {},
+  overridesOrTimeline?: RenderScreenOverrides | UseThreadTimelineControllerResult,
+  threadArg?: ThreadResponse,
 ) {
+  const overrides: RenderScreenOverrides =
+    overridesOrTimeline !== undefined && "timelineRows" in overridesOrTimeline
+      ? { timeline: overridesOrTimeline, thread: threadArg }
+      : (overridesOrTimeline ?? {});
   const { wrapper: Wrapper } = createQueryClientTestHarness();
   activeScreenWrapper = Wrapper;
   mocks.timeline = overrides.timeline ?? TIMELINE;
@@ -209,12 +234,10 @@ function renderScreen(
 
 function screenElement(
   presentation: ThreadScreenPresentation,
-  overrides: {
-    hasUnseenTimelineEvents?: boolean;
-    thread?: ThreadResponse;
-    timeline?: UseThreadTimelineControllerResult;
-  } = {},
+  overridesOrThread: RenderScreenOverrides | ThreadResponse = {},
 ) {
+  const overrides: RenderScreenOverrides =
+    "id" in overridesOrThread ? { thread: overridesOrThread } : overridesOrThread;
   const Wrapper = activeScreenWrapper;
   return (
     <Wrapper>
@@ -223,6 +246,9 @@ function screenElement(
           environmentCheckout: undefined,
           environmentChrome: undefined,
           contextEnvironmentId: null,
+          focusRequest: null,
+          onCreateNewThreadInEnvironment: null,
+          onOpenThreadInfo: null,
           permissionPolicy: "snapshot",
         }}
         environment={null}
@@ -230,11 +256,15 @@ function screenElement(
         projectId={THREAD.projectId}
         resolveMentionLink={() => null}
         thread={overrides.thread ?? THREAD}
-        timelineEnabled={true}
+        timelineEnabled
         timelineHost={{
+          instanceMessageActions: [],
           environmentHostName: null,
-          includePluginMessageActions: false,
+          leadingContent: null,
+          messageActionSurface: "thread-view",
+          onTitleAction: null,
           hasUnseenTimelineEvents: overrides.hasUnseenTimelineEvents ?? false,
+          unreadDividerAutoScroll: false,
           unreadDividerPlacement: null,
         }}
       />
@@ -279,24 +309,6 @@ function submitSentMessageEdit() {
       input: [{ type: "text", text: "/compact keep it short", mentions: [] }],
     });
   });
-}
-
-function makePluginInteraction(): PendingInteraction {
-  return {
-    id: "int_plugin",
-    threadId: THREAD.id,
-    turnId: null,
-    providerId: null,
-    providerThreadId: null,
-    providerRequestId: null,
-    origin: { kind: "plugin", pluginId: "secrets" },
-    payload: { kind: "plugin", pluginId: "secrets", type: "secret-request" },
-    resolution: null,
-    status: "pending",
-    statusReason: null,
-    createdAt: 1,
-    resolvedAt: null,
-  } as unknown as PendingInteraction;
 }
 
 beforeEach(() => {
@@ -346,16 +358,43 @@ afterEach(() => {
   }).setDraft({ text: "", mentions: [], attachments: [] });
 });
 
-describe("ThreadScreen", () => {
-  it("hands a plugin-rendered interaction to an embedded chat's composer", () => {
-    mocks.pendingInteractions = [makePluginInteraction()];
-    renderScreen(SIDE_CHAT_PRESENTATION);
+function failedThread(failedTurn: ThreadFailedTurn) {
+  return makeThreadResponse({
+    ...THREAD,
+    status: "error",
+    runtime: { displayStatus: "error" },
+    failedTurn,
+  });
+}
 
-    const promptArea = mocks.promptAreaProps.at(-1)!;
-    expect(promptArea.pendingInteractions).toEqual(mocks.pendingInteractions);
-    expect(promptArea.isPrimaryComposer).toBe(false);
-    expect(promptArea.permissionPolicy).toBe("snapshot");
-    expect(mocks.surfaceProps.at(-1)!.showOngoingIndicator).toBe(false);
+describe("ThreadScreen", () => {
+  it("resends a failed turn the agent never received", async () => {
+    const retry = vi.spyOn(sdk.threads, "retry").mockResolvedValue({
+      ok: true,
+      delivery: "sent",
+      turnRequestId: "creq_1111111111",
+      attempt: 2,
+    });
+    try {
+      const thread = failedThread({
+        turnRequestId: "creq_1111111111",
+        inputAccepted: false,
+        retryQueued: false,
+      });
+      renderScreen({ kind: "page" }, TIMELINE, thread);
+
+      expect(screen.getByText("Not delivered")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Resend" }));
+
+      await waitFor(() =>
+        expect(retry).toHaveBeenCalledExactlyOnceWith({
+          threadId: thread.id,
+          turnRequestId: "creq_1111111111",
+        }),
+      );
+    } finally {
+      retry.mockRestore();
+    }
   });
 
   it("gates an embedded chat's composer while pending interactions are initially unknown", () => {
@@ -438,7 +477,37 @@ describe("ThreadScreen", () => {
     expect(column().className).not.toContain(CONTENT_MEASURE_MAX_WIDTH_CLASS);
   });
 
-  it("quotes a timeline selection into the thread draft and focuses the composer", () => {
+  it("offers Continue instead of Resend for a failed turn the agent had received", () => {
+    renderScreen(
+      { kind: "page" },
+      TIMELINE,
+      failedThread({
+        turnRequestId: "creq_1111111111",
+        inputAccepted: true,
+        retryQueued: false,
+      }),
+    );
+
+    expect(screen.getByText("Turn failed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+  });
+
+  it("hides the failed-turn notice while a retry of it is queued", () => {
+    renderScreen(
+      { kind: "page" },
+      TIMELINE,
+      failedThread({
+        turnRequestId: "creq_1111111111",
+        inputAccepted: false,
+        retryQueued: true,
+      }),
+    );
+
+    expect(screen.queryByRole("region", { name: "Failed turn" })).toBeNull();
+  });
+
+  it("quotes a diff or file selection into the thread draft and focuses the composer", () => {
     renderScreen({ kind: "page" });
     const focusKeyBefore =
       mocks.promptAreaProps.at(-1)!.composerFocusRequestKey;
@@ -1032,6 +1101,39 @@ describe("ThreadScreen", () => {
       "The message being edited is no longer available.",
     );
     expect(latestSentMessageEdit()).toBeUndefined();
+  });
+
+  it("moves a changed edit into the composer when its message leaves the timeline", () => {
+    const draft = getPromptDraftAccessor({
+      kind: "thread",
+      projectId: THREAD.projectId,
+      threadId: THREAD.id,
+    });
+    draft.setDraft({
+      text: "newer composer text",
+      mentions: [],
+      attachments: [],
+    });
+    const view = renderScreen({ kind: "page" }, timelineWithRowIds(["msg_1"]));
+    startEditingMessage("msg_1");
+    act(() => {
+      latestSentMessageEdit()!.updateDraft((current) => ({
+        ...current,
+        text: "/compact keep it short",
+      }));
+    });
+
+    mocks.timeline = timelineWithRowIds(["msg_2"]);
+    view.rerender(screenElement({ kind: "page" }));
+
+    expect(latestSentMessageEdit()).toBeUndefined();
+    expect(draft.getCurrent().text).toBe(
+      "/compact keep it short\n\nnewer composer text",
+    );
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      "Your message edit is in the composer",
+      { description: "The message being edited is no longer available." },
+    );
   });
 
   it("discards a failed edit whose message left the timeline while it was submitting", async () => {

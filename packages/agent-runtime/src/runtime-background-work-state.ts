@@ -84,6 +84,13 @@ export class RuntimeBackgroundWorkState {
     return this.openWorkByThreadId.get(threadId)?.size ?? 0;
   }
 
+  getOpenBackgroundTask(
+    threadId: string,
+    itemId: string,
+  ): ThreadEventBackgroundTaskItem | null {
+    return this.openWorkByThreadId.get(threadId)?.get(itemId)?.item ?? null;
+  }
+
   hasOpenThreadWork(threadId: string): boolean {
     return this.openThreadWorkCount(threadId) > 0;
   }
