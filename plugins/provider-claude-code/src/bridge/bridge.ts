@@ -3,7 +3,6 @@
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
 import { ClaudeContextUsageCollector } from "./context-usage.js";
 import { readIsolatedClaudeContextUsage } from "./context-usage-probe.js";
-import { toSettingsSandbox } from "./pinned-settings.js";
 
 import {
   type PendingInteractionGrantedPermissionProfile,
@@ -723,7 +722,7 @@ async function applyPermissionSettings(
     attachment.sessionOptions.env ?? {},
   );
   const permissionSettings = {
-    sandbox: toSettingsSandbox(rebuilt.sandbox ?? { enabled: false }),
+    sandbox: rebuilt.sandbox ?? { enabled: false },
     permissions: {
       additionalDirectories: [...(rebuilt.additionalDirectories ?? [])],
     },
