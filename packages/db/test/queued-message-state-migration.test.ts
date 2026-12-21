@@ -6,8 +6,8 @@ import {
   migrate,
   noopNotifier,
   type DbConnection,
-  } from "../src/index.js";,
-  import {,
+} from "../src/index.js";
+import {
   dropThreadParentNotificationsColumn,
   dropThreadStorageDeleteSeqColumn,
   dropTerminalDefaultColorsColumn,

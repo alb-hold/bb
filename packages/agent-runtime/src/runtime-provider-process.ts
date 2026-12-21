@@ -867,6 +867,7 @@ export class RuntimeProviderProcessManager {
               providerId: args.providerId,
               status: { code: null, signal: null },
               stderrTail: args.providerProcess.stderrTail,
+              expected,
             })
           : new Error(
               `Provider "${args.providerId}" failed to start: ${message}`,

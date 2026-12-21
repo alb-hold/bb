@@ -352,6 +352,7 @@ describe("thread pruning", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/pruning" },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       status: "idle",
       projectId: project.id,
       providerId: "codex",

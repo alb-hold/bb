@@ -15,7 +15,6 @@ import { testTypeaheadConfig } from "@/test/fixtures/composer-search";
 import {
   EnvironmentSlot,
   NewThreadPromptBoxUI,
-  ProjectlessMachineSlot,
 } from "./NewThreadPromptBox";
 
 const host = makeHost({

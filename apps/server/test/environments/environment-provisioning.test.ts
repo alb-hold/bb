@@ -290,6 +290,7 @@ it.each([
                   branchName: null,
                   defaultBranch: null,
                 },
+              },
       });
       const request = {
         command: {

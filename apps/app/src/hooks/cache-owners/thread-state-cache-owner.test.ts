@@ -684,6 +684,7 @@ it("patches receipt metadata when the thread updatedAt is unchanged", () => {
       status: "active",
       runtime: {
         displayStatus: "active",
+        failure: null,
         nativeActivity: {
           lastEvidenceAt: 10,
           freshForMs: 90_000,
@@ -698,6 +699,7 @@ it("patches receipt metadata when the thread updatedAt is unchanged", () => {
     status: "active" as const,
     runtime: {
       displayStatus: "active" as const,
+      failure: null,
       nativeActivity: {
         lastEvidenceAt: 20,
         freshForMs: 90_000 as const,
@@ -707,6 +709,7 @@ it("patches receipt metadata when the thread updatedAt is unchanged", () => {
     },
     latestAttentionAt: original.latestAttentionAt,
     activity: original.activity,
+    statusChangedAt: original.statusChangedAt,
     updatedAt: 30,
   };
 

@@ -1154,6 +1154,7 @@ function issueNativeTerminalToolCredential(providerId: string) {
       value: secret,
       source: { plugin: providerId },
       reason: "Credential for this native terminal's bb tools",
+      recordValue: false,
     },
   };
 }

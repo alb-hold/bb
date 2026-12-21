@@ -2735,6 +2735,8 @@ describe("RuntimeManager bridge workers", () => {
     await entry.runtime.startThread({
       bridgeLaunch,
       environmentId: "env-1",
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       threadId: "t1",
       projectId: "p1",
       providerId: "fake",
@@ -2743,6 +2745,8 @@ describe("RuntimeManager bridge workers", () => {
     await entry.runtime.runTurn({
       threadId: "t1",
       clientRequestId: "creq_666666666a",
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       input: [{ type: "text", text: "delay:2500 stream:2", mentions: [] }],
       options: adoptionRuntimeOptions,
     });
@@ -2892,9 +2896,12 @@ describe("RuntimeManager bridge workers", () => {
           value: pluginSecret,
           source: { plugin: "secret-plugin" },
           reason: "test",
+          recordValue: false,
         },
       ],
       environmentId: "env-1",
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       threadId: "t1",
       projectId: "p1",
       providerId: "fake",
@@ -2927,6 +2934,8 @@ describe("RuntimeManager bridge workers", () => {
       await adopting.get("env-1")?.runtime.runTurn({
         threadId: "t1",
         clientRequestId: "creq_777777777a",
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         input: [{ type: "text", text: "after adoption", mentions: [] }],
         options: adoptionRuntimeOptions,
       });
@@ -3029,6 +3038,8 @@ describe("RuntimeManager bridge workers", () => {
       await runtime?.runTurn({
         threadId: "t1",
         clientRequestId: "creq_666666666b",
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         input: [{ type: "text", text: "after adoption", mentions: [] }],
         options: adoptionRuntimeOptions,
       });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { Host } from "@bb/domain";
 import { makeHost } from "@bb/test-helpers/domain-fixtures";
 import { MemoryRouter } from "react-router-dom";
@@ -180,6 +180,30 @@ it("counts only persistent checkouts and their connection status in project summ
   expect(offline.textContent).toContain("1 of 2 machines");
   expect(offline.textContent).toContain("offline");
 });
+
+const projects: SidebarProjectFixture[] = [
+  {
+    id: "proj_bb",
+    name: "bb",
+    gitRemoteUrl: "git@github.com:get-bb/bb.git",
+    hostIds: ["host_primary", "host_remote"],
+    threadCount: 3,
+  },
+  {
+    id: "proj_pierre",
+    name: "pierre",
+    gitRemoteUrl: "https://github.com/get-bb/pierre.git",
+    hostIds: ["host_remote"],
+    threadCount: 1,
+  },
+  {
+    id: "proj_ingest",
+    name: "ingest",
+    gitRemoteUrl: null,
+    hostIds: [],
+    threadCount: 0,
+  },
+];
 
 it("keeps listing loaded projects when a later page fetch fails", async () => {
   stubSidebarBootstrapFetch(projects);

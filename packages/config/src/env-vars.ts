@@ -305,7 +305,7 @@ export const BB_SKIP_ONBOARDING_ENV = defineEnvVar<boolean>({
 
 export const BB_TELEMETRY_ENV = defineEnvVar<boolean>({
   description:
-    "Anonymous usage telemetry (app starts, thread creation counts, user message counts, and plugin installs, tagged with app version, install kind, and OS and Node versions). Off by default in this build; set to true, with BB_POSTHOG_API_KEY, to opt in.",
+    "Anonymous usage telemetry (app starts, thread creation counts, user message counts, and plugin installs, tagged with app version, install kind, and OS and Node versions). Off by default in this build; set to true, with BB_TELEMETRY_URL, to opt in.",
   name: "BB_TELEMETRY",
   parse: parseBooleanEnvValue,
 });
@@ -421,9 +421,7 @@ export const DEFAULT_BB_APP_SURFACE = APP_SURFACE_WEB;
 export const DEFAULT_BB_APP_URL = "";
 export const DEFAULT_BB_SERVER_BIND_HOST: ServerBindHost = BB_LOOPBACK_HOST;
 export const DEFAULT_BB_EXTERNAL_URL = "";
-export const DEFAULT_BB_POSTHOG_API_KEY = "";
-export const DEFAULT_BB_TELEMETRY_URL =
-  "https://getbb.app/api/telemetry/v1/batch";
+export const DEFAULT_BB_TELEMETRY_URL = "";
 export const DEFAULT_BB_TELEMETRY = false;
 export const DEFAULT_BB_DEV_APP_HOST = "";
 export const DEFAULT_BB_MARKETPLACE_URL =

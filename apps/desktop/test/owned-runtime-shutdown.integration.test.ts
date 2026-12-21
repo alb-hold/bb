@@ -198,7 +198,7 @@ async function stopRuntimeThroughDesktop(runtimeKind: "direct" | "appimage") {
   };
 }
 
-describe.sequential("owned runtime shutdown signal path", () => {
+describe("owned runtime shutdown signal path", () => {
   const runtimeKinds =
     process.platform === "linux"
       ? (["direct", "appimage"] as const)

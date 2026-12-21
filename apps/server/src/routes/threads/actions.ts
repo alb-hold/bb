@@ -534,7 +534,10 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
     if (isNativeTerminalThread(deps.db, thread.id)) {
       interruptNativeTerminalTurn(deps, thread.id);
-      return context.json({ ok: true });
+      return context.json({
+        ...operationInProgress(),
+        status: thread.status,
+      });
     }
     const environment = resolveThreadHostCommandEnvironment({
       db: deps.db,

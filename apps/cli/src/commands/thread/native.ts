@@ -66,7 +66,7 @@ import {
   startNativeHolderAsApp,
   type NativeHolderAppDeps,
 } from "../../native-holder-app.js";
-import { outputJson } from "../helpers.js";
+import { outputJson } from "../../command-result.js";
 import { attachTerminal } from "../terminal.js";
 
 const SESSION_DISCOVERY_INTERVAL_MS = 2_000;

@@ -194,6 +194,7 @@ async function seedThreadListFixture(
       },
     ]);
     createQueuedThreadMessage(harness.db, harness.hub, {
+      senderUserId: null,
       threadId: thread.id,
       content: [
         { type: "text", text: `Queued ${definition.label}`, mentions: [] },

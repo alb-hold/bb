@@ -27,6 +27,7 @@ function runtimeOf(
 ): ThreadRuntimeState {
   return {
     displayStatus,
+    failure: null,
     ...(lastEvidenceAt === undefined
       ? {}
       : {
@@ -78,6 +79,7 @@ describe("native activity realtime burst", () => {
                   runtime: status.runtime,
                   activity,
                   latestAttentionAt: seeded.latestAttentionAt,
+                  statusChangedAt: seeded.updatedAt,
                   updatedAt: seeded.updatedAt,
                 },
               },
@@ -190,6 +192,7 @@ describe("native activity realtime burst", () => {
             runtime,
             activity,
             latestAttentionAt: seeded.latestAttentionAt,
+            statusChangedAt: seeded.updatedAt,
             updatedAt: seeded.updatedAt,
           },
         },
@@ -316,6 +319,7 @@ describe("native activity realtime burst", () => {
                 runtime: freshRuntime,
                 activity,
                 latestAttentionAt: seeded.latestAttentionAt,
+                statusChangedAt: seeded.updatedAt,
                 updatedAt: seeded.updatedAt,
               },
             },

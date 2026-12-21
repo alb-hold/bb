@@ -2603,6 +2603,7 @@ describe("native terminal threads", () => {
     await expect(
       sendThreadMessage(fixture.harness.deps, {
         originPluginId: null,
+        senderUserId: null,
         environment: fixture.environment,
         payload: { input: textInput("hi"), mode: "auto" },
         thread: row,

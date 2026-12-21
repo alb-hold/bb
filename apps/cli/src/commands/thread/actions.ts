@@ -667,7 +667,13 @@ export function registerActionsCommands(
               : { sendAt: parseSendAt(opts.sendAt) }),
             ...(opts.deliverBy === undefined
               ? {}
-              : { deliverBy: parseDeliverBy(opts.deliverBy, opts.mode) }),
+              : {
+                  deliverBy: parseDeliverBy(
+                    opts.deliverBy,
+                    opts.mode,
+                    senderThreadId,
+                  ),
+                }),
             compactFirst: opts.compactFirst === true,
             ...(opts.retryOf === undefined
               ? {}
@@ -964,8 +970,12 @@ function resolveThreadMessageMode(
   );
 }
 
-function parseDeliverBy(value: string, mode: string | undefined): number {
-  if (resolveThreadMessageMode(mode) !== "inbox") {
+function parseDeliverBy(
+  value: string,
+  mode: string | undefined,
+  senderThreadId: string | undefined,
+): number {
+  if (resolveThreadMessageMode(mode, senderThreadId) !== "inbox") {
     throw new Error("--deliver-by requires --mode inbox.");
   }
   return parseSendAt(value);

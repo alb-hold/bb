@@ -242,6 +242,7 @@ describe("generated thread titles", () => {
         path: "/tmp/stop-during-metadata-project",
       });
       const thread = createThread(harness.db, harness.hub, {
+        createdByUserId: getOwnerUserId(harness.db),
         projectId: project.id,
         providerId: "codex",
         status: "starting",

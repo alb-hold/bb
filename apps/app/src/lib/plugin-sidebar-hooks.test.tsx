@@ -251,6 +251,7 @@ describe("useSidebarThreads", () => {
             latestAttentionAt: receipt.latestAttentionAt,
             runtime: receipt.runtime,
             status: receipt.status,
+            statusChangedAt: receipt.statusChangedAt,
             updatedAt: receipt.updatedAt,
           },
         },

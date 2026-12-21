@@ -158,17 +158,9 @@ const HEADER_THREAD = makeThreadListEntry({
   projectId: "proj_header",
 });
 
-const THREAD_TARGET: PluginThreadActionTarget = {
+const THREAD_TARGET = {
   id: THREAD_ID,
   projectId: "proj_header",
-  parentThreadId: null,
-  parentNotifications: "auto",
-  archivedAt: null,
-  pinnedAt: null,
-  sectionId: null,
-  isUnread: false,
-  status: "idle",
-  environment: null,
 };
 
 function render(ui: ReactElement) {

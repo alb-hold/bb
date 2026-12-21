@@ -1288,6 +1288,7 @@ describe("turn submit failure settlement", () => {
         });
         await sendThreadMessage(harness.deps, {
           originPluginId: null,
+          senderUserId: null,
           environment,
           payload: {
             input: textInput("retry failure should be visible"),

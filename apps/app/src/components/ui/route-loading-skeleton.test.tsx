@@ -31,7 +31,7 @@ afterEach(() => {
 
 
 function renderSkeleton(isBoundedPane: boolean) {
-  render(<RouteLoadingSkeleton isBoundedPane={isBoundedPane} />);
+  render(<RouteLoadingSkeleton isBoundedPane={isBoundedPane} variant="thread" />);
   const skeleton = screen.getByRole("status", { name: "Loading" });
   const header = skeleton.firstElementChild;
   if (header === null) throw new Error("Skeleton header row is missing");
@@ -76,7 +76,9 @@ describe("RouteLoadingSkeleton", () => {
     );
     expect(markup).not.toContain("Archived thread");
     expect(
-      renderToStaticMarkup(<RouteLoadingSkeleton isBoundedPane={false} />),
+      renderToStaticMarkup(
+        <RouteLoadingSkeleton isBoundedPane={false} variant="thread" />,
+      ),
     ).not.toContain("Newest thread");
   });
 

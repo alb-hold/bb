@@ -168,7 +168,7 @@ function OpenThread({
   isThreadPlaceholder?: boolean;
   isFocused?: boolean;
 }) {
-  const { placement, hasUnseenTimelineEvents: openAtLatest } =
+  const { placement, hasUnseenTimelineEvents: openAtLatest, landOnDivider } =
     useThreadUnreadDividerState({
       routeThreadId: THREAD_ID,
       bootstrapQuery: {
@@ -200,9 +200,13 @@ function OpenThread({
       })}
       timelineEnabled={true}
       timelineHost={{
+        instanceMessageActions: [],
         environmentHostName: null,
+        leadingContent: null,
+        messageActionSurface: "thread-view",
+        onTitleAction: null,
         hasUnseenTimelineEvents: openAtLatest,
-        includePluginMessageActions: false,
+        unreadDividerAutoScroll: landOnDivider,
         unreadDividerPlacement: placement,
       }}
     />

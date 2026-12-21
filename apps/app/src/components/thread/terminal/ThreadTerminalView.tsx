@@ -2664,7 +2664,7 @@ export function ThreadTerminalView({
         terminal: lifecycle.terminal,
       });
       const handleClipboardKey = createTerminalClipboardKeyHandler({
-        terminal: activeTerminal,
+        terminal: lifecycle.terminal,
         copy: (text) => copyTerminalContextValue(text, "Selection copied"),
         paste: pasteFromClipboard,
       });

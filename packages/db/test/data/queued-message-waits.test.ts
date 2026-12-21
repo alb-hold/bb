@@ -399,6 +399,7 @@ describe("inbox release", () => {
     const dueAt = Date.now() + 60 * 60 * 1000;
     const create = (text: string, inbox: boolean) =>
       createQueuedThreadMessage(db, noopNotifier, {
+        senderUserId: null,
         threadId: thread.id,
         content: textInput(text),
         model: "gpt-5",

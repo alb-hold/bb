@@ -306,6 +306,7 @@ describe("repeated stops", () => {
         threadId: thread.id,
       });
       createQueuedThreadMessage(harness.db, harness.deps.hub, {
+        senderUserId: null,
         threadId: thread.id,
         content: textInput("send me after the stop"),
         model: "gpt-5",

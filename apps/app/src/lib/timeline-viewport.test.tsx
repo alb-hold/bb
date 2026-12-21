@@ -146,6 +146,7 @@ describe("useTimelineViewport", () => {
     }
     const bottomAnchor: BottomAnchorContextValue = {
       positionKeeper: createInertScrollPositionKeeper(),
+      captureScrollAnchor: vi.fn(),
       holdContentPosition: vi.fn(),
       getScrollElement: () => scrollElement,
       isAtBottom: false,

@@ -259,7 +259,7 @@ describe("NativeThreadTerminalMain", () => {
       render(
         <TerminalWithHeader
           projectId="proj_native"
-          runtime={{ displayStatus }}
+          runtime={{ displayStatus, failure: null }}
           threadId="thr_native"
           threadIsProvisioning={false}
           view={{ ...nativeView, terminal }}
@@ -292,7 +292,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <TerminalWithHeader
         projectId="proj_native"
-        runtime={{ displayStatus: "idle", nativeSessionExit: "clean" }}
+        runtime={{ displayStatus: "idle", failure: null, nativeSessionExit: "clean" }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{ ...nativeView, terminal }}
@@ -318,7 +318,7 @@ describe("NativeThreadTerminalMain", () => {
     });
     const props = {
       projectId: "proj_native",
-      runtime: { displayStatus: "idle" as const },
+      runtime: { displayStatus: "idle" as const, failure: null },
       threadId: "thr_native",
       threadIsProvisioning: false,
       view: { ...nativeView, terminal },
@@ -361,7 +361,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={nativeView}
@@ -383,7 +383,7 @@ describe("NativeThreadTerminalMain", () => {
     });
     const props = {
       projectId: "proj_native",
-      runtime: { displayStatus: "idle" as const },
+      runtime: { displayStatus: "idle" as const, failure: null },
       threadId: "thr_native",
       threadIsProvisioning: false,
       view: { ...nativeView, nativeSessionId: null, terminal },
@@ -393,7 +393,7 @@ describe("NativeThreadTerminalMain", () => {
     rerender(
       <NativeThreadTerminalMain
         {...props}
-        runtime={{ displayStatus: "idle", nativeSetupWaiting: true }}
+        runtime={{ displayStatus: "idle", failure: null, nativeSetupWaiting: true }}
       />,
     );
     expect(
@@ -405,7 +405,7 @@ describe("NativeThreadTerminalMain", () => {
     rerender(
       <NativeThreadTerminalMain
         {...props}
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         view={{ ...props.view, nativeSessionId: "bound" }}
       />,
     );
@@ -430,7 +430,7 @@ describe("NativeThreadTerminalMain", () => {
       render(
         <NativeThreadTerminalMain
           projectId="proj_native"
-          runtime={{ displayStatus: "active", nativeSetupWaiting: true }}
+          runtime={{ displayStatus: "active", failure: null, nativeSetupWaiting: true }}
           threadId="thr_native"
           threadIsProvisioning={false}
           view={{ ...nativeView, nativeSessionId: null, terminal }}
@@ -492,7 +492,7 @@ describe("NativeThreadTerminalMain", () => {
       render(
         <NativeThreadTerminalMain
           projectId="proj_native"
-          runtime={{ displayStatus: "idle" }}
+          runtime={{ displayStatus: "idle", failure: null }}
           threadId="thr_native"
           threadIsProvisioning={false}
           view={{ ...nativeView, nativeSessionId, terminal }}
@@ -530,7 +530,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{
@@ -585,7 +585,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{
@@ -621,7 +621,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{
@@ -657,7 +657,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{
@@ -686,7 +686,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={nativeView}
@@ -708,7 +708,7 @@ describe("NativeThreadTerminalMain", () => {
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={nativeView}
@@ -730,7 +730,7 @@ it("offers Resume with expired history instead of a terminal panel", () => {
     <NativeThreadTerminalMain
       projectId="proj_test"
       threadId="thr_native"
-      runtime={{ displayStatus: "error" }}
+      runtime={{ displayStatus: "error", failure: null }}
       threadIsProvisioning={false}
       view={{
         ...nativeView,
@@ -759,7 +759,7 @@ it("labels a proven clean exit as resumable", () => {
     <NativeThreadTerminalMain
       projectId="proj_test"
       threadId="thr_native"
-      runtime={{ displayStatus: "error", nativeSessionExit: "clean" }}
+      runtime={{ displayStatus: "error", failure: null, nativeSessionExit: "clean" }}
       threadIsProvisioning={false}
       view={nativeView}
     />,
@@ -785,7 +785,7 @@ it("keeps retained output while an omitted cached session is being refetched", (
   const props = {
     projectId: "proj_test",
     threadId: "thr_native",
-    runtime: { displayStatus: "error" as const },
+    runtime: { displayStatus: "error" as const, failure: null },
     threadIsProvisioning: false,
     view: { ...nativeView, terminal },
   };
@@ -838,7 +838,7 @@ it.each(["gpt-6.1-sol", null])(
     render(
       <NativeThreadTerminalMain
         projectId="proj_native"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_native"
         threadIsProvisioning={false}
         view={{

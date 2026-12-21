@@ -39,6 +39,7 @@ import {
   setSkippedAppUpdate,
   listRunningThreads,
   setAppSettings,
+  startWalCheckpointer,
   type DbConnection,
 } from "@bb/db";
 import { initDb } from "./db.js";
@@ -109,7 +110,6 @@ import {
   refuseInterruptedServerImport,
   repairLastServerMoveHostName,
 } from "./services/server-move/pending-boot.js";
-import { Server as HttpServer } from "node:http";
 import {
   LocalNetworkAccess,
   setLocalNetworkAccess,
@@ -431,7 +431,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       ...change,
     });
   });
-  const walCheckpointer = startGatedWalCheckpointer({ db, hub, logger });
+  const walCheckpointer = startWalCheckpointer({ logger });
   walCheckpointer.attach(db.$client);
   const watchInterests = new WatchInterestCoordinator({ db, hub });
   notifyThreadsOfWorkEnvironmentChanges({ db, hub });

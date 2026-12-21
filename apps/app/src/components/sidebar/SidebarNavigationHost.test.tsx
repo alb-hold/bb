@@ -25,6 +25,7 @@ import {
 } from "@/lib/plugin-frontend-boot-state";
 import { pluginSdkAppImplementation } from "@/lib/plugin-sdk-app-impl";
 import {
+  removePluginSlotRegistrations,
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";

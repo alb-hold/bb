@@ -114,6 +114,17 @@ function rect({ top, bottom }: { top: number; bottom: number }) {
   return new DOMRect(0, top, 100, bottom - top);
 }
 
+function makeGroupedQueuedMessages(): ThreadQueuedMessage[] {
+  return [
+    {
+      ...makeQueuedMessage("q_one", "First queued message"),
+      groupWithNext: true,
+    },
+    makeQueuedMessage("q_two", "Second queued message"),
+    makeQueuedMessage("q_three", "Third queued message"),
+  ];
+}
+
 function renderQueuedMessages(
   queuedMessages: readonly ThreadQueuedMessage[],
   attachedToComposer = true,

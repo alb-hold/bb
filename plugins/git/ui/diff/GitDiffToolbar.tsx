@@ -44,7 +44,7 @@ import type {
 } from "./git-diff-view-preferences.js";
 import { cn } from "@bb/shared-ui/lib/utils";
 import type { GitDiffStats } from "@bb/shared-ui/git-diff/parsing";
-import { isNonImeKey } from "@/lib/ime-keyboard";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { useDiffToolbarLeading } from "./WorktreeSelector.js";
 
 const GIT_DIFF_SELECTOR_MENU_MIN_WIDTH = "20rem";

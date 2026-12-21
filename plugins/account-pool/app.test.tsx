@@ -421,7 +421,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {
@@ -460,7 +465,12 @@ describe("Subscription picker", () => {
         {
           pluginId: "account-pool",
           composer: {
-            scope: { kind: "thread", threadId: "thr_existing" },
+            scope: {
+              kind: "thread",
+              threadId: "thr_existing",
+              projectId: "proj_1",
+              environmentId: null,
+            },
             selection: { providerId: "claude-code" },
           },
           rpc: {
@@ -529,7 +539,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {
@@ -580,7 +595,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {

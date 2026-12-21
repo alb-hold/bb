@@ -1637,10 +1637,13 @@ describe("useThreadFileTabs file opener diversion", () => {
 
     act(() => result.current.openTab({ kind: "new-tab" }));
     act(() =>
-      result.current.selectFileSearchResult({
-        source: "workspace",
-        path: "src/main.rs",
-      }),
+      result.current.selectFileSearchResult(
+        {
+          source: "workspace",
+          path: "src/main.rs",
+        },
+        null,
+      ),
     );
 
     expect(result.current.activeTab?.kind).toBe("workspace-file-preview");
@@ -1666,10 +1669,13 @@ describe("useThreadFileTabs file opener diversion", () => {
 
     act(() => result.current.openTab({ kind: "new-tab" }));
     act(() =>
-      result.current.selectFileSearchResult({
-        source: "workspace",
-        path: "notes/todo.md",
-      }),
+      result.current.selectFileSearchResult(
+        {
+          source: "workspace",
+          path: "notes/todo.md",
+        },
+        null,
+      ),
     );
 
     expect(result.current.activeTab?.kind).toBe("workspace-file-preview");

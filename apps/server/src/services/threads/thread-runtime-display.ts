@@ -72,10 +72,7 @@ import {
   type ThreadMessageEditPolicyDeps,
 } from "./thread-message-edit-policy.js";
 import { toThreadEventWithMeta } from "./timeline.js";
-import {
-  intendedThreadHostId,
-  listIntendedThreadHosts,
-} from "./dispatch-attempt.js";
+import { listIntendedThreadHosts } from "./dispatch-attempt.js";
 import { loadThreadFailedTurn } from "./turn-retry.js";
 
 type ThreadRuntimeDisplayHub = Pick<

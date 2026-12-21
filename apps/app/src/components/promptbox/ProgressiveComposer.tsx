@@ -438,12 +438,12 @@ export function ProgressiveComposer({
                     }
                   }}
                 >
-                  {props.handoff && (
+                  {props.destination && (
                     <div
                       inert={voiceActive ? true : undefined}
                       className="px-3 pt-1.5"
                     >
-                      {props.handoff}
+                      {props.destination}
                     </div>
                   )}
                   {props.voice && props.voice.failedRecordings.length > 0 && (

@@ -690,6 +690,8 @@ describe("FollowUpPromptBox", () => {
         kind: "queued-message" as const,
         threadId: "thr_test",
         queuedMessageId: "queued_1",
+        projectId: "proj_test",
+        environmentId: null,
       };
       const props = createFollowUpPromptBoxProps({ kind: "ready" });
       render(

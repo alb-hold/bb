@@ -335,6 +335,7 @@ import {
   DEFAULT_BB_SERVER_URL,
   PROCESS_LOG_LINE_LIMIT,
   STARTUP_POLL_INTERVAL_MS,
+  STARTUP_TIMEOUT_MS,
   type RuntimeOwnership,
   type WindowStateKey,
 } from "./types.js";

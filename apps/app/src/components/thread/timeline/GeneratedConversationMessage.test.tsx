@@ -80,6 +80,7 @@ function renderChildCompleted(text = MARKDOWN_BODY) {
             threadId="thr_parent"
             turnRequest={{
               kind: "message",
+              requestId: null,
               status: "accepted",
               isGrouped: false,
             }}
@@ -237,6 +238,7 @@ function renderAgentMessage(
             timestamp={0}
             turnRequest={{
               kind: "message",
+              requestId: null,
               status: "accepted",
               isGrouped: false,
             }}

@@ -185,8 +185,14 @@ describe("retention plugin", () => {
       pluginId: "storage-retention",
       sdk: {
         threads: {
-          list: async ({ offset = 0, limit }) =>
-            rows.slice(offset, offset + limit),
+          list: async (args) => {
+            const offset = args?.offset ?? 0;
+            const limit = args?.limit;
+            return rows.slice(
+              offset,
+              limit === undefined ? undefined : offset + limit,
+            );
+          },
           archive: async ({ threadId }) => {
             if (threadId === "thr_001") throw new Error("offline");
             return { archivedThreadIds: ["thr_archived"] };

@@ -3,6 +3,7 @@ import { createConnection, migrate } from "../../src/index.js";
 import { createProject } from "../../src/data/projects.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { createThread } from "../../src/data/threads.js";
+import { getOwnerUserId } from "../../src/data/users.js";
 import { noopNotifier } from "../../src/notifier.js";
 import {
   listThreadTurnSpend,
@@ -41,6 +42,7 @@ describe("thread turn spend runtime table", () => {
         source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
       });
       const thread = createThread(writeDb, noopNotifier, {
+        createdByUserId: getOwnerUserId(writeDb),
         projectId: project.id,
         providerId: "codex",
       });
@@ -88,6 +90,7 @@ describe("thread turn spend runtime table", () => {
         source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
       });
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
@@ -155,6 +158,7 @@ describe("thread turn spend runtime table", () => {
         source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
       });
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });

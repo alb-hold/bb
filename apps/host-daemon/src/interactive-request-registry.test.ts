@@ -159,7 +159,10 @@ describe("InteractiveRequestRegistry", () => {
       }),
     });
 
-    const pending = registry.registerAndWait(request);
+    const pending = registry.registerAndWait(
+      request,
+      new AbortController().signal,
+    );
     registry.resolve({
       interactionId: "pint_registry",
       providerId: request.providerId,
@@ -174,23 +177,29 @@ describe("InteractiveRequestRegistry", () => {
 
   it("settles only the requests of a turn the provider completed", async () => {
     const request = createCommandApprovalRequest();
-    const registry = new InteractiveRequestRegistry({
+    const registry = createRegistry({
       registerRequest: async () => ({
         outcome: "created",
         interactionId: "pint_1",
         status: "pending",
       }),
     });
-    const done = registry.registerAndWait({
-      ...request,
-      providerRequestId: "scope:1",
-      turnId: "turn-done",
-    });
-    const other = registry.registerAndWait({
-      ...request,
-      providerRequestId: "scope:2",
-      turnId: "turn-other",
-    });
+    const done = registry.registerAndWait(
+      {
+        ...request,
+        providerRequestId: "scope:1",
+        turnId: "turn-done",
+      },
+      new AbortController().signal,
+    );
+    const other = registry.registerAndWait(
+      {
+        ...request,
+        providerRequestId: "scope:2",
+        turnId: "turn-other",
+      },
+      new AbortController().signal,
+    );
     const doneRejected = expect(done).rejects.toThrow("turn finished");
 
     expect(

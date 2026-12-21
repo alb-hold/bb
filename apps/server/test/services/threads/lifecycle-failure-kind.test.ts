@@ -76,6 +76,7 @@ const CASES: readonly FailureCase[] = [
           expectedTurnCompleted: false,
           message: "Provider unavailable",
           scopeTurnId: null,
+          workspaceMessage: null,
         },
       },
     ],
@@ -116,6 +117,7 @@ function reportedFailure(deps: AppDeps, threadId: string, projectId: string) {
   const thread = getThread(deps.db, threadId);
   if (thread === null) throw new Error(`missing thread ${threadId}`);
   const [entry] = toThreadListEntryResponses(deps, {
+    scope: { kind: "ids", ids: [threadId] },
     threads: listThreadsWithPendingInteractionState(deps.db, {
       projectId,
     }).filter((row) => row.id === threadId),

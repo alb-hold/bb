@@ -1,6 +1,7 @@
 import {
   createProject,
   createThread,
+  getOwnerUserId,
   noopNotifier,
   threads,
   upsertHost,
@@ -22,21 +23,26 @@ describe("thread list archived CLI request compatibility", () => {
         type: "local_path",
       },
     });
+    const ownerUserId = getOwnerUserId(db);
     const parent = createThread(db, noopNotifier, {
+      createdByUserId: ownerUserId,
       projectId: project.id,
       providerId: "codex",
     });
     const activeChild = createThread(db, noopNotifier, {
+      createdByUserId: ownerUserId,
       parentThreadId: parent.id,
       projectId: project.id,
       providerId: "codex",
     });
     const archivedChild = createThread(db, noopNotifier, {
+      createdByUserId: ownerUserId,
       parentThreadId: parent.id,
       projectId: project.id,
       providerId: "codex",
     });
     const unrelatedArchivedThread = createThread(db, noopNotifier, {
+      createdByUserId: ownerUserId,
       projectId: project.id,
       providerId: "codex",
     });

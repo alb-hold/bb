@@ -5,7 +5,7 @@ import { action } from "../action.js";
 import { createCliBbSdk } from "../client.js";
 import { resolveContextSnapshot } from "../context-env.js";
 import { renderBorderlessTable } from "../table.js";
-import { outputJson } from "./helpers.js";
+import { outputJson } from "../command-result.js";
 
 const HERMES_PROVIDER = "acp-hermes-agent";
 const DEFAULT_WINDOW_DAYS = 14;

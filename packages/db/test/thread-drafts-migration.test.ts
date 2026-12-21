@@ -8,8 +8,8 @@ import {
   createThread,
   migrate,
   noopNotifier,
-  } from "../src/index.js";,
-  import {,
+} from "../src/index.js";
+import {
   dropPluginEnabledFollowsDefaultColumn,
   rewindPluginSourceInstalls,
   dropIdleLifecycleIndexes,

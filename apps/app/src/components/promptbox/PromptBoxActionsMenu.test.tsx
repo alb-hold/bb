@@ -24,6 +24,7 @@ import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
+import { registerComposerMenuPlugins } from "@/test/fixtures/composer-menu";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { ComposerRendererTestHost } from "@/test/fixtures/composer-renderer";
 import { installPluginRuntime } from "@/lib/plugin-frontend";
@@ -120,11 +121,22 @@ describe("PromptBoxActionsMenu", () => {
     expect(onAttach).toHaveBeenCalledOnce();
   });
 
-  it.each<PluginComposerScope>([
+  it.each([
     { kind: "new-thread", projectId: null },
-    { kind: "thread", threadId: "thread-1" },
-    { kind: "queued-message", threadId: "thread-1", queuedMessageId: "q-1" },
-  ])(
+    {
+      kind: "thread",
+      threadId: "thread-1",
+      projectId: "proj-1",
+      environmentId: null,
+    },
+    {
+      kind: "queued-message",
+      threadId: "thread-1",
+      queuedMessageId: "q-1",
+      projectId: "proj-1",
+      environmentId: null,
+    },
+  ] satisfies readonly PluginComposerScope[])(
     "lists provider actions before the Automation and Plugin rows in a $kind composer",
     async (scope) => {
       registerComposerMenuPlugins();

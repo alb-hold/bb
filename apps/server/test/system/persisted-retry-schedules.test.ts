@@ -305,6 +305,8 @@ async function arrangeQueuedMessage(
   const registry: {
     [K in PluginHookName]: PluginHookRegistration<K>[];
   } = {
+    "experimental_thread.configure": [],
+    "experimental_thread.route": [],
     "thread.delete_finalize": [],
     "message.dispatch": [
       {

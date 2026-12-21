@@ -53,7 +53,6 @@ import {
   migrateNextCompletedEventItemOutput,
   migrateNextFileChangeDiffOutput,
   migrateNextLegacyImageGenerationOutput,
-  environments,
   listDeletedThreadsAwaitingPurge,
   listProvisioningEnvironmentIds,
   listStartingThreadIds,

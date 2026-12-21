@@ -103,50 +103,40 @@ const TERMINAL_HELP_EXAMPLES: readonly string[] = [
   "bb terminal output <terminalId> --lines 50 --plain",
 ];
 
-function reportTerminalActionDelivery(
-  deliveredClients: number,
-  skipReason: ThreadOpenSkipReason | null,
-): void {
-  if (deliveredClients === 0) {
-    throw new CliExitError(
-      skipReason === null
-        ? NO_APP_CLIENT_MESSAGE
-        : SKIP_REASON_MESSAGES[skipReason],
-      1,
-      { code: skipReason ?? "no_app_clients", hint: null },
-    );
-  }
-  console.log(
-    `Request sent to ${deliveredClients} open bb app client${deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
-  );
-}
-
 function reportTerminalActionResult(
   opts: TerminalJsonOptions,
   result: Record<string, unknown> & { deliveredClients: number },
   skipReason: ThreadOpenSkipReason | null = null,
 ): void {
-  if (opts.json) {
-    outputJson(opts, {
-      ...result,
-      ...(skipReason === null ? {} : { skipReason }),
-      ...(result.deliveredClients === 0
-        ? {
-            error: {
-              code: skipReason ?? "no_app_clients",
-              message:
-                skipReason === null
-                  ? NO_APP_CLIENT_MESSAGE
-                  : SKIP_REASON_MESSAGES[skipReason],
-            },
-          }
-        : {}),
-    });
-    if (result.deliveredClients === 0)
-      reportTerminalActionDelivery(0, skipReason);
-    return;
-  }
-  reportTerminalActionDelivery(result.deliveredClients, skipReason);
+  const failureMessage =
+    skipReason === null
+      ? NO_APP_CLIENT_MESSAGE
+      : SKIP_REASON_MESSAGES[skipReason];
+  const failureCode = skipReason ?? "no_app_clients";
+  const payload = {
+    ...result,
+    ...(skipReason === null ? {} : { skipReason }),
+    ...(result.deliveredClients === 0
+      ? {
+          error: {
+            code: failureCode,
+            message: failureMessage,
+          },
+        }
+      : {}),
+  };
+  reportCommandResult(opts, payload, {
+    text:
+      result.deliveredClients === 0
+        ? []
+        : [
+            `Request sent to ${result.deliveredClients} open bb app client${result.deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
+          ],
+    failure:
+      result.deliveredClients === 0
+        ? { message: failureMessage, code: failureCode, hint: null }
+        : null,
+  });
 }
 
 interface TerminalDeliveryOptions

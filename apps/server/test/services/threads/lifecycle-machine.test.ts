@@ -1057,6 +1057,7 @@ describe("lost daemons and thread starts", () => {
           expectedTurnCompleted: false,
           message: "pi did not answer get_state in time",
           scopeTurnId: null,
+          workspaceMessage: null,
         },
       },
     );

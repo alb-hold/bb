@@ -848,7 +848,7 @@ describe("ThreadDetailPromptArea", () => {
     );
     renderPromptArea({
       thread: makeThread({
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
         status: "active",
       }),
     });
@@ -961,7 +961,7 @@ describe("ThreadDetailPromptArea", () => {
     mocks.sendMessageMutateAsync.mockRejectedValueOnce(new Error("offline"));
     renderPromptArea({
       thread: makeThread({
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
         status: "active",
       }),
     });

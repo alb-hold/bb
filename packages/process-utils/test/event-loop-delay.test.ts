@@ -299,20 +299,15 @@ describe("event loop delay histogram sampler", () => {
       expect(row.blockStallMaxDelayMs).toBeGreaterThanOrEqual(260);
     }
     process.stdout.write(
-      "TR_RESULT_BEGIN
-run,maxAtCallbackMs,maxAtDeferredReadMs,stallCount,blockStallCount,otherStalls,blockStallMaxDelayMs
-",
+      "TR_RESULT_BEGIN\nrun,maxAtCallbackMs,maxAtDeferredReadMs,stallCount,blockStallCount,otherStalls,blockStallMaxDelayMs\n",
     );
     rows.forEach((row, index) => {
       process.stdout.write(
-        `${index + 1},${row.maxAtCallbackMs.toFixed(1)},${row.maxAtDeferredReadMs.toFixed(1)},${row.stallCount},${row.blockStallCount},${row.otherStalls},${row.blockStallMaxDelayMs.toFixed(1)}
-`,
+        `${index + 1},${row.maxAtCallbackMs.toFixed(1)},${row.maxAtDeferredReadMs.toFixed(1)},${row.stallCount},${row.blockStallCount},${row.otherStalls},${row.blockStallMaxDelayMs.toFixed(1)}\n`,
       );
     });
     process.stdout.write(
-      `TR_SUMMARY=${rows.filter((row) => row.maxAtDeferredReadMs >= 260 && row.blockStallCount === 1 && row.blockStallMaxDelayMs >= 260).length}/${trRuns}
-TR_RESULT_END
-`,
+      `TR_SUMMARY=${rows.filter((row) => row.maxAtDeferredReadMs >= 260 && row.blockStallCount === 1 && row.blockStallMaxDelayMs >= 260).length}/${trRuns}\nTR_RESULT_END\n`,
     );
   }, 60_000);
 });
@@ -405,9 +400,7 @@ describe("event loop delay sampler", () => {
   it("keeps a macOS stall when the kernel sleep record precedes the sample", async () => {
     stubPlatform("darwin");
     vi.mocked(execHostFile).mockResolvedValue({
-      stdout: "{ sec = 900, usec = 0 }
-{ sec = 990, usec = 0 }
-",
+      stdout: "{ sec = 900, usec = 0 }\n{ sec = 990, usec = 0 }\n",
       stderr: "",
     });
     const onSample = vi.fn();
@@ -430,9 +423,7 @@ describe("event loop delay sampler", () => {
   it("reports both suspension and the remaining awake delay on macOS", async () => {
     stubPlatform("darwin");
     vi.mocked(execHostFile).mockResolvedValue({
-      stdout: "{ sec = 1001, usec = 0 }
-{ sec = 1091, usec = 0 }
-",
+      stdout: "{ sec = 1001, usec = 0 }\n{ sec = 1091, usec = 0 }\n",
       stderr: "",
     });
     const onSample = vi.fn();
@@ -457,9 +448,7 @@ describe("event loop delay sampler", () => {
     async (platform) => {
       stubPlatform(platform);
       const sysctl = vi.mocked(execHostFile).mockResolvedValue({
-        stdout: "{ sec = 1000, usec = 0 }
-{ sec = 1090, usec = 0 }
-",
+        stdout: "{ sec = 1000, usec = 0 }\n{ sec = 1090, usec = 0 }\n",
         stderr: "",
       });
       const onSample = vi.fn();

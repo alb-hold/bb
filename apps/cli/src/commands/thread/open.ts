@@ -1,4 +1,4 @@
-import { outputJson } from "../../command-result.js";
+import { reportCommandResult } from "../../command-result.js";
 import path from "node:path";
 import { Command } from "commander";
 import { isRawThreadId } from "@bb/domain";
@@ -7,7 +7,7 @@ import {
   type PanelFileSource,
   type ThreadOpenFile,
 } from "@bb/server-contract";
-import { action, CliExitError } from "../../action.js";
+import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
 import { requireThreadId, resolveContextThreadId } from "../../context-env.js";
 import {
@@ -98,46 +98,49 @@ export function registerOpenCommand(
             ...openDeliveryScope(opts),
           });
           const skipReason = result.skipReason;
-          const skipError =
+          const failure =
             skipReason === null
               ? null
-              : new CliExitError(SKIP_REASON_MESSAGES[skipReason], 1, {
+              : {
+                  message: SKIP_REASON_MESSAGES[skipReason],
                   code: skipReason,
                   hint: null,
-                });
+                };
 
-          if (
-            outputJson(opts, {
+          reportCommandResult(
+            opts,
+            {
               threadId: target.threadId,
               split,
               file,
               deliveredClients: result.deliveredClients,
               inputPath: target.inputPath,
-              ...(skipReason === null || skipError === null
+              ...(skipReason === null || failure === null
                 ? {}
                 : {
                     skipReason,
-                    error: { code: skipReason, message: skipError.message },
+                    error: { code: skipReason, message: failure.message },
                   }),
-            })
-          ) {
-            if (skipError !== null) throw skipError;
-            return;
-          }
-          if (skipError !== null) throw skipError;
-
-          printThreadContextLabel(target.resolved);
-          console.log(`Thread: ${target.threadId}`);
-          console.log(`Split: ${split}`);
-          if (file !== null) {
-            console.log(`Source: ${file.source}`);
-            console.log(`Path: ${file.path}`);
-            if (file.lineNumber !== null) {
-              console.log(`Line: ${file.lineNumber}`);
-            }
-          }
-          console.log(
-            `Request sent to ${result.deliveredClients} open bb app client${result.deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
+            },
+            {
+              text: () => {
+                if (failure !== null) return;
+                printThreadContextLabel(target.resolved);
+                console.log(`Thread: ${target.threadId}`);
+                console.log(`Split: ${split}`);
+                if (file !== null) {
+                  console.log(`Source: ${file.source}`);
+                  console.log(`Path: ${file.path}`);
+                  if (file.lineNumber !== null) {
+                    console.log(`Line: ${file.lineNumber}`);
+                  }
+                }
+                console.log(
+                  `Request sent to ${result.deliveredClients} open bb app client${result.deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
+                );
+              },
+              failure,
+            },
           );
         },
       ),

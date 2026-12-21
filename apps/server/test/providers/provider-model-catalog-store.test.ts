@@ -1082,12 +1082,14 @@ describe("provider model catalog store", () => {
                       value: "1",
                       source: { plugin: "account-pool" },
                       reason: "pooled",
+                      recordValue: false,
                     },
                     {
                       name: "AGY_GATEWAY_URL",
                       value: { serverPath: "/pool/gemini" },
                       source: { plugin: "account-pool" },
                       reason: "pooled",
+                      recordValue: false,
                     },
                     {
                       name: "AGY_GATEWAY_API_KEY",
@@ -1095,6 +1097,7 @@ describe("provider model catalog store", () => {
                       internal_DO_NOT_USE_catalogIdentity: "pool-account",
                       source: { plugin: "account-pool" },
                       reason: "pooled",
+                      recordValue: false,
                     },
                   ],
           };

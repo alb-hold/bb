@@ -84,7 +84,6 @@ import {
 } from "../path-list-policy.js";
 import { parseFileListLimit } from "../file-list-query.js";
 import { repairThreadTurnSpendFromStoredEvents } from "../../services/system/spend-rollup.js";
-import { createThreadDerivedCache } from "../../services/threads/thread-derived-cache.js";
 import { toThreadResponseFromThread } from "../../services/threads/thread-runtime-display.js";
 
 const THREAD_WAIT_MAX_MS = 60_000;

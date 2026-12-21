@@ -186,6 +186,7 @@ describe("sidebar row status across the complete-query reset", () => {
             runtime: activeRow.runtime,
             activity: activeRow.activity,
             latestAttentionAt: activeRow.latestAttentionAt,
+            statusChangedAt: 3_000,
             updatedAt: 3_000,
           },
         },

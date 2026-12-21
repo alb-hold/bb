@@ -37,7 +37,7 @@ describe("toPluginSidebarThread", () => {
   it("preserves the woke indicator for an idle automation entry", () => {
     const entry = makeThread({
       status: "idle",
-      runtime: { displayStatus: "idle" },
+      runtime: { displayStatus: "idle", failure: null },
     });
 
     const mapped = toPluginSidebarThread({ ...entry, listIndicator: "woke" });
@@ -139,6 +139,7 @@ describe("toPluginSidebarThread", () => {
           hasPendingInteraction: true,
           runtime: {
             displayStatus: "active",
+            failure: null,
           },
         }),
       ).indicator,
@@ -149,6 +150,7 @@ describe("toPluginSidebarThread", () => {
         makeThread({
           runtime: {
             displayStatus: "active",
+            failure: null,
           },
         }),
       ).indicator,
@@ -245,6 +247,7 @@ describe("toPluginSidebarThread", () => {
         status: "active",
         runtime: {
           displayStatus: "waiting-for-host",
+          failure: null,
         },
         lifecycleOwnerThreadId: "thr_owner",
         sourceThreadId: "thr_source",
@@ -329,7 +332,11 @@ it.each([null, 100])(
     const entry = makeThread({
       status: "error",
       archivedAt,
-      runtime: { displayStatus: "error", nativeSessionExit: "clean" },
+      runtime: {
+        displayStatus: "error",
+        failure: null,
+        nativeSessionExit: "clean",
+      },
       lastReadAt: 0,
     });
     const mapped = toPluginSidebarThread(entry);
@@ -340,7 +347,7 @@ it.each([null, 100])(
       makeThread({
         status: "error",
         archivedAt,
-        runtime: { displayStatus: "error" },
+        runtime: { displayStatus: "error", failure: null },
       }),
     );
     expect(failed.status).toBe("error");

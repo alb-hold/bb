@@ -50,10 +50,7 @@ import {
   upsertPluginSchedule,
   type InstalledPluginRow,
 } from "@bb/db";
-import {
-  toPluginThreadDtoFromThread,
-  toThreadResponseFromThread,
-} from "../threads/thread-runtime-display.js";
+import { toPluginThreadDtoFromThread } from "../threads/thread-runtime-display.js";
 import { threadOfEvent } from "@get-bb/plugin-sdk/internal/thread-event-gate";
 import {
   brandingAssetHash,

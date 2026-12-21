@@ -1106,6 +1106,12 @@ export async function runPullRequestActionForCurrentBranch(args: {
   const target = getPullRequestTarget(args.localBranch, branchConfig.config);
   if (target.outcome === "unavailable")
     return { ok: false, message: target.message };
+  if (target.outcome === "pull-request-ref")
+    return runPullRequestAction({
+      cwd: args.cwd,
+      url: target.url,
+      action: args.action,
+    });
   const branchTarget = resolveBranchReadTarget(
     args.localBranch,
     branchConfig.config,
@@ -1291,7 +1297,6 @@ async function decodeRead(
       return enqueueRead(
         { kind: "url", host: target.host, url, cursor: null },
         entry.cwd,
-        entry.env,
       );
     raw = newest;
   }

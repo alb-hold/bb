@@ -1254,7 +1254,11 @@ describe("ThreadRow", () => {
           id: "thr_native",
           status: "active",
           runtimeStatus: "active",
-          host: { id: "host_1", name: "Build box" },
+          host: {
+            id: "host_1",
+            name: "Build box",
+            experimental_icon: "machine:unknown",
+          },
           experimental_nativeActivity: unconfirmed(),
         }),
       });

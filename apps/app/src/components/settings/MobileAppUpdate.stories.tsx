@@ -1,12 +1,9 @@
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
-import { SidebarProvider } from "@/components/ui/sidebar";
 import { MobileAppUpdateBanner } from "@/components/promptbox/banner/MobileAppUpdateBanner";
 import {
   BbUpdatesCard,
   MobileAppUpdateRow,
 } from "@/components/settings/UpdatesSettingsSection";
-import { SidebarUpdateButton } from "@/components/sidebar/SidebarUpdatesBadge";
-import { buildSidebarUpdateModel } from "@/components/sidebar/sidebar-update-model";
 import type { MobileAppInstall } from "@/lib/native-shell/mobile-app-update";
 
 export default { title: "settings/Mobile app update" };
@@ -72,35 +69,4 @@ export const ComposerBanner = () => (
   <div className="max-w-xl p-6">
     <MobileAppUpdateBanner install={OUTDATED_IOS} />
   </div>
-);
-
-export const SidebarCard = () => (
-  <TooltipProvider>
-    <SidebarProvider>
-      <div className="flex h-[480px] items-end p-6">
-        <SidebarUpdateButton
-          model={buildSidebarUpdateModel({
-            bb: null,
-            bbFingerprint: null,
-            mobileApp: OUTDATED_IOS,
-            skippedFingerprints: [],
-            machines: [],
-            plugins: null,
-            showProviderCliUpdates: true,
-            providerJobs: {
-              runningJobKey: null,
-              queuedJobKeys: new Set(),
-              failuresByJobKey: new Map(),
-            },
-            pluginJobs: [],
-          })}
-          providers={null}
-          restartPending={false}
-          onUpdateAll={() => {}}
-          onRestartBb={() => {}}
-          onSkip={() => {}}
-        />
-      </div>
-    </SidebarProvider>
-  </TooltipProvider>
 );

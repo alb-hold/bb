@@ -12,7 +12,7 @@ import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { InstalledPlugin } from "@bb/server-contract";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { pluginSettingsViewQueryOptions } from "@/hooks/queries/plugin-settings-queries";
+import { pluginSettingsViewQueryOptions } from "@/hooks/queries/plugin-management-queries";
 import {
   pluginSettingsViewQueryKey,
   systemMachineProvidersQueryKey,

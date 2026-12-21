@@ -11,6 +11,10 @@ import {
   installTestPluginRuntime,
   renderSlot,
 } from "@get-bb/plugin-sdk/testing/app";
+import {
+  SIDEBAR_CONTROL_STATE_CLASS,
+  SIDEBAR_GROUP_TEXT_CLASS,
+} from "@/components/ui/sidebar-row-classes";
 
 installTestPluginRuntime();
 const { SidebarSectionRow } = await import("./SidebarSectionRow.js");

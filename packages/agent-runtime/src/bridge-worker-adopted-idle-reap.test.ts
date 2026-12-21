@@ -492,6 +492,8 @@ describe("idle reaping of adopted provider sessions", () => {
       options: fullRuntimeOptions,
     });
     await after.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt66666",
       threadId: "t1",
       input: [promptTextInput({ text: "after the adopted reap" })],
@@ -562,6 +564,8 @@ describe("idle reaping of adopted provider sessions", () => {
       const [worker] = trackWorkers();
       if (worker === undefined) throw new Error("no registered worker");
       await before.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId,
         threadId: "t1",
         input: [promptTextInput({ text: prompt })],
@@ -614,6 +618,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt4444e",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task" })],
@@ -682,6 +688,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt5555c",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task_ms:600" })],
@@ -759,6 +767,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptfg555a",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task fg_hold" })],
@@ -804,6 +814,9 @@ describe("idle reaping of adopted provider sessions", () => {
     });
 
     const steerResult = await after.steerTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      interrupt: true,
       clientRequestId: "creq_adptfg555b",
       expectedTurnId: activeTurnId,
       input: [promptTextInput({ text: "fg_settle" })],
@@ -887,6 +900,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt5555b",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task_ms:150" })],
@@ -1087,6 +1102,8 @@ describe("idle reaping of adopted provider sessions", () => {
       });
       const [worker] = trackWorkers();
       await runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId,
         threadId: "t1",
         input: [promptTextInput({ text: prompt })],
@@ -1123,6 +1140,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt4444b",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task" })],
@@ -1157,6 +1176,8 @@ describe("idle reaping of adopted provider sessions", () => {
     const [worker] = trackWorkers();
     if (worker === undefined) throw new Error("no registered worker");
     await first.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt7777b",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task" })],
@@ -1192,6 +1213,8 @@ describe("idle reaping of adopted provider sessions", () => {
     });
     const [worker] = trackWorkers();
     await runtime.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt3333b",
       threadId: "t1",
       input: [promptTextInput({ text: "bg_task" })],

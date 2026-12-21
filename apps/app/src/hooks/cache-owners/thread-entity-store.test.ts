@@ -537,6 +537,7 @@ describe("thread entity store", () => {
   it("keeps the newest native activity receipt when an older list read with the same updatedAt lands after it", async () => {
     const receipt = (lastEvidenceAt: number) => ({
       displayStatus: "active" as const,
+      failure: null,
       nativeActivity: {
         lastEvidenceAt,
         freshForMs: 90_000 as const,
@@ -552,6 +553,7 @@ describe("thread entity store", () => {
       runtime: receipt(100_000),
       activity: server[0]!.activity,
       latestAttentionAt: 0,
+      statusChangedAt: 10,
       updatedAt: 10,
     });
     await s.fetchList(s.listKey, () => server);
@@ -566,6 +568,7 @@ describe("thread entity store", () => {
       status: "active",
       runtime: {
         displayStatus: "active",
+        failure: null,
         nativeActivity: {
           lastEvidenceAt: 100_000,
           freshForMs: 90_000,
@@ -576,7 +579,7 @@ describe("thread entity store", () => {
     });
     const delayed = entry("t1", {
       status: "active",
-      runtime: { displayStatus: "active" },
+      runtime: { displayStatus: "active", failure: null },
     });
     const s = setup([withReceipt]);
     await s.fetchList(s.listKey, () => [withReceipt]);
@@ -592,6 +595,7 @@ describe("thread entity store", () => {
         status: "active",
         runtime: {
           displayStatus: "active",
+          failure: null,
           nativeActivity: {
             lastEvidenceAt: 100_000,
             freshForMs: 90_000,
@@ -609,9 +613,10 @@ describe("thread entity store", () => {
     ] as const)
       updateCachedThreadListStatusState(s.queryClient, "t1", {
         status,
-        runtime: { displayStatus: status },
+        runtime: { displayStatus: status, failure: null },
         activity: server[0]!.activity,
         latestAttentionAt: 0,
+        statusChangedAt: updatedAt,
         updatedAt,
       });
 
@@ -632,6 +637,7 @@ describe("thread entity store", () => {
           status: "active",
           runtime: {
             displayStatus: "active",
+            failure: null,
             nativeActivity: {
               lastEvidenceAt: 100_000,
               freshForMs: 90_000,
@@ -645,9 +651,10 @@ describe("thread entity store", () => {
       await s.fetchList(s.listKey, () => server);
       updateCachedThreadListStatusState(s.queryClient, "t1", {
         status,
-        runtime: { displayStatus: status },
+        runtime: { displayStatus: status, failure: null },
         activity: server[0]!.activity,
         latestAttentionAt: 0,
+        statusChangedAt: updatedAt,
         updatedAt,
       });
 

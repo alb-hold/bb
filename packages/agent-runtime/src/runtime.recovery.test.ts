@@ -731,6 +731,8 @@ describe("runtime recovery hints", () => {
     const providerThreadId = await startThread(runtime, "t-worker-retry");
 
     await runtime.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_wrkretry23",
       input: [promptTextInput({ text: "survive worker exit" })],
       options: fullRuntimeOptions,
@@ -763,6 +765,8 @@ describe("runtime recovery hints", () => {
     await startThread(runtime, "t-worker-retry-acked");
 
     await runtime.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_wrkretry24",
       input: [promptTextInput({ text: "acknowledged turn" })],
       options: fullRuntimeOptions,
@@ -803,6 +807,8 @@ describe("runtime recovery hints", () => {
 
     await expect(
       runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_zateackx23",
         input: [promptTextInput({ text: "started before response" })],
         options: {
@@ -840,6 +846,8 @@ describe("runtime recovery hints", () => {
 
     await expect(
       runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_wrkretry25",
         input: [promptTextInput({ text: "fail after replacement exit" })],
         options: fullRuntimeOptions,
@@ -870,6 +878,8 @@ describe("runtime recovery hints", () => {
 
     await expect(
       runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_rsnfaiqx23",
         input: [promptTextInput({ text: "resume retry failure" })],
         options: fullRuntimeOptions,

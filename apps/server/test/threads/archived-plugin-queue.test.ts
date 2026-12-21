@@ -27,6 +27,8 @@ describe("plugin-held first messages on archived threads", () => {
       const hooks: {
         [Name in PluginHookName]: PluginHookRegistration<Name>[];
       } = {
+        "experimental_thread.configure": [],
+        "experimental_thread.route": [],
         "message.dispatch": [{ pluginId: "fixture-gate", handler }],
         "thread.delete_finalize": [],
       };

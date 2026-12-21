@@ -272,6 +272,8 @@ function finalBackgroundTaskStatus(
       return "completed";
     case "failed":
       return stopRequested ? "stopped" : "failed";
+    case "interrupted":
+      return "stopped";
     case "declined":
     case "inProgress":
       return "failed";

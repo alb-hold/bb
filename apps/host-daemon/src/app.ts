@@ -664,6 +664,7 @@ export async function createHostDaemonApp(
           },
         )) {
           enqueueInteractiveInterrupt({
+            kind: "threads",
             providerId,
             threadIds: [event.threadId],
             reason,

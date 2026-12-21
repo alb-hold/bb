@@ -261,6 +261,8 @@ function installPurgeHook(
   const registry: {
     [K in PluginHookName]: PluginHookRegistration<K>[];
   } = {
+    "experimental_thread.configure": [],
+    "experimental_thread.route": [],
     "message.dispatch": [],
     "thread.delete_finalize": [
       {

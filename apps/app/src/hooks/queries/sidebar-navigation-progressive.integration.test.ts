@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { PluginThreadList } from "@/components/sidebar/PluginThreadList";
+import { SidebarThreadListContent } from "@/components/sidebar/PluginThreadList";
 import { RootComposeMobileRecents } from "@/views/RootComposeMobileRecents";
 import {
   loadPluginThreadListReplacement,
@@ -864,7 +864,7 @@ it("renders off-page selected root and nested child rows on both desktop sidebar
         return createElement(
           "div",
           null,
-          createElement(PluginThreadList, { replacement, onNavigate: () => {} }),
+          createElement(SidebarThreadListContent, { replacement, onNavigate: () => {} }),
           createElement(
             "section",
             { "data-testid": "mobile-recents-rows" },
@@ -1101,7 +1101,7 @@ it("renders newest threads across all projects with their descendants on the fir
         createElement(
           SidebarThreadEntriesProvider,
           null,
-          createElement(PluginThreadList, {
+          createElement(SidebarThreadListContent, {
             replacement,
             onNavigate: () => {},
           }),

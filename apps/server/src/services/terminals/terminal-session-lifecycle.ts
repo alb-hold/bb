@@ -3198,6 +3198,7 @@ export class TerminalSessionLifecycle {
             value: "1",
             source: { core: "machine-environment" },
             reason: "Attach the existing shell holder after daemon reconnect",
+            recordValue: false,
           });
         }
         const openMessage: HostDaemonServerWsMessage = {

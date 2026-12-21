@@ -181,6 +181,8 @@ describe("new provider sessions never land on an adopted bridge worker", () => {
       options: fullRuntimeOptions,
     });
     await after.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_adptt22222",
       threadId: "t1",
       input: [promptTextInput({ text: "still on the adopted worker" })],
@@ -216,6 +218,8 @@ describe("new provider sessions never land on an adopted bridge worker", () => {
       const after = createRuntime({ env, events, exits });
       adoptAll(after);
       await after.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_adptt33333",
         threadId: "t1",
         input: [promptTextInput({ text: "survive the adopted worker exit" })],
@@ -274,6 +278,8 @@ describe("new provider sessions never land on an adopted bridge worker", () => {
         options: fullRuntimeOptions,
       });
       await after.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_adptt44444",
         threadId: "t1",
         input: [promptTextInput({ text: "after the idle exit" })],
@@ -328,6 +334,8 @@ describe("new provider sessions never land on an adopted bridge worker", () => {
         options: fullRuntimeOptions,
       });
       await after.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_adptt55555",
         threadId: "t1",
         input: [promptTextInput({ text: "join the normal worker" })],

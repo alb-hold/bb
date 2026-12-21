@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { WaveformVisualizer } from "@/components/promptbox/WaveformVisualizer";
+import { useStreamVoiceLevels } from "@/lib/voice-levels";
 import { formatElapsed } from "./composer-text-ops";
 import type {
   RecentCorrections,
@@ -45,6 +46,7 @@ export function DictationStrip({
   onDiscard,
 }: DictationStripProps) {
   const recording = phase === "recording";
+  const levels = useStreamVoiceLevels(recording ? stream : null);
   const label =
     failure !== null
       ? "A part of your dictation could not be transcribed"
@@ -74,7 +76,7 @@ export function DictationStrip({
       ) : null}
       <div className="h-5 min-w-0 flex-1 text-muted-foreground">
         {recording ? (
-          <WaveformVisualizer stream={stream} active />
+          <WaveformVisualizer levels={levels} active />
         ) : (
           <span
             className={cn(

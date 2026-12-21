@@ -78,6 +78,7 @@ it("keeps the draft and mic usable after a cold download failure, then records o
           delivery: "insert",
           microphoneWarning: null,
           isSupported: true,
+          levels: null,
           stream: null,
           failedRecordings: [],
           start,

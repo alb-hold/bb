@@ -4,6 +4,8 @@ import type { ThreadOpenSkipReason } from "@bb/server-contract";
 import {
   setupCommandOutputTestEnvironment,
   collectLogLines,
+  collectLogPayloads,
+  getHelpOutput,
   runCommand,
   stubServerApi,
 } from "../helpers/command-output-harness.js";
@@ -198,7 +200,7 @@ describe("bb thread open command output", () => {
     });
     const { openThread } = stubThreadOpenApi({
       environments: { "env-host": environment },
-      open: async () => ({ delivered: 1 }),
+      open: async () => ({ deliveredClients: 1, skipReason: null }),
       threads: { "thread-host": thread },
     });
 
@@ -223,7 +225,7 @@ describe("bb thread open command output", () => {
       "Source: host",
       "Path: /Users/sawyerhood/notes/todo.md",
       "Line: 3",
-      "Delivered: 1",
+      "Request sent to 1 open bb app client; receipt and application are not confirmed.",
     ]);
   });
 

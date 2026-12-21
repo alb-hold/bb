@@ -373,7 +373,6 @@ function expectCheckpointFallbackForTailEvent(tailEvent: RowSpec): void {
         }),
         contextBoundarySeq: 0,
         historySequenceStart: 0,
-        orderingBoundarySequence: null,
         resolveProjectionState: () => ({
           includeNestedEvents: true,
           summaryCompactionEnabled: false,

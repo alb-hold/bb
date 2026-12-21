@@ -24,7 +24,12 @@ function userRow(id: string, text: string): TimelineRow {
     senderThreadId: null,
     systemMessageKind: "unlabeled",
     systemMessageSubject: null,
-    turnRequest: { isGrouped: false, kind: "steer", status: "pending" },
+    turnRequest: {
+      isGrouped: false,
+      kind: "steer",
+      requestId: null,
+      status: "pending",
+    },
   };
 }
 

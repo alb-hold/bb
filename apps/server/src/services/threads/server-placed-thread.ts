@@ -132,6 +132,7 @@ function refusedAnswer(
       }),
     message: error instanceof Error ? error.message : String(error),
     scopeTurnId: expectedTurnId,
+    workspaceMessage: null,
   };
 }
 

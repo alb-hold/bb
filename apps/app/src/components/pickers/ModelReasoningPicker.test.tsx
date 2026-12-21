@@ -40,7 +40,6 @@ import { usePromptBoxModelPreference } from "@/hooks/thread-creation-options/per
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { registerActiveComposerCandidate } from "@/lib/active-composer";
-import { expectNonmodalPicker } from "@/test/nonmodal-picker";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { setPluginAssetIcons } from "@bb/shared-ui/icon-registry";
 import {

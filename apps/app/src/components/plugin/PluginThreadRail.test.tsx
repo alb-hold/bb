@@ -202,6 +202,7 @@ function renderRail({
   const getScrollElement = () => scrollElement;
   const anchor = (isAtBottom: boolean): BottomAnchorContextValue => ({
     positionKeeper: createInertScrollPositionKeeper(),
+    captureScrollAnchor: vi.fn(),
     holdContentPosition: vi.fn(),
     getScrollElement,
     isAtBottom,

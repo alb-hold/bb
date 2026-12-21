@@ -1396,7 +1396,6 @@ describe("pooled provider retry integration", () => {
         dataDir,
         sdk: {
           hosts: { list: async () => [host] },
-          plugins: { list: async () => ({ plugins: [] }) },
           system: { providerStates: async () => ({ providers: [] }) },
           threads: {
             events: {

@@ -76,6 +76,7 @@ describe("buildChronologicalThreadList", () => {
       status: "active",
       runtime: {
         displayStatus: "active",
+        failure: null,
         nativeActivity: {
           lastEvidenceAt: 1_000_000,
           freshForMs: 90_000,

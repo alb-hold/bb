@@ -107,7 +107,7 @@ import {
   clearRestoredDraftRetry,
   registerRestoredDraftRetry,
 } from "./restored-draft-retry";
-import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
+import { useSideChatConsumerMessageActions } from "./useSideChatConsumerMessageActions";
 import type { PluginMessageActionSlot } from "@/lib/plugin-slots";
 
 const THREAD_DETAIL_COMPOSER_ID = "thread-detail-follow-up-composer";
@@ -760,6 +760,23 @@ export function ThreadScreen({
   const nativeActivityUnconfirmed = useNativeActivityUnconfirmed(
     thread.runtime,
   );
+  const sideChatInstanceMessageActions =
+    useSideChatConsumerMessageActions(thread);
+  const instanceMessageActions = useMemo(
+    () =>
+      presentation.kind !== "page" ||
+      sideChatInstanceMessageActions.length === 0
+        ? timelineHost.instanceMessageActions
+        : [
+            ...timelineHost.instanceMessageActions,
+            ...sideChatInstanceMessageActions,
+          ],
+    [
+      presentation.kind,
+      sideChatInstanceMessageActions,
+      timelineHost.instanceMessageActions,
+    ],
+  );
   const sendMessage = useSendThreadMessage();
   const childThreadsSection = useChildThreadsSection(
     thread.id,
@@ -857,7 +874,7 @@ export function ThreadScreen({
             isPanelPresentation ? "mx-2 mt-4 text-destructive" : undefined
           }
           leadingContent={timelineHost.leadingContent}
-          instanceMessageActions={timelineHost.instanceMessageActions}
+          instanceMessageActions={instanceMessageActions}
           onEditMessage={handleEditSentMessage}
           inlineMessageEditor={inlineMessageEditor}
           onLoadOlderRows={timeline.loadOlderTimelineRows}

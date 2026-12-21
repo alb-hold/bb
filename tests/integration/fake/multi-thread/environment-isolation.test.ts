@@ -54,7 +54,7 @@ async function publishHarnessRepo(
   });
 }
 
-describe.sequential("fake provider environment-isolation multi-thread integration", () => {
+describe("fake provider environment-isolation multi-thread integration", () => {
   it(
     "refuses sends to a destroyed worktree until the thread restores it",
     () =>

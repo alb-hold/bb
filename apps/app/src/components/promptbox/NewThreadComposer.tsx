@@ -58,6 +58,7 @@ import type {
 } from "@get-bb/plugin-sdk";
 import type {
   CreateExecutionInputSources,
+  CreateThreadRequest,
   SidebarBootstrapResponse,
   SystemEnvironmentProvider,
   SystemExecutionOptionsModelLoadError,
@@ -817,10 +818,6 @@ async function submitNewThreadRequest({
       await onSubmit(request);
     });
     clearSubmittedComposerCreateData(promptDraft.storageKey, creationData);
-    recordTelemetryEvent({
-      name: "new_thread_submit",
-      properties: { outcome: "accepted" },
-    });
     clearReuseEnvironment();
   } catch (submitError) {
     recordTelemetryEvent({

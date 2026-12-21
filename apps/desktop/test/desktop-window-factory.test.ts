@@ -859,8 +859,9 @@ describe("desktop window factory", () => {
     const recovery = createDesktopOwnedRuntimeRecovery({
       getRuntime: () => ({ serverUrl }),
       isCurrent: () => true,
-      loadLoadingView: () => factory.loadUrl({ url: loadingUrl }),
-      loadServer: (url) => factory.loadUrl({ url }),
+      loadLoadingView: () =>
+        factory.loadUrl({ responseTimeoutMs: null, url: loadingUrl }),
+      loadServer: (url) => factory.loadUrl({ responseTimeoutMs: null, url }),
       onLoadFailure: (error) => events.push(`load failed: ${String(error)}`),
       onRestoreFailure: () => events.push("retry window load"),
       onUnavailable: () => events.push("runtime unavailable"),

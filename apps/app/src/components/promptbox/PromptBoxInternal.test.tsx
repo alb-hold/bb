@@ -384,7 +384,7 @@ describe("composer portal focus", () => {
     renderPromptBox("", {
       props: {
         autoFocus: false,
-        handoff: createPortal(
+        destination: createPortal(
           <div role="dialog" tabIndex={-1}>
             <span>Reasoning in drawer</span>
           </div>,
@@ -648,6 +648,38 @@ function pasteClipboard({
       },
     },
   });
+}
+
+function recordResizeObservers() {
+  const observers: { callback: ResizeObserverCallback; targets: Element[] }[] =
+    [];
+  const original = window.ResizeObserver;
+  window.ResizeObserver = class RecordingResizeObserver {
+    private readonly entry: (typeof observers)[number];
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback, targets: [] };
+      observers.push(this.entry);
+    }
+    observe(target: Element) {
+      this.entry.targets.push(target);
+    }
+    unobserve() {}
+    disconnect() {
+      this.entry.targets = [];
+    }
+  };
+  onTestFinished(() => {
+    window.ResizeObserver = original;
+  });
+  return {
+    notify(target: Element) {
+      for (const observer of observers) {
+        if (observer.targets.includes(target)) {
+          observer.callback([], new original(() => {}));
+        }
+      }
+    },
+  };
 }
 
 function mockPointerCoarse(matches: boolean): () => void {

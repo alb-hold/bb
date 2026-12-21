@@ -25,7 +25,10 @@ import {
   type GitSegmentFixture,
 } from "@/test/fixtures/git-segment-plugin";
 import { seedRelatedThread } from "@/test/fixtures/related-threads";
-import { ThreadPromptContextBanner } from "./ThreadPromptContextBanner";
+import {
+  ThreadPromptContextBanner,
+  type CoreThreadContext,
+} from "./ThreadPromptContextBanner";
 
 const changedFile = {
   path: "apps/app/src/main.ts",
@@ -137,7 +140,10 @@ const CARD_ITEMS: PluginThreadContextItemSlot[] = [
   },
 ];
 
+const EMPTY_CORE: CoreThreadContext = {};
+
 interface BannerOptions {
+  core?: CoreThreadContext;
   parent?: boolean;
   git?: GitSegmentFixture | null;
   archived?: boolean;
@@ -191,6 +197,7 @@ function renderStatefulBanner(options: BannerOptions) {
 
 function BannerTree({
   queryClient,
+  core,
   git = null,
   archived = false,
   threadContextKind = "banner",
@@ -221,6 +228,7 @@ function BannerTree({
                 projectId: "proj_1",
                 environment: { id: "env_1" },
               }}
+              core={core}
               archivedSection={archived ? { archivedAt: 1 } : null}
               environmentGoneSection={null}
               expandedSegment={expandedSegment}

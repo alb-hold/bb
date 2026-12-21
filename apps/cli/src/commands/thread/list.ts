@@ -87,7 +87,7 @@ export function registerListCommand(
             console.log("No threads found");
             return;
           }
-          printThreadTable(page.threads, new Map());
+          printThreadTable(page.threads, new Map(), new Set());
           if (page.nextCursor !== null) {
             console.log("Next page cursor: " + page.nextCursor);
           }

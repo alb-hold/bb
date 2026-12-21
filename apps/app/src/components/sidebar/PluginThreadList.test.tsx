@@ -12,7 +12,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginThreadListProps } from "@get-bb/plugin-sdk";
 import { resetAllCrashedPluginSlotsForTest } from "@/components/plugin/PluginSlotMount";
 import { SidebarProvider } from "@/components/ui/sidebar.js";
-import { resetPluginFrontendBootStateForTest } from "@/lib/plugin-frontend-boot-state";
+import {
+  markPluginFrontendsSettled,
+  resetPluginFrontendBootStateForTest,
+} from "@/lib/plugin-frontend-boot-state";
 import type { ExclusiveResolution } from "@/lib/plugin-replacement-preference";
 import type { PluginThreadListSlot } from "@/lib/plugin-slots";
 import { SidebarThreadListContent } from "./PluginThreadList";
@@ -89,7 +92,7 @@ describe("PluginThreadList", () => {
   );
 
   it("shows the loading placeholder until plugin frontends have booted, then the missing state", () => {
-    const { container } = renderList({ kind: "owner" });
+    const { container } = renderList({ kind: "builtin" });
     expect(
       container.querySelector('[data-thread-list-placeholder="loading"]'),
     ).not.toBeNull();

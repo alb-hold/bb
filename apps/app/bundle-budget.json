@@ -874,13 +874,13 @@
       "PluginFrontend"
     ]
   },
-  "onDemandPackages": [
-    "ansi-to-html",
-    "katex",
-    "rehype-katex",
-    "rehype-raw",
-    "rehype-sanitize"
-  ],
+  "onDemandPackages": {
+    "ansi-to-html": "src/components/thread/timeline/TerminalOutputBlock.tsx",
+    "katex": "src/components/ui/markdown-katex.ts",
+    "rehype-katex": "src/components/ui/markdown-katex.ts",
+    "rehype-raw": "src/components/ui/markdown-html.tsx",
+    "rehype-sanitize": "src/components/ui/markdown-html.tsx"
+  },
   "routeClosures": {
     "PluginFrontend": {
       "maxBytes": 388537,

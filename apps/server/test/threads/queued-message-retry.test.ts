@@ -55,6 +55,7 @@ function installDispatchGate(decide: (attempt: number) => GateDecision): {
     "experimental_thread.configure": [],
     "experimental_thread.route": [],
     "message.dispatch": [],
+    "thread.delete_finalize": [],
   };
   registry["message.dispatch"].push({
     pluginId: "gate",
@@ -70,6 +71,7 @@ function installDispatchGate(decide: (attempt: number) => GateDecision): {
       value: await run(),
     }),
     decisionTimeoutMs: 10_000,
+    isLoadingPlugins: () => false,
   });
   return { attempts: () => attempts };
 }

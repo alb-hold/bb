@@ -65,7 +65,10 @@ export function SubscriptionPicker({ providerId }: { providerId: string }) {
   >();
   const provider = pickerPoolProvider(providerId);
   const scope = composer.scope;
-  const threadId = scope.kind === "new-thread" ? null : scope.threadId;
+  const threadId =
+    scope.kind === "thread" || scope.kind === "queued-message"
+      ? scope.threadId
+      : null;
   const lookupKey = `${provider}:${threadId ?? composer.key}`;
   const [loadedStatus, setLoadedStatus] = useState<{
     key: string;
@@ -104,7 +107,7 @@ export function SubscriptionPicker({ providerId }: { providerId: string }) {
 
   useEffect(() => {
     let mounted = true;
-    if (provider === null) return;
+    if (provider === null || scope.kind === "threads") return;
     const load = async () => {
       const [nextStatus, selection, nextBypassed] = await Promise.all([
         rpc.call("status.get", null),
@@ -142,9 +145,9 @@ export function SubscriptionPicker({ providerId }: { providerId: string }) {
     return () => {
       mounted = false;
     };
-  }, [composer, lookupKey, provider, refresh, rpc, threadId]);
+  }, [composer, lookupKey, provider, refresh, rpc, scope.kind, threadId]);
 
-  if (provider === null) return null;
+  if (provider === null || scope.kind === "threads") return null;
   const records =
     status?.accounts.filter((account) => account.provider === provider) ?? [];
   const shown = new Set(
@@ -168,9 +171,9 @@ export function SubscriptionPicker({ providerId }: { providerId: string }) {
         composer.experimental_setCreateData(
           accountId === null ? null : { provider, accountId },
         );
-      } else {
+      } else if (threadId !== null) {
         await rpc.call("routing.selection.set", {
-          threadId: scope.threadId,
+          threadId,
           provider,
           accountId,
         });

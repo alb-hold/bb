@@ -214,6 +214,7 @@ describe("creating a sidebar section", () => {
             host: {
               id: `host_${index % 3}`,
               name: `Machine ${index % 3}`,
+              experimental_icon: "machine:unknown",
             },
           }),
         ),

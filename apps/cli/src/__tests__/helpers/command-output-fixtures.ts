@@ -181,7 +181,9 @@ export function makeThreadResponse(
     canEditMessages: true,
     canSpawnChild: true,
     failedTurn: null,
+    hasPendingInteraction: false,
     queuedMessageCount: 0,
+    workspaceSharing: null,
     workEnvironmentIds: [],
     ...overrides,
   };

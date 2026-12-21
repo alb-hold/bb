@@ -45,6 +45,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: null,
       expectedStatus: "idle",
       expectedRuntime: {
+        failure: null,
         displayStatus: "idle",
         nativeSetupWaiting: true,
       },
@@ -67,6 +68,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: null,
       expectedStatus: "idle",
       expectedRuntime: {
+        failure: null,
         displayStatus: "idle",
         nativeSetupWaiting: true,
       },
@@ -89,6 +91,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: 0,
       expectedStatus: "idle",
       expectedRuntime: {
+        failure: null,
         displayStatus: "idle",
         nativeSessionExit: "clean",
       },
@@ -111,6 +114,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: null,
       expectedStatus: "idle",
       expectedRuntime: {
+        failure: null,
         displayStatus: "idle",
       },
       expectedListIndicator: "none",
@@ -132,6 +136,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: null,
       expectedStatus: "idle",
       expectedRuntime: {
+        failure: null,
         displayStatus: "idle",
       },
       expectedListIndicator: "none",
@@ -153,6 +158,7 @@ export const NATIVE_STATUS_CONTRACT_CASES: readonly NativeStatusContractCase[] =
       terminalExitCode: 1,
       expectedStatus: "error",
       expectedRuntime: {
+        failure: null,
         displayStatus: "error",
       },
       expectedListIndicator: "none",

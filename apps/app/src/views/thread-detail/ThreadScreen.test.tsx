@@ -203,10 +203,12 @@ function workflowRow(): TimelineWorkflowWorkRow {
     description: "fixture workflow",
     model: null,
     taskStatus: "running",
+    stoppable: false,
     workflow: null,
     usage: null,
     summary: null,
     error: null,
+    script: null,
     completedAt: null,
   };
 }
@@ -1190,7 +1192,7 @@ describe("ThreadScreen panel ongoing indicator", () => {
     "tells the timeline a %s panel thread's activity (%s)",
     (status, expected) => {
       renderScreen(SIDE_CHAT_PRESENTATION, {
-        thread: panelThread({ status, runtime: { displayStatus: status } }),
+        thread: panelThread({ status, runtime: { displayStatus: status, failure: null } }),
       });
 
       expect(mocks.surfaceProps.at(-1)!.threadIsActive).toBe(expected);
@@ -1213,7 +1215,7 @@ describe("ThreadScreen panel ongoing indicator", () => {
     renderScreen(SIDE_CHAT_PRESENTATION, {
       thread: panelThread({
         status: "active",
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
       }),
       timeline: { ...TIMELINE, activeWorkflows: [workflowRow()] },
     });

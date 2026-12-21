@@ -5,8 +5,8 @@ import {
   getAppKeybindingOverrides,
   migrate,
   setAppKeybindingOverrides,
-  } from "../src/index.js";,
-  import {,
+} from "../src/index.js";
+import {
   dropPluginEnabledFollowsDefaultColumn,
   dropIdleLifecycleIndexes,
   rewindThreadPruningWork,

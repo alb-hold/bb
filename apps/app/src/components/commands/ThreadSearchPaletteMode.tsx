@@ -160,7 +160,6 @@ export function ThreadSearchPaletteMode({
       : { includePreview: true },
   );
   const threadSearch = useThreadSearch({ active: true, query });
-  const threadSearch = useThreadSearch({ active: true, query });
   const archived = usePaletteRecentArchivedThreads({
     enabled: trimmedQuery.length === 0 && lifecycles.includes("archived"),
   });

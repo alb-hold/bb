@@ -1662,7 +1662,10 @@ describe("createHostDaemonApp", () => {
         throw new Error("Expected runtime callbacks to be captured");
       }
       const request = createCommandApprovalRequest();
-      const pending = options.onInteractiveRequest(request);
+      const pending = options.onInteractiveRequest(
+        request,
+        new AbortController().signal,
+      );
       await vi.waitFor(() => {
         expect(
           fetchRecorder.requests.filter(

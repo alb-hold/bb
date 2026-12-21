@@ -374,7 +374,10 @@ export function registerThreadBaseRoutes(
     if (query.sectionId) requireThreadSection(deps, query.sectionId);
     const { rows, nextCursor } = readSidebarThreadPage(deps, query);
     return context.json({
-      threads: toThreadListEntryResponses(deps, { threads: rows }),
+      threads: toThreadListEntryResponses(deps, {
+        threads: rows,
+        scope: { kind: "ids", ids: rows.map((thread) => thread.id) },
+      }),
       nextCursor,
     });
   });

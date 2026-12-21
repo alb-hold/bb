@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createBbSdk } from "../src/core.js";
 import { createHttpTransport } from "../src/transport-http.js";
-import { BbHttpError, type FetchImplementation } from "../src/response.js";
+import { BbHttpError } from "../src/http-error.js";
+import type { FetchImplementation } from "../src/response.js";
 
 function sdkWith(
   respond: (request: Request) => Response,

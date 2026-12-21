@@ -16,7 +16,7 @@ import type {
   ThreadOpenResponse,
   UpdateTerminalRequest,
 } from "@bb/server-contract";
-import { BbHttpError } from "../response.js";
+import { BbHttpError } from "../http-error.js";
 import {
   signalRequestArgs,
   threadOpenDeliveryScopeBody,

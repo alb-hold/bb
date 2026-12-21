@@ -1,4 +1,3 @@
-import { z } from "zod";
 import {
   machineEnvironmentSetSchema,
   machineEnvironmentDeleteSchema,
@@ -2348,7 +2347,7 @@ export const publicApiRoutes = {
       request: jsonRequest<PathId, ReportNativeTerminalActivityRequest>(
         reportNativeTerminalActivityRequestSchema,
       ),
-      response: jsonResponse<{ ok: true }>(),
+      response: jsonResponse<OperationResponse>(),
     }),
     updateIdleReap: defineRoute({
       path: "/threads/:id/native-terminal/idle-reap",

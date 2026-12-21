@@ -52,6 +52,7 @@ function renderRows({
   vi.spyOn(positionKeeper, "isAttached").mockReturnValue(attached);
   const bottomAnchor: BottomAnchorContextValue = {
     positionKeeper,
+    captureScrollAnchor: vi.fn(),
     holdContentPosition: vi.fn(),
     getScrollElement: () => null,
     isAtBottom: attached,

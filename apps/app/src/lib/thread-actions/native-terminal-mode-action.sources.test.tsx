@@ -70,7 +70,7 @@ describe("native terminal mode reads match the plugin sidebar hooks", () => {
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
-      () => useNativeTerminalModeData({ threadIds: ["thr_a"] }),
+      () => useNativeTerminalModeData({ threadIds: ["thr_a"], experimental_threads: [] }),
       { wrapper },
     );
     const before = result.current;

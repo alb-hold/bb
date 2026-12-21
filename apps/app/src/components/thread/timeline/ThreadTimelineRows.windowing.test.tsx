@@ -377,6 +377,7 @@ describe("ThreadTimelineRows windowing", () => {
     const scrollElementIntoView = vi.fn();
     const bottomAnchor: BottomAnchorContextValue = {
       positionKeeper: createInertScrollPositionKeeper(),
+      captureScrollAnchor: vi.fn(),
       holdContentPosition: vi.fn(),
       getScrollElement: () => scrollElement,
       isAtBottom: false,

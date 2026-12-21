@@ -21,7 +21,6 @@ import {
   clientTurnRequestIdSchema,
   jsonObjectSchema,
   jsonValueSchema,
-  providerNativeRootSetSchema,
   providerNativeTerminalAssignedSessionSchema,
   providerNativeTerminalSessionRootSchema,
   providerNativeRootsSchema,

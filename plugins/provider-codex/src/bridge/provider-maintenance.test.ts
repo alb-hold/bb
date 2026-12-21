@@ -295,10 +295,10 @@ describe("Codex credential health and usage", () => {
       }),
     );
 
-    await expect(getCodexProviderHealth()).resolves.toMatchObject({
+    await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
       health: { status: "expired", accountEmail: "codex@example.com" },
     });
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: { status: "expired" },
     });

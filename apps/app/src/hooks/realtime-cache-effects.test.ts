@@ -485,6 +485,7 @@ describe("createRealtimeCacheEffects", () => {
           latestAttentionAt: thread.latestAttentionAt,
           runtime: {
             displayStatus: "active",
+            failure: null,
             nativeActivity: {
               lastEvidenceAt: 31_000,
               freshForMs: 90_000,
@@ -493,6 +494,7 @@ describe("createRealtimeCacheEffects", () => {
             },
           },
           status: "active",
+          statusChangedAt: thread.statusChangedAt,
           updatedAt: thread.updatedAt,
         },
       },
@@ -2622,8 +2624,10 @@ describe("createRealtimeCacheEffects", () => {
             status: "error",
             runtime: {
               displayStatus: "error",
+              failure: null,
               ...(clean ? { nativeSessionExit: "clean" } : {}),
             },
+            statusChangedAt: 200,
             updatedAt: 200,
           },
         },
@@ -2685,8 +2689,10 @@ describe("createRealtimeCacheEffects", () => {
               status: "error",
               runtime: {
                 displayStatus: "error",
+                failure: null,
                 ...(clean ? { nativeSessionExit: "clean" } : {}),
               },
+              statusChangedAt: 200,
               updatedAt: 200,
             },
           },
@@ -3636,6 +3642,7 @@ describe("createRealtimeCacheEffects", () => {
         latestAttentionAt: 100,
         runtime: {
           displayStatus: "active",
+          failure: null,
           nativeActivity: {
             lastEvidenceAt: 1_000,
             freshForMs: 90_000,
@@ -3644,6 +3651,7 @@ describe("createRealtimeCacheEffects", () => {
           },
         },
         status: "active",
+        statusChangedAt: 200,
         updatedAt: 200,
       } as const;
       queryClient.setQueryData(threadKey, {

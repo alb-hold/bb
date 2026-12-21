@@ -1,4 +1,4 @@
-import { getProjectExecutionDefaults } from "@bb/db";
+import { getOwnerUserId, getProjectExecutionDefaults } from "@bb/db";
 import type {
   PluginHookHandler,
   PluginHookName,
@@ -42,11 +42,13 @@ function installRouteHook(
     "experimental_thread.route":
       handler === null ? [] : [{ pluginId: "route-test", handler }],
     "message.dispatch": [],
+    "thread.delete_finalize": [],
   };
   setPluginHookProvider({
     listHooks: (hook) => registry[hook],
     invokeHook: (_registration, _label, run) => invokePluginInline(run),
     decisionTimeoutMs,
+    isLoadingPlugins: () => false,
   });
 }
 
@@ -81,6 +83,7 @@ async function seedCreateTarget(
     host,
     project,
     request: {
+      createdByUserId: getOwnerUserId(harness.db),
       environment: {
         type: "host" as const,
         hostId: host.id,
@@ -286,6 +289,7 @@ describe("experimental_thread.route", () => {
             : [],
         invokeHook: async () => ({ ok: false, error: title }),
         decisionTimeoutMs: 10_000,
+        isLoadingPlugins: () => false,
       });
       const info = vi.spyOn(harness.deps.logger, "info");
       const warn = vi.spyOn(harness.deps.logger, "warn");
@@ -384,6 +388,7 @@ describe("experimental_thread.route", () => {
           return Promise.reject(new Error("HIV"));
         }) as never,
         decisionTimeoutMs: 10_000,
+        isLoadingPlugins: () => false,
       });
       const info = vi.spyOn(harness.deps.logger, "info");
       const warn = vi.spyOn(harness.deps.logger, "warn");

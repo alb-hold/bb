@@ -2733,12 +2733,14 @@ it("clears a thread's workspace and deletes its environment once no live thread 
         },
       },
       threads: {
-        list: async ({ environmentId }) =>
-          [...threads.values()].filter(
+        list: async (args) => {
+          const environmentId = args?.environmentId;
+          return [...threads.values()].filter(
             (thread) =>
               environmentId === undefined ||
               thread.environmentId === environmentId,
-          ),
+          );
+        },
         get: async ({ threadId }) => threads.get(threadId)!,
         storageLocation: async ({ threadId }) => ({
           hostId: "host_test",

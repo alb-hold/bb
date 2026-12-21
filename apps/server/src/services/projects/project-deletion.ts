@@ -7,7 +7,6 @@ import {
   deleteProject,
   getProject,
   getEnvironment,
-  deletionThreadTreeIdsForProject,
   hasProjectThreads,
   listDeletedProjectIds,
   listPendingThreadStorageDeletions,

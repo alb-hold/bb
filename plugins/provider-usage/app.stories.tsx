@@ -309,8 +309,8 @@ const combinedMachines = [
     ),
     provider("host-codex", "codex", measured("work@example.com", 46, "Pro")),
     liveAccount(
-      "host-cursor",
-      "acp-cursor",
+      "host-grok",
+      "acp-grok",
       null,
       measured("work@example.com", 12, "Pro"),
     ),

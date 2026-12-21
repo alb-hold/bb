@@ -248,6 +248,7 @@ async function sendDeliveryWarning(
         threadId: sender.id,
         content: input,
         senderThreadId: null,
+        senderUserId: null,
         origin: null,
         originPluginId: null,
         model: execution.model,

@@ -7,8 +7,8 @@ import {
   createThread,
   upsertHost,
   noopNotifier,
-  } from "../src/index.js";,
-  import {,
+} from "../src/index.js";
+import {
   dropPluginEnabledFollowsDefaultColumn,
   rewindPluginSourceInstalls,
   dropIdleLifecycleIndexes,

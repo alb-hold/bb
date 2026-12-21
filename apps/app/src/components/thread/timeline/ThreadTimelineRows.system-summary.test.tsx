@@ -8,7 +8,6 @@ import {
   screen,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { stubResizeObserverDeliveries } from "@/test/resize-observer-deliveries";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineRow } from "@bb/server-contract";
@@ -54,22 +53,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function measureSummary(height: number) {
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-    function (this: HTMLElement) {
-      return this.classList.contains("line-clamp-2") ? height : 0;
-    },
-  );
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
-    function (this: HTMLElement) {
-      return this.classList.contains("line-clamp-2") ? 40 : 0;
-    },
-  );
-}
-
-const summary =
-  "This session was recorded with model `gpt-6-astra` but is resuming with `gpt-5.6-luna`. Consider switching back to `gpt-6-astra` as it may affect Codex performance.";
-
 function serverProducedInterruptionRows(count: number): TimelineRow[] {
   const events = Array.from({ length: count }, (_, index) => {
     const copy = threadCommandFailureCopyForInterruption(
@@ -108,12 +91,6 @@ function serverProducedInterruptionRows(count: number): TimelineRow[] {
       workspaceRoot: null,
     },
   }).rows;
-}
-
-function preview() {
-  const title = screen.getByTitle((title) => title.startsWith(summary));
-  expect(title.classList.contains("whitespace-pre-wrap")).toBe(true);
-  return title.parentElement;
 }
 
 describe("system summary overflow", () => {

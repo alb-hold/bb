@@ -11,6 +11,7 @@ import {
   createProject,
   createThread,
   getNativeTerminalThread,
+  getOwnerUserId,
   migrate,
   noopNotifier,
   rebindNativeTerminalThreadSessionId,
@@ -83,6 +84,7 @@ function seedAwaitingNativeThread(
     },
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "claude-code",
   });
@@ -114,6 +116,7 @@ function seedSettledNativeThread(
   },
 ) {
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: args.projectId,
     providerId: "claude-code",
   });
@@ -162,6 +165,7 @@ describe("native terminal activity receipt", () => {
       },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "claude",
     });

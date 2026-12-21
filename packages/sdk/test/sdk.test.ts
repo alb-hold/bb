@@ -508,7 +508,9 @@ describe("@bb/sdk", () => {
   });
 
   it("passes an optional native activity report credential as a header", async () => {
-    const queue = createFetchQueue([{ body: { ok: true } }]);
+    const queue = createFetchQueue([
+      { body: { ok: true, progress: "complete" } },
+    ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
         baseUrl: "http://bb.test",
@@ -523,7 +525,7 @@ describe("@bb/sdk", () => {
         state: "working",
         authorization: "Bearer synthetic-sdk-test-credential",
       }),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toEqual({ ok: true, progress: "complete" });
     expect(queue.requests).toEqual([
       {
         authorization: "Bearer synthetic-sdk-test-credential",
@@ -535,7 +537,9 @@ describe("@bb/sdk", () => {
   });
 
   it("sends the optional native assistant reply", async () => {
-    const queue = createFetchQueue([{ body: { ok: true } }]);
+    const queue = createFetchQueue([
+      { body: { ok: true, progress: "complete" } },
+    ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
         baseUrl: "http://bb.test",
@@ -556,9 +560,9 @@ describe("@bb/sdk", () => {
 
   it("sends confirms and closes only when the caller sets them, and keeps an empty list", async () => {
     const queue = createFetchQueue([
-      { body: { ok: true } },
-      { body: { ok: true } },
-      { body: { ok: true } },
+      { body: { ok: true, progress: "complete" } },
+      { body: { ok: true, progress: "complete" } },
+      { body: { ok: true, progress: "complete" } },
     ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({

@@ -1106,8 +1106,9 @@ describe("thread runtime cache owner", () => {
           activePlanModeCount: 0,
           activeGoalCount: 0,
         },
-        runtime: { displayStatus: "idle" },
+        runtime: { displayStatus: "idle", failure: null },
         latestAttentionAt: 2_000,
+        statusChangedAt: 2_000,
         updatedAt: 2_000,
       });
       expect(

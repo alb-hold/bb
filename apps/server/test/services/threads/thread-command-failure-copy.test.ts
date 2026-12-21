@@ -3,6 +3,7 @@ import {
   createEnvironment,
   createProject,
   createThread,
+  getOwnerUserId,
   listEvents,
   upsertHost,
 } from "@bb/db";
@@ -40,6 +41,7 @@ async function runFailure(
       status: "ready",
     });
     const thread = createThread(db, hub, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       environmentId: environment.id,
       providerId: "codex",

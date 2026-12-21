@@ -50,7 +50,7 @@ function Banner({
   gitSectionPending: boolean;
   archivedSection: ThreadPromptArchivedSection | null;
   environmentGoneSection: ThreadPromptEnvironmentGoneSection | null;
-  parentThread?: boolean;
+  parentThread?: boolean | "parent" | "fork" | "side-chat";
   queryClient?: QueryClient;
   childThreadsSection: ThreadPromptChildThreadsSection | null;
   expandedSection: string | null;
@@ -60,14 +60,30 @@ function Banner({
 }) {
   const isReadOnly =
     archivedSection !== null || environmentGoneSection !== null;
-  if (parentThread) {
+  if (parentThread === "side-chat") {
+    addSidebarThreads(queryClient, "proj_1", [
+      makeThreadListEntry({
+        id: "thr_1",
+        projectId: "proj_1",
+        parentThreadId: null,
+        sourceThreadId: "thr_parent",
+        originKind: "fork",
+        originPluginId: "side-chat",
+      }),
+      makeThreadListEntry({
+        id: "thr_parent",
+        projectId: "proj_1",
+        title: "Parent thread",
+      }),
+    ]);
+  } else if (parentThread) {
     seedRelatedThread(queryClient, {
       threadId: "thr_1",
       projectId: "proj_1",
       related: {
         id: "thr_parent",
         title: "Parent thread",
-        relationship: "parent",
+        relationship: parentThread === true ? "parent" : parentThread,
       },
     });
   }
@@ -331,11 +347,7 @@ describe("ThreadPromptContextBanner", () => {
             gitSectionPending={false}
             archivedSection={null}
             environmentGoneSection={null}
-            parentThreadSection={{
-              parentThreadTitle: "Parent thread",
-              href: "/threads/thr_parent",
-              relationship,
-            }}
+            parentThread={relationship}
             childThreadsSection={null}
             expandedSection={null}
             onToggleSection={noop}
@@ -359,7 +371,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={null}
         environmentGoneSection={null}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -379,7 +390,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={null}
         environmentGoneSection={null}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
@@ -395,7 +405,6 @@ describe("ThreadPromptContextBanner", () => {
         gitSectionPending={false}
         archivedSection={null}
         environmentGoneSection={null}
-        parentThreadSection={null}
         childThreadsSection={null}
         expandedSection={null}
         queuedWait="Waiting for thread thr_holder to finish using the shared workspace"

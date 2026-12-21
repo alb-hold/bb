@@ -18,7 +18,6 @@ import {
   recordDaemonReplayKeys,
   recordWorkspaceFileChanges,
   upsertThreadExecutionReport,
-  events as storedEvents,
 } from "@bb/db";
 import type {
   AcceptedDaemonEvent,
@@ -867,7 +866,7 @@ function storeExecutionReports<
 }
 
 function collectSpendObservationSources(
-  deps: AppDeps,
+  deps: Pick<AppDeps, "db">,
   args: {
     acceptedEvents: readonly AcceptedDaemonEvent[];
     entries: readonly { envelope: HostDaemonEventEnvelope }[];

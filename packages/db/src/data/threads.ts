@@ -110,6 +110,15 @@ function liveThreads(...where: ThreadWhere[]): ThreadWhere {
   return and(...where, liveThread);
 }
 
+function countThreadsWhere(
+  db: ThreadWriteConnection,
+  where: ThreadWhere,
+): number {
+  return (
+    db.select({ count: count() }).from(threads).where(where).get()?.count ?? 0
+  );
+}
+
 export interface ThreadSearchHighlightRange {
   start: number;
   end: number;
@@ -3593,24 +3602,6 @@ export function applyThreadLifecycleEventInTransaction(
     db.run(sql`UPDATE fork_native_terminal_threads SET lost_idle_terminal_session_id = NULL WHERE thread_id = ${args.threadId}`);
   }
   return { applied: true, thread: updated };
-}
-
-export function isThreadAwaitingTurnStartPastDeadline(
-  db: DbQueryConnection,
-  args: { deadline: number; threadId: string },
-): boolean {
-  return (
-    db
-      .select({ id: threads.id })
-      .from(threads)
-      .where(
-        and(
-          eq(threads.id, args.threadId),
-          awaitingTurnStartPastDeadline(args.deadline),
-        ),
-      )
-      .get() !== undefined
-  );
 }
 
 export function countLiveThreadsInEnvironment(

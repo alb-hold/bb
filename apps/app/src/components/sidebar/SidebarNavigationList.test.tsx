@@ -29,6 +29,7 @@ import {
   setPluginSlotRegistrations,
 } from "@/lib/plugin-slots";
 import { getThreadLocationPath } from "@/lib/route-paths";
+import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import {
   bundledNavigationSlot,
   registerNavigationPlugin,

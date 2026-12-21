@@ -39,6 +39,7 @@ function Harness({ createTerminal }: { createTerminal: () => void }) {
         <SidebarSplitContainer
           activeTabId={FIRST_TAB.id}
           isFullScreen={false}
+          isTabListReady
           onActivateTab={vi.fn()}
           onCreateTerminalInNewPane={async () => {
             createTerminal();

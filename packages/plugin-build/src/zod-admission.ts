@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { init, parse } from "es-module-lexer";
+import { init, parse } from "es-module-lexer/minimal";
 import type { Metafile, transform } from "esbuild";
 import { sourceTokens } from "./source-imports.js";
 import { HOST_ZOD_NAMES } from "./generated/zod-admission.generated.js";
@@ -9,7 +9,7 @@ export async function zodUsageRejection(
   source: string,
   allowed: ReadonlySet<string>,
 ): Promise<string | null> {
-  await init;
+  await init();
   const [imports] = parse(source);
   const namespaces = new Set<string>();
   let remaining = source;

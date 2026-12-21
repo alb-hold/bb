@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ComponentProps, CSSProperties, ReactNode, Ref } from "react";
+import type { ComponentProps, CSSProperties, Ref } from "react";
 import "./timeline-row-spacing.css";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
@@ -179,7 +179,6 @@ import {
   TimelineWindowedItems,
   TimelineWindowingMeasurementsContext,
   TimelineWindowingScrollRootContext,
-  type TimelineWindowedItemRenderState,
 } from "./TimelineWindowedItems.js";
 
 export interface ThreadTimelineRowsProps {
@@ -200,6 +199,7 @@ export interface ThreadTimelineRowsProps {
   onLoadOlderRows?: () => Promise<void> | void;
   onPinnedToLatestRows?: () => void;
   rollUpIdleLabel?: string;
+  timelineNavigationTargetRowId?: string | null;
   timelineRows: TimelineRow[];
   threadId?: string;
   threadIsActive?: boolean;
@@ -241,6 +241,7 @@ interface TimelineRowsListProps {
   hasOlderTimelineRows?: boolean;
   isCatchingUpTimeline?: boolean;
   isLoadingOlderTimelineRows?: boolean;
+  navigationTargetRowId?: string | null;
   onLoadOlderRows?: () => Promise<void> | void;
   onPinnedToLatestRows?: () => void;
   rows: readonly ThreadTimelineViewRow[];
@@ -2615,6 +2616,7 @@ function TimelineRowsList({
   hasOlderTimelineRows,
   isCatchingUpTimeline,
   isLoadingOlderTimelineRows,
+  navigationTargetRowId,
   onLoadOlderRows,
   onPinnedToLatestRows,
   rows,
