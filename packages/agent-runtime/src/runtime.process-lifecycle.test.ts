@@ -714,13 +714,21 @@ describe("createAgentRuntime process lifecycle", () => {
       const writerReadyMarker = ${JSON.stringify(writerReadyMarker)};
       const releaseMarker = ${JSON.stringify(releaseMarker)};
       const writeMarker = ${JSON.stringify(writeMarker)};
+      let finished = false;
+      const finish = () => {
+        if (!finished) {
+          finished = true;
+          fs.writeFileSync(writeMarker, "wrote");
+        }
+        process.exit(0);
+      };
       process.on("SIGTERM", () => {});
+      process.stdout.on("error", finish);
       fs.writeFileSync(writerReadyMarker, "ready");
       const releaseInterval = setInterval(() => {
         if (!fs.existsSync(releaseMarker)) return;
         clearInterval(releaseInterval);
-        process.stdout.write("stale-from-old-provider\\n");
-        fs.writeFileSync(writeMarker, "wrote");
+        process.stdout.end("stale-from-old-provider\\n", finish);
       }, 10);
       setTimeout(() => process.exit(0), 5_000);`;
     writeCrashOnceScript({
@@ -757,6 +765,9 @@ describe("createAgentRuntime process lifecycle", () => {
         predicate: () => exitInfo.mock.calls.length === 1,
       });
       const [exitedPid] = startedPids(startsLog);
+      const exitedChild = tracker.children.find(
+        (child) => child.pid === exitedPid,
+      );
 
       await manager.ensureProvider({
         bridgeLaunch: MANAGER_BRIDGE_LAUNCH,
@@ -765,9 +776,13 @@ describe("createAgentRuntime process lifecycle", () => {
       });
       writeFileSync(releaseMarker, "release");
       await waitForRuntimeState({
-        label: "old provider descendant attempted delayed output",
+        label: "old provider descendant output settled",
         timeoutMs: 5_000,
-        predicate: () => existsSync(writeMarker),
+        predicate: () =>
+          existsSync(writeMarker) &&
+          (exitedChild?.stdout == null ||
+            exitedChild.stdout.destroyed ||
+            exitedChild.stdout.readableEnded),
       });
 
       const replacementProvider = manager.requireProviderProcess({
@@ -782,16 +797,19 @@ describe("createAgentRuntime process lifecycle", () => {
         line: "stale-from-old-provider",
       });
     } finally {
-      if (exitInfo.mock.calls.length === 1) {
-        writeFileSync(releaseMarker, "release");
-        await waitForRuntimeState({
-          label:
-            "old provider descendant attempted delayed output during cleanup",
-          timeoutMs: 5_000,
-          predicate: () => existsSync(writeMarker),
-        });
+      try {
+        if (existsSync(writerReadyMarker) && !existsSync(writeMarker)) {
+          writeFileSync(releaseMarker, "release");
+          await waitForRuntimeState({
+            label:
+              "old provider descendant attempted delayed output during cleanup",
+            timeoutMs: 5_000,
+            predicate: () => existsSync(writeMarker),
+          });
+        }
+      } finally {
+        await manager.shutdown();
       }
-      await manager.shutdown();
     }
   });
 

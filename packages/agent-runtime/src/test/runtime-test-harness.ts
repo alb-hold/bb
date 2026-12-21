@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -243,13 +243,15 @@ export interface ScriptedEchoRequestRecord {
   path: string;
   read(): RecordedBridgeRequest[];
   last(method: string): RecordedBridgeRequest | undefined;
+  waitFor(
+    method: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<RecordedBridgeRequest>;
 }
 
 export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
-  const path = join(
-    mkdtempSync(join(tmpdir(), "bb-scripted-echo-record-")),
-    "requests.jsonl",
-  );
+  const recordDir = mkdtempSync(join(tmpdir(), "bb-scripted-echo-record-"));
+  const path = join(recordDir, "requests.jsonl");
   const read = (): RecordedBridgeRequest[] => {
     let raw: string;
     try {
@@ -260,20 +262,75 @@ export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
     return raw
       .split("\n")
       .filter((line) => line.length > 0)
-      .map((line) => JSON.parse(line) as RecordedBridgeRequest);
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as RecordedBridgeRequest];
+        } catch {
+          return [];
+        }
+      });
+  };
+  const last = (method: string): RecordedBridgeRequest | undefined => {
+    const requests = read();
+    for (let index = requests.length - 1; index >= 0; index -= 1) {
+      if (requests[index]?.method === method) {
+        return requests[index];
+      }
+    }
+    return undefined;
   };
   return {
     env: { SCRIPTED_ECHO_RECORD_PATH: path },
     path,
     read,
-    last(method) {
-      const requests = read();
-      for (let index = requests.length - 1; index >= 0; index -= 1) {
-        if (requests[index]?.method === method) {
-          return requests[index];
-        }
+    last,
+    waitFor(method, options) {
+      const existing = last(method);
+      if (existing !== undefined) {
+        return Promise.resolve(existing);
       }
-      return undefined;
+      if (options?.signal?.aborted) {
+        return Promise.reject(
+          options.signal.reason ?? new Error(`Aborted waiting for ${method}`),
+        );
+      }
+      return new Promise<RecordedBridgeRequest>((resolve, reject) => {
+        let settled = false;
+        const onAbort = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(
+            options?.signal?.reason ??
+              new Error(`Aborted waiting for ${method}`),
+          );
+        };
+        const check = (): void => {
+          if (settled) return;
+          const found = last(method);
+          if (found !== undefined) {
+            settled = true;
+            cleanup();
+            resolve(found);
+          }
+        };
+        const watcher = watch(recordDir, () => {
+          check();
+        });
+        watcher.unref();
+        watcher.on("error", (error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        });
+        const cleanup = (): void => {
+          options?.signal?.removeEventListener("abort", onAbort);
+          watcher.close();
+        };
+        options?.signal?.addEventListener("abort", onAbort, { once: true });
+        check();
+      });
     },
   };
 }

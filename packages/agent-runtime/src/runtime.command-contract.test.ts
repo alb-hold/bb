@@ -412,35 +412,34 @@ describe("createAgentRuntime command contracts", () => {
     "rejects $method while thread/start has not returned a providerThreadId",
     async ({ method, send }) => {
       const releaseStartPath = join(tmpDir, "release-thread-start-response");
+      const abortWait = new AbortController();
       const { record, runtime } = createContractRuntime({
         launch: {
-          scripted: { startDelayMs: 1_000, startReleasePath: releaseStartPath },
+          scripted: { startReleasePath: releaseStartPath },
         },
       });
-      let start: Promise<unknown> | undefined;
       let startFailure: unknown;
-      try {
-        start = runtime.startThread({
+      const start = runtime
+        .startThread({
           environmentId: "env-1",
           threadId: "t1",
           projectId: "p1",
           providerId: "fake",
           options: fullRuntimeOptions,
+        })
+        .catch((error: unknown) => {
+          startFailure = error;
         });
-        await vi.waitFor(() => {
-          expect(record.last("thread/start")).toBeDefined();
-        });
+      try {
+        await record.waitFor("thread/start", { signal: abortWait.signal });
         await expect(send(runtime)).rejects.toThrow(
           /No provider thread id available for t1/,
         );
         expect(record.last(method)).toBeUndefined();
       } finally {
+        abortWait.abort();
         writeFileSync(releaseStartPath, "release");
-        if (start !== undefined) {
-          await start.catch((error: unknown) => {
-            startFailure = error;
-          });
-        }
+        await start;
         await runtime.shutdown();
       }
       expect(startFailure).toBeUndefined();
