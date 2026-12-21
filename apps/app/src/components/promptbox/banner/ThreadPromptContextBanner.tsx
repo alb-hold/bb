@@ -905,6 +905,7 @@ function WritableContextBanner({
     expandedSegment,
     onToggleSegment,
   );
+  const CORE_THREAD_CONTEXT_OWNER = CORE_PLUGIN_ID;
   const segments = [
     ...slots.map((slot) => ({
       key: threadContextSegmentKey(slot),
@@ -913,16 +914,16 @@ function WritableContextBanner({
     ...(queuedWait
       ? [
           {
-            key: `${CORE_PLUGIN_ID}/workspace-wait`,
-            pluginId: CORE_PLUGIN_ID,
+            key: `${CORE_THREAD_CONTEXT_OWNER}/workspace-wait`,
+            pluginId: CORE_THREAD_CONTEXT_OWNER,
           },
         ]
       : []),
     ...(workspaceSharingThreadCount > 1
       ? [
           {
-            key: `${CORE_PLUGIN_ID}/shared-workspace`,
-            pluginId: CORE_PLUGIN_ID,
+            key: `${CORE_THREAD_CONTEXT_OWNER}/shared-workspace`,
+            pluginId: CORE_THREAD_CONTEXT_OWNER,
           },
         ]
       : []),

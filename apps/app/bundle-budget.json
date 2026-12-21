@@ -729,7 +729,7 @@
     "src/hooks/useUpdateInventory.ts": [
       "boot"
     ],
-    "src/components/notifications/NotificationCenterPanel.tsx": [
+    "src/components/notifications/NotificationCenterView.tsx": [
       "boot",
       "ThreadPage",
       "NewThreadPage",

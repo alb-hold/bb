@@ -421,7 +421,7 @@ export function AppSidebar({
             <SidebarCollapsibleBody
               data-testid="nav-rail-sidebar-body"
               className={cn(
-                "col-start-2 row-start-1",
+                "col-start-2 row-start-1 overflow-x-clip",
                 (isBodyHidden || placement === "list") && "row-span-2",
                 isFramed &&
                   !isBodyHidden &&

@@ -8,8 +8,8 @@ import {
 const NotificationCenterPanel = defineSplit<{ open: boolean }>({
   id: "notification-center",
   load: () =>
-    import("./NotificationCenterPanel").then(
-      (module) => module.NotificationCenterPanel,
+    import("./NotificationCenterView").then(
+      (module) => module.NotificationCenterView,
     ),
   loading: () => null,
   tier: "intent",
