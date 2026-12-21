@@ -2,12 +2,32 @@
 
 import { DEFAULT_DIFF_FILE_FILTERS } from "./diff-file-filters.js";
 import type { ComponentProps } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { GitDiffToolbar } from "./GitDiffToolbar.js";
 
 afterEach(cleanup);
+
+async function hoverTooltip(trigger: HTMLElement): Promise<HTMLElement> {
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    return screen.getByRole("tooltip");
+  } finally {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
+}
 
 function renderToolbar(
   isStatsLoading: boolean,
@@ -45,7 +65,7 @@ function renderToolbar(
   );
 }
 
-it("keeps the disabled action name while skeletons report loading", async () => {
+it("keeps the disabled action name while skeletons report loading (test-change-reason: flush the 300ms tooltip delay under test control so host scheduling cannot outrun the portal query)", async () => {
   const onToggleAllCollapsed = vi.fn();
   renderToolbar(true, { onToggleAllCollapsed });
 
@@ -54,10 +74,7 @@ it("keeps the disabled action name while skeletons report loading", async () => 
   const button = screen.getByRole("button", { name: "Collapse all files" });
   const trigger = screen.getByRole("group", { name: "Collapse all files" });
   expect(button.hasAttribute("disabled")).toBe(true);
-  fireEvent.pointerMove(trigger, { pointerType: "mouse" });
-  expect((await screen.findByRole("tooltip")).textContent).toBe(
-    "Collapse all files",
-  );
+  expect((await hoverTooltip(trigger)).textContent).toBe("Collapse all files");
   trigger.focus();
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
@@ -73,7 +90,7 @@ it("reports no changes once an empty file list has loaded", () => {
 });
 
 it.each(["No changes", "No files match filter"] as const)(
-  "explains %s on hover and keyboard focus without activating the disabled button",
+  "explains %s on hover and keyboard focus without activating the disabled button (test-change-reason: flush the 300ms tooltip delay under test control so host scheduling cannot outrun the portal query)",
   async (collapseAllDisabledReason) => {
     const onToggleAllCollapsed = vi.fn();
     renderToolbar(false, { collapseAllDisabledReason, onToggleAllCollapsed });
@@ -83,9 +100,7 @@ it.each(["No changes", "No files match filter"] as const)(
     });
 
     expect(button.hasAttribute("disabled")).toBe(true);
-    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
-
-    expect((await screen.findByRole("tooltip")).textContent).toBe(
+    expect((await hoverTooltip(trigger)).textContent).toBe(
       collapseAllDisabledReason,
     );
     fireEvent.click(trigger);
@@ -101,7 +116,7 @@ it.each([
   { areAllFilesCollapsed: false, label: "Collapse all files" },
   { areAllFilesCollapsed: true, label: "Expand all files" },
 ])(
-  "keeps the enabled $label action and tooltip",
+  "keeps the enabled $label action and tooltip (test-change-reason: flush the 300ms tooltip delay under test control so host scheduling cannot outrun the portal query)",
   async ({ areAllFilesCollapsed, label }) => {
     const onToggleAllCollapsed = vi.fn();
     renderToolbar(false, {
@@ -113,8 +128,7 @@ it.each([
     const button = screen.getByRole("button", { name: label });
 
     expect(button.hasAttribute("disabled")).toBe(false);
-    fireEvent.pointerMove(button, { pointerType: "mouse" });
-    expect((await screen.findByRole("tooltip")).textContent).toBe(label);
+    expect((await hoverTooltip(button)).textContent).toBe(label);
     fireEvent.click(button);
     expect(onToggleAllCollapsed).toHaveBeenCalledOnce();
   },
