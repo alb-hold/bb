@@ -214,12 +214,6 @@ it("partitions fork checks without losing plugins and rejects invalid shards", (
     ),
   ).plugins;
   expect(forkable).toHaveLength(40);
-  const list = (...args) =>
-    JSON.parse(
-      execFileSync(process.execPath, [script, "--list", ...args], {
-        encoding: "utf8",
-      }),
-    );
   const countPartitions = [1, 2, 3, 41];
   for (const count of countPartitions) {
     const shards = Array.from({ length: count }, (_, index) => {
