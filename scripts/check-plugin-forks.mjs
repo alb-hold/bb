@@ -27,6 +27,10 @@ import {
   registryItemsForImports,
   registryPackages,
 } from "./lib/plugin-fork.mjs";
+import {
+  checkPluginForkAndReleaseNodeModules,
+  copyPluginForkEvidence,
+} from "./lib/plugin-fork-workspace.mjs";
 
 const run = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -371,7 +375,12 @@ try {
         let stage = "success";
         console.log(`Checking ${pluginDir} …`);
         try {
-          await checkPlugin(pluginDir, workDir, sdkTarball, log);
+          await checkPluginForkAndReleaseNodeModules({
+            checkPlugin: () => checkPlugin(pluginDir, workDir, sdkTarball, log),
+            keep,
+            pluginDir,
+            workDir,
+          });
         } catch (error) {
           failures.push({ pluginDir, error });
           stage =
@@ -386,20 +395,12 @@ try {
   );
   if (evidenceDir !== null) {
     for (const result of results) {
-      const target = join(evidenceDir, basename(result.pluginDir));
-      await mkdir(target, { recursive: true });
-      for (const name of ["package.json", "package-lock.json"]) {
-        await cp(
-          join(workDir, basename(result.pluginDir), name),
-          join(target, name),
-        ).catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-      await writeFile(
-        join(target, "result.json"),
-        `${JSON.stringify(result, null, 2)}\n`,
-      );
+      await copyPluginForkEvidence({
+        evidenceDir,
+        pluginDir: result.pluginDir,
+        result,
+        workDir,
+      });
     }
   }
   if (failures.length > 0) {
