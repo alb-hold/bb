@@ -107,12 +107,15 @@ vi.mock("@/hooks/usePromptDraftStorage", () => ({
 const THREAD_ID = "thr_working_row";
 
 function snapshotWith(
-  status: "idle" | "active",
+  status: "idle" | "active" | "error",
   updatedAt: number,
+  extraThreads: ReturnType<typeof makeThreadListEntry>[] = [],
 ): SidebarBootstrapResponse {
   const thread = makeThreadListEntry({
     id: THREAD_ID,
     projectId: "proj_app",
+    providerId: "acp-antigravity-acp",
+    nativeTerminal: true,
     status,
     updatedAt,
     runtime: { displayStatus: status },
@@ -122,7 +125,7 @@ function snapshotWith(
       makeProjectWithThreadsResponse({
         id: "proj_app",
         name: "App",
-        threads: [thread],
+        threads: [thread, ...extraThreads],
       }),
     ],
   });
@@ -239,5 +242,135 @@ describe("sidebar row status across the complete-query reset", () => {
 
     expect(observed.length).toBeGreaterThan(0);
     expect(new Set(observed)).toEqual(new Set(["active"]));
+  });
+
+  it("keeps a working native thread running in the sidebar when later pages merge an earlier stopped page 1 snapshot", async () => {
+    const page1 = snapshotWith("error", 1_000);
+    const page2 = makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: "proj_app",
+          name: "App",
+          threads: [
+            makeThreadListEntry({
+              id: "thr_page_2",
+              projectId: "proj_app",
+              status: "idle",
+              updatedAt: 900,
+              runtime: { displayStatus: "idle" },
+            }),
+          ],
+        }),
+      ],
+    });
+    const page3 = makeSidebarBootstrapResponse({
+      projects: [
+        makeProjectWithThreadsResponse({
+          id: "proj_app",
+          name: "App",
+          threads: [
+            makeThreadListEntry({
+              id: "thr_page_3",
+              projectId: "proj_app",
+              status: "idle",
+              updatedAt: 800,
+              runtime: { displayStatus: "idle" },
+            }),
+          ],
+        }),
+      ],
+    });
+    vi.mocked(apiClient["sidebar-bootstrap"].$get).mockImplementation(
+      ((args: { query: { cursor?: string } }) => ({
+        cursor: args.query.cursor,
+      })) as never,
+    );
+    vi.mocked(request).mockImplementation((async (
+      pending: { cursor?: string },
+      onResponse?: (response: Response) => void,
+    ) => {
+      if (pending.cursor === "c1") {
+        onResponse?.(
+          new Response(null, { headers: { "X-BB-Next-Cursor": "c2" } }),
+        );
+        return page2;
+      }
+      if (pending.cursor === "c2") {
+        onResponse?.(new Response(null));
+        return page3;
+      }
+      onResponse?.(
+        new Response(null, { headers: { "X-BB-Next-Cursor": "c1" } }),
+      );
+      return page1;
+    }) as never);
+
+    const harness = createQueryClientTestHarness();
+    const effects = createRealtimeCacheEffects({
+      queryClient: harness.queryClient,
+    });
+    const { result } = renderHook(
+      () => {
+        const state = useSidebarThreads({
+          experimental_previewRows: true,
+          experimental_lifecycles: ["active"],
+        });
+        return {
+          hasNextPage: state.experimental_activePages?.hasNextPage,
+          fetchNextPage: state.experimental_activePages?.fetchNextPage,
+          row: state.threads.find((thread) => thread.id === THREAD_ID),
+        };
+      },
+      { wrapper: harness.wrapper },
+    );
+
+    await waitFor(() => expect(result.current.row?.runtimeStatus).toBe("error"));
+    expect(result.current.hasNextPage).toBe(true);
+
+    const now = Date.now();
+    act(() => {
+      effects.handleChanged({
+        type: "changed",
+        entity: "thread",
+        id: THREAD_ID,
+        changes: ["status-changed"],
+        metadata: {
+          statusChange: {
+            status: "active",
+            runtime: {
+              displayStatus: "active",
+              nativeActivity: {
+                lastEvidenceAt: now,
+                freshForMs: 90_000,
+                confirmation: "confirmed",
+                evidenceKind: "holder-report",
+              },
+            },
+            activity: page1.projects[0]!.threads[0]!.activity,
+            latestAttentionAt: 1_000,
+            updatedAt: 3_000,
+          },
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.row?.runtimeStatus).toBe("active"),
+    );
+
+    await act(async () => {
+      await result.current.fetchNextPage!();
+    });
+    expect(result.current.row?.status).toBe("active");
+    expect(result.current.row?.runtimeStatus).toBe("active");
+
+    await act(async () => {
+      await result.current.fetchNextPage!();
+    });
+    await waitFor(() => expect(result.current.hasNextPage).toBe(false));
+    expect(result.current.row?.status).toBe("active");
+    expect(result.current.row?.runtimeStatus).toBe("active");
+    expect(result.current.row?.experimental_nativeActivity?.confirmation).toBe(
+      "confirmed",
+    );
   });
 });

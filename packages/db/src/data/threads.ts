@@ -3014,6 +3014,10 @@ function awaitingTurnStartPastDeadline(deadline: number) {
     isNull(threads.deletedAt),
     lte(threads.statusChangedAt, deadline),
     sql`NOT EXISTS (
+      SELECT 1 FROM ${forkNativeTerminalThreads}
+      WHERE ${forkNativeTerminalThreads.threadId} = ${threads.id}
+    )`,
+    sql`NOT EXISTS (
       SELECT 1 FROM ${events}
       WHERE ${events.threadId} = ${threads.id}
         AND ${events.type} = 'turn/completed'

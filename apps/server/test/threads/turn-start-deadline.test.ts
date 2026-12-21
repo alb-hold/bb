@@ -1,4 +1,10 @@
-import { getThread, updateThread } from "@bb/db";
+import {
+  createNativeTerminalThread,
+  createTerminalSession,
+  getThread,
+  setNativeTerminalThreadTerminal,
+  updateThread,
+} from "@bb/db";
 import {
   threadSchema,
   threadScope,
@@ -14,6 +20,7 @@ import {
 import { retryTurnRequestSchema } from "@bb/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runPeriodicSweeps } from "../../src/services/system/periodic-sweeps.js";
+import { recordNativeTerminalActivity } from "../../src/services/threads/native-terminal-activity.js";
 import { moveThreadStatus } from "../helpers/thread-status.js";
 import {
   TURN_START_DEADLINE_MS,
@@ -35,6 +42,7 @@ import {
 } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
 import { textInput } from "../helpers/prompt-input.js";
+import { registerConfiguredAcpProvider } from "../helpers/provider-registry.js";
 import {
   seedEnvironment,
   seedEvent,
@@ -450,6 +458,108 @@ describe("turn start deadline", () => {
         ).toContain(
           "was stopped by bb because its provider did not start the turn within 5 minutes",
         );
+      });
+    },
+  );
+
+  it.each(["acp-antigravity-acp", "codex", "claude-code"] as const)(
+    "leaves a running native terminal thread (%s) active past the turn-start deadline",
+    async (providerId) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await withTestHarness(async (harness) => {
+        if (providerId === "acp-antigravity-acp") {
+          await registerConfiguredAcpProvider(harness.deps.providerRegistry, {
+            id: "antigravity-acp",
+            displayName: "Google Antigravity",
+            command: "agy",
+            args: ["acp"],
+          });
+        }
+        const { host, session } = seedHostSession(harness.deps, {
+          id: `host-native-deadline-${providerId}`,
+        });
+        const { project } = seedProjectWithSource(harness.deps, {
+          hostId: host.id,
+          path: `/tmp/native-deadline-${providerId}`,
+        });
+        const environment = seedEnvironment(harness.deps, {
+          hostId: host.id,
+          projectId: project.id,
+          path: `/tmp/native-deadline-${providerId}`,
+          status: "ready",
+        });
+        const parent = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          status: "idle",
+          title: "Parent",
+        });
+        seedThreadRuntimeState(harness.deps, {
+          environmentId: environment.id,
+          providerThreadId: `provider-native-deadline-parent-${providerId}`,
+          threadId: parent.id,
+        });
+        const thread = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          providerId,
+          status: "idle",
+          parentThreadId: parent.id,
+          parentNotifications: "auto",
+        });
+        const terminal = createTerminalSession(harness.db, {
+          cols: 120,
+          daemonSessionId: session.id,
+          environmentId: environment.id,
+          hostId: host.id,
+          initialCwd: `/tmp/native-deadline-${providerId}`,
+          rows: 36,
+          status: "running",
+          threadId: thread.id,
+          title: "Native terminal",
+        });
+        createNativeTerminalThread(harness.db, {
+          threadId: thread.id,
+          providerId,
+          nativeSessionId: `native-session-${providerId}`,
+          initialPrompt: null,
+          initialImages: [],
+          model: null,
+        });
+        setNativeTerminalThreadTerminal(harness.db, {
+          threadId: thread.id,
+          terminalSessionId: terminal.id,
+        });
+
+        const startedAt = Date.now();
+        recordNativeTerminalActivity(harness.deps, {
+          confirms: true,
+          state: "working",
+          threadId: thread.id,
+        });
+        expect(getThread(harness.db, thread.id)?.status).toBe("active");
+
+        for (
+          let offset = 30_000;
+          offset <= TURN_START_DEADLINE_MS;
+          offset += 30_000
+        ) {
+          vi.setSystemTime(startedAt + offset);
+          recordNativeTerminalActivity(harness.deps, {
+            confirms: true,
+            state: "working",
+            threadId: thread.id,
+          });
+        }
+
+        await sweepAt(harness, startedAt + TURN_START_DEADLINE_MS + 1_000);
+
+        expect(getThread(harness.db, thread.id)?.status).toBe("active");
+        expect(deadlineErrorCount(harness, thread.id)).toBe(0);
+        expect(
+          listQueuedThreadCommands(harness, "thread.stop", thread.id),
+        ).toEqual([]);
+        expect(parentSystemRequests(harness, parent.id)).toEqual([]);
       });
     },
   );

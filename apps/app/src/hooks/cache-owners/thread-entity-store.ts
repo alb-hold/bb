@@ -401,6 +401,12 @@ function threadView(family: ViewFamily): KeyedView<ThreadEntity> {
     },
     write(item, prior, current) {
       const next = family.threadOf(item) ?? {};
+      if (
+        typeof next.updatedAt === "number" &&
+        typeof current.thread.updatedAt === "number" &&
+        next.updatedAt < current.thread.updatedAt
+      )
+        return current;
       const previous = family.threadOf(prior) ?? {};
       const changed: Fields = {};
       for (const key of Object.keys(next))
