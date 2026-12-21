@@ -1,3 +1,4 @@
+// oxlint-disable-next-line bb/no-raw-child-process -- test-only helper using execFileSync and mocked via node:child_process
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 

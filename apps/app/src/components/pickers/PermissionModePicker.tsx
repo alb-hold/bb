@@ -4,6 +4,7 @@ import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import type { PermissionMode } from "@bb/domain";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { OptionPicker, type PickerOption } from "@bb/shared-ui/option-picker";
 
@@ -112,7 +113,9 @@ export function PermissionModePicker({
   ) {
     return null;
   }
-  return (
+  const showPendingSkeleton =
+    pending && displayValue === undefined && !isCompactViewport;
+  const picker = (
     <OptionPicker
       iconOnly={isCompactViewport}
       label="Permissions"
@@ -126,10 +129,7 @@ export function PermissionModePicker({
         isCompactViewport
           ? "h-8 w-auto min-w-0 shrink-0 justify-center px-1.5"
           : "w-max min-w-0 shrink-0 justify-start",
-        pending &&
-          displayValue === undefined &&
-          !isCompactViewport &&
-          "[&>span]:invisible animate-pulse bg-state-hover",
+        showPendingSkeleton && "[&>span]:invisible bg-state-hover",
         showFullAccessWarning &&
           "text-warning-text hover:text-warning-text data-[state=open]:text-warning-text",
         className,
@@ -168,5 +168,12 @@ export function PermissionModePicker({
         isCompactViewport ? (showChevronWhenDisabled ?? true) : true
       }
     />
+  );
+  return showPendingSkeleton ? (
+    <ActivityMotion motion="pulse" className="inline-flex shrink-0">
+      {picker}
+    </ActivityMotion>
+  ) : (
+    picker
   );
 }

@@ -24,7 +24,7 @@ const MAX_RAIL_TICKS = 20;
 const TOC_MIN_RAIL_VIEWPORTS = 2;
 const TOC_ACTIVE_UPDATE_IDLE_MS = 120;
 
-export function isTocRailWarranted({
+function isTocRailWarranted({
   clientHeight,
   scrollHeight,
 }: {
@@ -323,6 +323,7 @@ export default function ThreadOutline({
 
   useEffect(() => {
     if (!visible) return;
+    let cancelled = false;
     const scrollElement =
       rootElement
         ?.closest("[data-scroll-overlay]")
@@ -330,17 +331,22 @@ export default function ThreadOutline({
           "[data-page-scroll-viewport]",
         ) ?? null;
     if (scrollElement === null) {
-      setRailWarranted(true);
-      return;
+      queueMicrotask(() => {
+        if (!cancelled) setRailWarranted(true);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
+    const readMetrics = () => ({
+      clientHeight: scrollElement.clientHeight,
+      scrollHeight: scrollElement.scrollHeight,
+    });
     const measureRail = () =>
-      setRailWarranted(
-        isTocRailWarranted({
-          clientHeight: scrollElement.clientHeight,
-          scrollHeight: scrollElement.scrollHeight,
-        }),
-      );
-    measureRail();
+      setRailWarranted(isTocRailWarranted(readMetrics()));
+    queueMicrotask(() => {
+      if (!cancelled) measureRail();
+    });
     let scrollTimeout: number | null = null;
     const onScroll = () => {
       setScrolling(true);
@@ -356,10 +362,11 @@ export default function ThreadOutline({
       typeof ResizeObserver === "undefined"
         ? null
         : observeSharedResize(scrollElement, {
-            read: () => undefined,
-            write: measureRail,
+            read: readMetrics,
+            write: (metrics) => setRailWarranted(isTocRailWarranted(metrics)),
           });
     return () => {
+      cancelled = true;
       scrollElement.removeEventListener("scroll", onScroll);
       if (scrollTimeout !== null) window.clearTimeout(scrollTimeout);
       unobserveResize?.();

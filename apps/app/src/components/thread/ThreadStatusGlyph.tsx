@@ -182,13 +182,10 @@ export function ThreadStatusGlyph({
     case "working":
     case "working-draft":
       return (
-        <Icon
-          name="Loading"
-          className={cn(
-            "animate-spin motion-reduce:animate-none",
-            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
-            iconSizeClass,
-          )}
+        <ActivityMotion
+          motion="spin"
+          icon="Loading"
+          iconClassName={cn(SIDEBAR_WORKING_STATUS_COLOR_CLASS, iconSizeClass)}
           aria-label={statusLabel}
           aria-hidden={hideAccessibleLabel}
         />

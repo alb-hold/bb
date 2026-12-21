@@ -390,7 +390,9 @@ describe("SidebarUpdatesBadge", () => {
       "Claude Code update available",
     );
     const providerSpinner = providerChip.querySelector('[data-icon="Loading"]');
-    expect(providerSpinner?.classList.contains("animate-spin")).toBe(true);
+    expect(
+      providerSpinner?.closest("[data-motion]")?.getAttribute("data-motion"),
+    ).toBe("spin");
     expect(pluginChip.querySelector('[data-icon="Loading"]')).toBeTruthy();
     expect(screen.queryByTestId("sidebar-updates-badge-bb")).toBeNull();
 

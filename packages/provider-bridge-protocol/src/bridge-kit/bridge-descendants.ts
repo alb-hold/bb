@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execHostFile } from "@bb/process-utils";
 
 export function listDescendantPids(
   psOutput: string,
@@ -38,15 +38,11 @@ export interface DescendantPauserDeps {
 async function listOwnDescendants(): Promise<number[]> {
   if (process.platform === "win32") return [];
   try {
-    const psOutput = await new Promise<string>((resolve, reject) => {
-      execFile("ps", ["-A", "-o", "pid=,ppid="], (error, stdout) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve(stdout);
-      });
-    });
+    const { stdout: psOutput } = await execHostFile("ps", [
+      "-A",
+      "-o",
+      "pid=,ppid=",
+    ]);
     return listDescendantPids(psOutput, process.pid);
   } catch {
     return [];

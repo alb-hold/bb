@@ -22,7 +22,9 @@ import {
   COMPOSER_SUBMIT_CLASS,
   COMPOSER_SEND_ICON,
 } from "@bb/shared-ui/composer-primitives";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   useAppCommandHandler,
@@ -484,13 +486,12 @@ export function NativeTerminalPromptBar({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Escape" && dictating) {
+    if (isNonImeKey(event, "Escape") && dictating) {
       event.preventDefault();
       dictation.cancel();
       return;
     }
-    if (event.key !== "Enter" || event.shiftKey) return;
-    if (event.nativeEvent.isComposing) return;
+    if (!isNonImeKey(event, "Enter") || event.shiftKey) return;
     event.preventDefault();
     submit();
   };
@@ -773,9 +774,10 @@ export function NativeTerminalPromptBar({
             >
               {recording ? (
                 <>
-                  <span
+                  <ActivityMotion
+                    motion="pulse"
                     aria-hidden
-                    className="absolute inset-0 rounded-full ring-2 ring-destructive/30 motion-safe:animate-ping motion-safe:[animation-duration:1.6s]"
+                    className="absolute inset-0 rounded-full ring-2 ring-destructive/30"
                   />
                   <Icon
                     name="Square"
@@ -783,7 +785,11 @@ export function NativeTerminalPromptBar({
                   />
                 </>
               ) : dictation.phase === "finalizing" ? (
-                <Icon name="Spinner" className="size-4 animate-spin" />
+                <ActivityMotion
+                  motion="spin"
+                  icon="Spinner"
+                  iconClassName="size-4"
+                />
               ) : (
                 <Icon name="Mic" className="size-4" />
               )}

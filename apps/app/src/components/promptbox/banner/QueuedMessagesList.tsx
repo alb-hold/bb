@@ -81,6 +81,7 @@ import type {
 } from "@bb/domain";
 import { Button } from "@bb/shared-ui/button";
 import { ActivityMotion } from "@bb/shared-ui/activity-motion";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { Icon } from "@bb/shared-ui/icon";
 import {
   PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
@@ -1679,13 +1680,13 @@ export function QueuedMessagesList({
     (event: ReactKeyboardEvent<HTMLButtonElement>) => {
       if (
         event.key === "ArrowUp" ||
-        event.key === "Enter" ||
+        isNonImeKey(event, "Enter") ||
         event.key === " "
       ) {
         event.preventDefault();
         if (mode === "collapsed") showDrawer();
         else openWorkspace();
-      } else if (event.key === "ArrowDown" || event.key === "Escape") {
+      } else if (event.key === "ArrowDown" || isNonImeKey(event, "Escape")) {
         event.preventDefault();
         if (mode === "workspace") dockWorkspace();
         else collapseDrawer();

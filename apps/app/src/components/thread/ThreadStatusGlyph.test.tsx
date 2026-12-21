@@ -232,7 +232,9 @@ describe("ThreadStatusGlyph", () => {
 
       const glyph = screen.getByLabelText(label);
       expect(glyph.getAttribute("data-icon")).toBe(icon);
-      expect(Array.from(glyph.classList)).toContain(colorClass);
+      const target =
+        indicator === "working" ? glyph.closest("[data-motion]") : glyph;
+      expect(Array.from(target?.classList ?? [])).toContain(colorClass);
     },
   );
 
@@ -247,11 +249,9 @@ describe("ThreadStatusGlyph", () => {
   it("spins the working glyph unless motion is reduced", () => {
     render(<ThreadStatusGlyph indicator="working" />);
 
-    const working = screen.getByLabelText("Working");
-    expect(Array.from(working.classList)).toContain("animate-spin");
-    expect(Array.from(working.classList)).toContain(
-      "motion-reduce:animate-none",
-    );
+    const working = screen.getByLabelText("Working").closest("[data-motion]");
+    expect(working?.getAttribute("data-motion")).toBe("spin");
+    expect(Array.from(working?.classList ?? [])).toContain("bb-motion-spin");
   });
 
   it("hides a status glyph from assistive technology when the row labels it", () => {

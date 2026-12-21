@@ -1,5 +1,5 @@
 import { VideoThumbnail } from "./video-thumbnail";
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
   type ComposerAttachment,
   type ExperimentalComposerPendingUpload as PendingAttachmentUpload,
@@ -23,6 +23,7 @@ function isVideoAttachment({
     /\.(mp4|m4v|mov|webm|ogv|ogg)(?:[?#].*)?$/i.test(path)
   );
 }
+import { ActivityMotion } from "./activity-motion";
 import { Icon } from "./icon";
 
 const FILE_ATTACHMENT_PILL_CLASS =
@@ -46,13 +47,46 @@ function isImageUpload(upload: PendingAttachmentUpload): boolean {
   );
 }
 
+interface ObjectUrlEntry {
+  url: string;
+  refs: number;
+}
+
+const previewUrls = new WeakMap<File, ObjectUrlEntry>();
+
+function subscribeObjectUrl(file: File, onStoreChange: () => void): () => void {
+  const existing = previewUrls.get(file);
+  if (existing) {
+    existing.refs += 1;
+  } else {
+    previewUrls.set(file, { url: URL.createObjectURL(file), refs: 1 });
+  }
+  onStoreChange();
+  return () => {
+    const current = previewUrls.get(file);
+    if (!current) return;
+    current.refs -= 1;
+    if (current.refs <= 0) {
+      previewUrls.delete(file);
+      URL.revokeObjectURL(current.url);
+    }
+  };
+}
+
+function getObjectUrlSnapshot(file: File): string | undefined {
+  return previewUrls.get(file)?.url;
+}
+
 function ImageUploadPreview({ file }: { file: File }) {
-  const [previewUrl, setPreviewUrl] = useState<string>();
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => subscribeObjectUrl(file, onStoreChange),
+    [file],
+  );
+  const previewUrl = useSyncExternalStore(
+    subscribe,
+    () => getObjectUrlSnapshot(file),
+    () => undefined,
+  );
 
   return (
     <div
@@ -74,10 +108,7 @@ function ImageUploadPreview({ file }: { file: File }) {
         ) : null}
       </span>
       <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-background/90 py-1 text-xs text-foreground">
-        <Icon
-          name="Loading"
-          className="size-3 animate-spin motion-reduce:animate-none"
-        />
+        <ActivityMotion motion="spin" icon="Loading" iconClassName="size-3" />
         Uploading
       </span>
     </div>
@@ -118,10 +149,7 @@ function FileUploadPreview({ file }: { file: File }) {
     >
       <span className="truncate">{file.name}</span>
       <span className="inline-flex size-4 shrink-0 items-center justify-center">
-        <Icon
-          name="Loading"
-          className="size-3 animate-spin motion-reduce:animate-none"
-        />
+        <ActivityMotion motion="spin" icon="Loading" iconClassName="size-3" />
       </span>
     </span>
   );
@@ -182,9 +210,10 @@ export function ComposerAttachmentPreview({
           <Icon name="Paperclip" className="size-3.5" />
           <span aria-hidden="true">{attachmentCount + uploadingCount}</span>
           {uploadingCount > 0 ? (
-            <Icon
-              name="Loading"
-              className="size-3.5 animate-spin motion-reduce:animate-none"
+            <ActivityMotion
+              motion="spin"
+              icon="Loading"
+              iconClassName="size-3.5"
             />
           ) : null}
         </span>

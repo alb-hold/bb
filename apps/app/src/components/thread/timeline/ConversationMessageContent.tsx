@@ -18,6 +18,7 @@ import type {
 } from "@bb/server-contract";
 import type { PromptTextMention } from "@bb/domain";
 import { fileNameFromPath } from "@bb/thread-view";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   AUTHORED_MARKDOWN_THREAD_MENTIONS,
@@ -349,8 +350,8 @@ function useTouchMessageActions(alwaysVisible: boolean) {
     },
     onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget) return;
-      if (event.key === "Escape") setRevealed(false);
-      if (event.key === "Enter" || event.key === " ") {
+      if (isNonImeKey(event, "Escape")) setRevealed(false);
+      if (isNonImeKey(event, "Enter") || event.key === " ") {
         event.preventDefault();
         setRevealed(true);
       }
