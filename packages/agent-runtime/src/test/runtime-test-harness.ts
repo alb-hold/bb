@@ -249,6 +249,15 @@ export interface ScriptedEchoRequestRecord {
   ): Promise<RecordedBridgeRequest>;
 }
 
+function isMissingFileError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
+}
+
 export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
   const recordDir = mkdtempSync(join(tmpdir(), "bb-scripted-echo-record-"));
   const path = join(recordDir, "requests.jsonl");
@@ -256,22 +265,41 @@ export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
     let raw: string;
     try {
       raw = readFileSync(path, "utf8");
-    } catch {
-      return [];
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return [];
+      }
+      throw error;
     }
     return raw
       .split("\n")
       .filter((line) => line.length > 0)
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as RecordedBridgeRequest];
-        } catch {
-          return [];
-        }
-      });
+      .map((line) => JSON.parse(line) as RecordedBridgeRequest);
   };
   const last = (method: string): RecordedBridgeRequest | undefined => {
     const requests = read();
+    for (let index = requests.length - 1; index >= 0; index -= 1) {
+      if (requests[index]?.method === method) {
+        return requests[index];
+      }
+    }
+    return undefined;
+  };
+  const lastComplete = (method: string): RecordedBridgeRequest | undefined => {
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+    const completeLines = raw.split("\n");
+    completeLines.pop();
+    const requests = completeLines
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as RecordedBridgeRequest);
     for (let index = requests.length - 1; index >= 0; index -= 1) {
       if (requests[index]?.method === method) {
         return requests[index];
@@ -285,49 +313,64 @@ export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
     read,
     last,
     waitFor(method, options) {
-      const existing = last(method);
-      if (existing !== undefined) {
-        return Promise.resolve(existing);
-      }
+      const abortReason = (): unknown =>
+        options?.signal?.reason !== undefined
+          ? options.signal.reason
+          : new Error(`Aborted waiting for ${method}`);
       if (options?.signal?.aborted) {
-        return Promise.reject(
-          options.signal.reason ?? new Error(`Aborted waiting for ${method}`),
-        );
+        return Promise.reject(abortReason());
+      }
+      try {
+        const existing = lastComplete(method);
+        if (existing !== undefined) {
+          return Promise.resolve(existing);
+        }
+      } catch (error) {
+        return Promise.reject(error);
       }
       return new Promise<RecordedBridgeRequest>((resolve, reject) => {
         let settled = false;
+        let watcherClosed = false;
+        const watcher = watch(recordDir, () => {
+          check();
+        });
+        watcher.unref();
+        const cleanup = (): void => {
+          options?.signal?.removeEventListener("abort", onAbort);
+          if (!watcherClosed) {
+            watcherClosed = true;
+            watcher.close();
+          }
+        };
         const onAbort = (): void => {
           if (settled) return;
           settled = true;
           cleanup();
-          reject(
-            options?.signal?.reason ??
-              new Error(`Aborted waiting for ${method}`),
-          );
+          reject(abortReason());
         };
         const check = (): void => {
           if (settled) return;
-          const found = last(method);
+          let found: RecordedBridgeRequest | undefined;
+          try {
+            found = lastComplete(method);
+          } catch (error) {
+            settled = true;
+            cleanup();
+            reject(error);
+            return;
+          }
           if (found !== undefined) {
             settled = true;
             cleanup();
             resolve(found);
           }
         };
-        const watcher = watch(recordDir, () => {
-          check();
-        });
-        watcher.unref();
         watcher.on("error", (error) => {
           if (settled) return;
           settled = true;
           cleanup();
           reject(error);
         });
-        const cleanup = (): void => {
-          options?.signal?.removeEventListener("abort", onAbort);
-          watcher.close();
-        };
         options?.signal?.addEventListener("abort", onAbort, { once: true });
         check();
       });

@@ -1,4 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  rmSync,
+  watch,
+  writeFileSync,
+  type FSWatcher,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -412,39 +419,156 @@ describe("createAgentRuntime command contracts", () => {
     "rejects $method while thread/start has not returned a providerThreadId",
     async ({ method, send }) => {
       const releaseStartPath = join(tmpDir, "release-thread-start-response");
-      const abortWait = new AbortController();
       const { record, runtime } = createContractRuntime({
         launch: {
           scripted: { startReleasePath: releaseStartPath },
         },
       });
-      let startFailure: unknown;
-      const start = runtime
-        .startThread({
-          environmentId: "env-1",
-          threadId: "t1",
-          projectId: "p1",
-          providerId: "fake",
-          options: fullRuntimeOptions,
-        })
-        .catch((error: unknown) => {
-          startFailure = error;
-        });
+      const pendingStart = startPendingThread({
+        record,
+        releaseStartPath,
+        runtime,
+      });
       try {
-        await record.waitFor("thread/start", { signal: abortWait.signal });
+        await pendingStart.waitForRecordedStart();
         await expect(send(runtime)).rejects.toThrow(
           /No provider thread id available for t1/,
         );
         expect(record.last(method)).toBeUndefined();
       } finally {
-        abortWait.abort();
-        writeFileSync(releaseStartPath, "release");
-        await start;
-        await runtime.shutdown();
+        await pendingStart.cleanup();
       }
-      expect(startFailure).toBeUndefined();
+      expect(pendingStart.startFailure()).toBeUndefined();
     },
   );
+
+  function startPendingThread(args: {
+    record: ScriptedEchoRequestRecord;
+    releaseStartPath: string;
+    runtime: LaunchBoundAgentRuntime;
+  }): {
+    cleanup: () => Promise<void>;
+    startFailure: () => unknown;
+    waitForRecordedStart: () => Promise<void>;
+  } {
+    const abortWait = new AbortController();
+    let failure: unknown;
+    const start = args.runtime
+      .startThread({
+        environmentId: "env-1",
+        threadId: "t1",
+        projectId: "p1",
+        providerId: "fake",
+        options: fullRuntimeOptions,
+      })
+      .catch((error: unknown) => {
+        failure = error;
+        abortWait.abort(error);
+      });
+    return {
+      startFailure: () => failure,
+      waitForRecordedStart: async () => {
+        await args.record.waitFor("thread/start", { signal: abortWait.signal });
+      },
+      cleanup: async () => {
+        abortWait.abort();
+        writeFileSync(args.releaseStartPath, "release");
+        await start;
+        await args.runtime.shutdown();
+      },
+    };
+  }
+
+  function spyOnFsWatcherClose(): ReturnType<typeof vi.spyOn> {
+    const sample = watch(tmpDir);
+    const proto = Object.getPrototypeOf(sample) as FSWatcher;
+    sample.close();
+    return vi.spyOn(proto, "close");
+  }
+
+  it("aborts pending thread/start observation and reaches cleanup when startup rejects before recording", async () => {
+    const releaseStartPath = join(tmpDir, "release-thread-start-response");
+    const closeSpy = spyOnFsWatcherClose();
+    try {
+      const { record, runtime } = createContractRuntime({
+        env: scriptedEchoProcessEnv({
+          failMethods: [
+            {
+              method: "initialize",
+              message: "initialize-failed-before-thread-start",
+            },
+          ],
+        }),
+        launch: {
+          scripted: { startReleasePath: releaseStartPath },
+        },
+      });
+      const pendingStart = startPendingThread({
+        record,
+        releaseStartPath,
+        runtime,
+      });
+      let cleanedUp = false;
+      await expect(
+        (async () => {
+          try {
+            await pendingStart.waitForRecordedStart();
+          } finally {
+            await pendingStart.cleanup();
+            cleanedUp = true;
+          }
+        })(),
+      ).rejects.toThrow(/initialize-failed-before-thread-start/);
+      expect(cleanedUp).toBe(true);
+      expect(closeSpy).toHaveBeenCalled();
+      expect(record.last("thread/start")).toBeUndefined();
+      expect(runtime.listRunningProviders()).toEqual([]);
+    } finally {
+      closeSpy.mockRestore();
+    }
+  });
+
+  it("tolerates an unfinished trailing fragment in waitFor while keeping read and last strict", async () => {
+    const record = createScriptedEchoRequestRecord();
+    let settled = false;
+    const waiting = record.waitFor("thread/start").then((entry) => {
+      settled = true;
+      return entry;
+    });
+    appendFileSync(
+      record.path,
+      '{"method":"initialize","params":{"step":1}}\n{"method":"thread/',
+    );
+    await wait(30);
+    expect(settled).toBe(false);
+    expect(() => record.read()).toThrow(SyntaxError);
+    expect(() => record.last("initialize")).toThrow(SyntaxError);
+
+    appendFileSync(record.path, 'start","params":{"ok":true}}\n');
+    await expect(waiting).resolves.toEqual({
+      method: "thread/start",
+      params: { ok: true },
+    });
+    expect(record.last("thread/start")).toEqual({
+      method: "thread/start",
+      params: { ok: true },
+    });
+  });
+
+  it("rejects waitFor and closes the watcher on a malformed newline-terminated record", async () => {
+    const closeSpy = spyOnFsWatcherClose();
+    try {
+      const record = createScriptedEchoRequestRecord();
+      const waiting = record.waitFor("thread/start");
+      appendFileSync(record.path, '{"method":"broken"\n');
+      await expect(waiting).rejects.toThrow(SyntaxError);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(() => record.read()).toThrow(SyntaxError);
+      expect(() => record.last("thread/start")).toThrow(SyntaxError);
+    } finally {
+      closeSpy.mockRestore();
+    }
+  });
 
   it("propagates a bridge's archive and unarchive rejections verbatim", async () => {
     const { record, runtime } = createContractRuntime({
