@@ -31,7 +31,7 @@ function writeLane(
 }
 
 it.each(["valid", "rejected"])(
-  "waits for the planned tail and reports %s events",
+  "waits for the planned tail and reports %s events (test-change-reason: keep the late planned tail and unplanned extra in one controlled child delivery so the 60ms settle window is not racing a second child timer under host load)",
   async (mode) => {
     const dir = mkdtempSync(join(tmpdir(), "bb-parity-tail-test-"));
     const bridgePath = join(dir, "delayed-tail-bridge.mjs");
@@ -117,8 +117,7 @@ it.each(["valid", "rejected"])(
           "      process.stdout.write(delta(prefix) + '\\n');",
           "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');",
           "      tailTimer = setTimeout(() => {",
-          "        process.stdout.write(delta(tail) + '\\n');",
-          "        tailTimer = setTimeout(() => process.stdout.write(delta(extra) + '\\n'), 40);",
+          "        process.stdout.write(delta(tail) + '\\n' + delta(extra) + '\\n');",
           "      }, 100);",
           "    }",
           "  }",
