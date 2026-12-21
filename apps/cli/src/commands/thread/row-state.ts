@@ -2,6 +2,7 @@ import { Command } from "commander";
 import type { ThreadRowState } from "@bb/domain";
 import { action, CliExitError } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
+import { printJsonResult } from "../../command-result.js";
 import { resolveContextThreadId } from "../../context-env.js";
 
 interface OutputOptions {
@@ -22,11 +23,11 @@ function printState(
   json: boolean | undefined,
 ): void {
   if (json) {
-    console.log(JSON.stringify({ threadId, ...state }, null, 2));
+    printJsonResult({ threadId, ...state });
     return;
   }
   console.log(`Thread: ${threadId}`);
-  console.log(JSON.stringify(state, null, 2));
+  printJsonResult(state);
 }
 
 export function registerRowStateCommands(

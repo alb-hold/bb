@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -94,6 +94,7 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
     "--profile",
     "Default",
   ],
+  "device open": ["https://example.com"],
   "environment update": [IDS.environment, "--name", "x"],
   "machine set": [IDS.host, "--kind", "server"],
   "plugin install": ["path:/tmp/x", "--yes"],
@@ -119,15 +120,38 @@ const ARGUMENTS_BY_COMMAND: Record<string, readonly string[]> = {
   "settings ui get": ["sidebar.chronologicalSort"],
   "settings ui reset": ["sidebar.chronologicalSort"],
   "settings ui set": ["sidebar.chronologicalSort", "updated"],
+  "settings writing set": ["mode", "natural"],
+  "settings writing transcribe": ["clip.wav"],
+  "terminal colors": [
+    IDS.terminal,
+    "--foreground",
+    "255,255,255",
+    "--background",
+    "0,0,0",
+    "--viewer-token",
+    "x",
+  ],
   "terminal create": ["--thread", IDS.thread],
   "terminal list": ["--thread", IDS.thread],
+  "terminal pipe": [IDS.terminal, "--follow"],
   "terminal run": ["--thread", IDS.thread, "echo"],
   "terminal send": [IDS.terminal, "--text", "x"],
+  "terminal split": [IDS.terminal, "--side", "right"],
   "thread edit-message": [IDS.thread, "--message", "x"],
   "thread interactions respond": ["x", IDS.thread, "--value", "1"],
   "thread pane": ["maximize", IDS.thread],
   "thread spawn": ["--project", IDS.project, "--prompt", "x"],
   "thread update": [IDS.thread, "--title", "x"],
+};
+
+const ENV_BY_COMMAND: Record<string, Readonly<Record<string, string>>> = {
+  "device copy": { BB_TERMINAL_SESSION_ID: IDS.terminal },
+  "device open": { BB_TERMINAL_SESSION_ID: IDS.terminal },
+  "terminal notify": { BB_TERMINAL_SESSION_ID: IDS.terminal },
+  "thread row-status set": { BB_THREAD_ID: IDS.thread },
+  "thread row-status clear": { BB_THREAD_ID: IDS.thread },
+  "thread row-status list": { BB_THREAD_ID: IDS.thread },
+  "thread progress clear": { BB_THREAD_ID: IDS.thread },
 };
 
 const COMMANDS_THAT_NEED_NO_SERVER = new Map([
@@ -138,6 +162,10 @@ const COMMANDS_THAT_NEED_NO_SERVER = new Map([
     "consumes a local bootstrap bundle before it calls the server",
   ],
   ["machine join-code", "retired; it only says which command replaced it"],
+  ["manager delete", "retired; it only says which command replaced it"],
+  ["manager hire", "retired; it only says which command replaced it"],
+  ["manager list", "retired; it only says which command replaced it"],
+  ["manager status", "retired; it only says which command replaced it"],
   ["plugin build", "compiles a local plugin directory"],
   ["plugin dev", "watches a local plugin directory before it calls the server"],
   ["plugin migrate", "rewrites a local plugin directory"],
@@ -161,6 +189,22 @@ const COMMANDS_THAT_NEED_NO_SERVER = new Map([
   [
     "terminal attach term_aaaaaaaaaa",
     "without --json it needs an interactive terminal before it calls the server",
+  ],
+  [
+    "terminal holder-shell",
+    "internal detached PTY holder; validates local marker files and spawns a local shell before any server poll",
+  ],
+  [
+    "thread native-hold",
+    "internal detached native CLI holder; validates local marker files and hosts a local PTY over a Unix socket",
+  ],
+  [
+    "thread native-mcp",
+    "internal stdio MCP server; only calls the server when it receives MCP JSON-RPC requests on stdin",
+  ],
+  [
+    "thread native-run",
+    "internal native terminal launcher; connects to or spawns a local holder process over a Unix socket",
   ],
 ]);
 
@@ -587,6 +631,7 @@ describe("every command against failing server responses", () => {
   beforeAll(() => {
     previousCwd = process.cwd();
     scratch = mkdtempSync(join(tmpdir(), "bb-cli-failing-server-"));
+    writeFileSync(join(scratch, "clip.wav"), Buffer.from("RIFF"));
     process.chdir(scratch);
   });
 
@@ -606,8 +651,13 @@ describe("every command against failing server responses", () => {
       vi.stubEnv("BB_PROJECT_ID", undefined);
       vi.stubEnv("BB_ENVIRONMENT_ID", undefined);
       vi.stubEnv("BB_THREAD_STORAGE", undefined);
+      vi.stubEnv("BB_TERMINAL_SESSION_ID", undefined);
+      vi.stubEnv("BB_TURN_ID", undefined);
       vi.stubEnv("BB_CLI", undefined);
       vi.stubEnv("BB_CLI_REEXEC", undefined);
+      for (const [key, value] of Object.entries(ENV_BY_COMMAND[name] ?? {})) {
+        vi.stubEnv(key, value);
+      }
 
       const local =
         COMMANDS_THAT_NEED_NO_SERVER.has(name) ||

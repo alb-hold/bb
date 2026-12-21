@@ -177,6 +177,25 @@ export function checkAllowlist(scan, allowlist) {
   return problems;
 }
 
+function walk(dir, root, out) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (EXCLUDED_SEGMENTS.has(entry.name)) continue;
+      walk(abs, root, out);
+    } else if (entry.isFile()) {
+      const rel = relative(root, abs);
+      if (isIncluded(rel)) out.push({ abs, rel: rel.split(sep).join("/") });
+    }
+  }
+}
+
 function trackedFilesIn(root, roots) {
   try {
     return execFileSync("git", ["ls-files", "-z", "--", ...roots], {

@@ -1338,6 +1338,30 @@
         }
       }
     },
+    "latest_thread_goals": {
+      "name": "latest_thread_goals",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "host_daemon_sessions": {
       "name": "host_daemon_sessions",
       "columns": {
@@ -3085,6 +3109,199 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
+    "fork_thread_row_states": {
+      "name": "fork_thread_row_states",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "statuses_json": {
+          "name": "statuses_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'{}'"
+        },
+        "progress_json": {
+          "name": "progress_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "fork_thread_row_states_thread_id_threads_id_fk": {
+          "name": "fork_thread_row_states_thread_id_threads_id_fk",
+          "tableFrom": "fork_thread_row_states",
+          "tableTo": "threads",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fork_native_terminal_threads": {
+      "name": "fork_native_terminal_threads",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "native_session_id": {
+          "name": "native_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "terminal_session_id": {
+          "name": "terminal_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lost_idle_terminal_session_id": {
+          "name": "lost_idle_terminal_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "session_start_awaited_terminal_id": {
+          "name": "session_start_awaited_terminal_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_evidence_at": {
+          "name": "last_evidence_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_evidence_kind": {
+          "name": "last_evidence_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_tool_call_at": {
+          "name": "last_tool_call_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_tool_call_session_id": {
+          "name": "last_tool_call_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "initial_prompt": {
+          "name": "initial_prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "initial_images": {
+          "name": "initial_images",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "fork_native_terminal_threads_session_idx": {
+          "name": "fork_native_terminal_threads_session_idx",
+          "columns": [
+            "provider_id",
+            "native_session_id"
+          ],
+          "isUnique": true,
+          "where": "\"fork_native_terminal_threads\".\"native_session_id\" IS NOT NULL"
+        }
+      },
+      "foreignKeys": {
+        "fork_native_terminal_threads_thread_id_threads_id_fk": {
+          "name": "fork_native_terminal_threads_thread_id_threads_id_fk",
+          "tableFrom": "fork_native_terminal_threads",
+          "tableTo": "threads",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
     "project_attachment_threads": {
       "name": "project_attachment_threads",
       "columns": {
@@ -4055,6 +4272,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "resend_of_client_request_id": {
+          "name": "resend_of_client_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "retry_attempt": {
           "name": "retry_attempt",
           "type": "integer",
@@ -4499,6 +4723,34 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "native_idle_reap_until": {
+          "name": "native_idle_reap_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "native_idle_reap_token": {
+          "name": "native_idle_reap_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "first_live_frame": {
+          "name": "first_live_frame",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "default_colors": {
+          "name": "default_colors",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         }
       },
       "indexes": {
@@ -4603,6 +4855,244 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fork_terminal_holder_sessions": {
+      "name": "fork_terminal_holder_sessions",
+      "columns": {
+        "terminal_id": {
+          "name": "terminal_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "fork_terminal_holder_sessions_terminal_id_terminal_sessions_id_fk": {
+          "name": "fork_terminal_holder_sessions_terminal_id_terminal_sessions_id_fk",
+          "tableFrom": "fork_terminal_holder_sessions",
+          "tableTo": "terminal_sessions",
+          "columnsFrom": [
+            "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fork_device_handoff_attention": {
+      "name": "fork_device_handoff_attention",
+      "columns": {
+        "terminal_session_id": {
+          "name": "terminal_session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "attention_seq": {
+          "name": "attention_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "fork_device_handoff_attention_terminal_session_id_terminal_sessions_id_fk": {
+          "name": "fork_device_handoff_attention_terminal_session_id_terminal_sessions_id_fk",
+          "tableFrom": "fork_device_handoff_attention",
+          "tableTo": "terminal_sessions",
+          "columnsFrom": [
+            "terminal_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fork_terminal_output": {
+      "name": "fork_terminal_output",
+      "columns": {
+        "terminal_session_id": {
+          "name": "terminal_session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "host_id": {
+          "name": "host_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "chunks_json": {
+          "name": "chunks_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "byte_length": {
+          "name": "byte_length",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "retained_at": {
+          "name": "retained_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "fork_terminal_output_host_retained_idx": {
+          "name": "fork_terminal_output_host_retained_idx",
+          "columns": [
+            "host_id",
+            "retained_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "fork_terminal_output_terminal_session_id_terminal_sessions_id_fk": {
+          "name": "fork_terminal_output_terminal_session_id_terminal_sessions_id_fk",
+          "tableFrom": "fork_terminal_output",
+          "tableTo": "terminal_sessions",
+          "columnsFrom": [
+            "terminal_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "fork_terminal_output_host_id_hosts_id_fk": {
+          "name": "fork_terminal_output_host_id_hosts_id_fk",
+          "tableFrom": "fork_terminal_output",
+          "tableTo": "hosts",
+          "columnsFrom": [
+            "host_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "fork_terminal_tab_dismissals": {
+      "name": "fork_terminal_tab_dismissals",
+      "columns": {
+        "terminal_session_id": {
+          "name": "terminal_session_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "host_id": {
+          "name": "host_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "dismissed_at": {
+          "name": "dismissed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "fork_terminal_tab_dismissals_host_expiry_idx": {
+          "name": "fork_terminal_tab_dismissals_host_expiry_idx",
+          "columns": [
+            "host_id",
+            "expires_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "fork_terminal_tab_dismissals_terminal_session_id_terminal_sessions_id_fk": {
+          "name": "fork_terminal_tab_dismissals_terminal_session_id_terminal_sessions_id_fk",
+          "tableFrom": "fork_terminal_tab_dismissals",
+          "tableTo": "terminal_sessions",
+          "columnsFrom": [
+            "terminal_session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "fork_terminal_tab_dismissals_host_id_hosts_id_fk": {
+          "name": "fork_terminal_tab_dismissals_host_id_hosts_id_fk",
+          "tableFrom": "fork_terminal_tab_dismissals",
+          "tableTo": "hosts",
+          "columnsFrom": [
+            "host_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -5611,6 +6101,13 @@
           "autoincrement": false,
           "default": "'auto'"
         },
+        "parent_notifications_hold_while_idle": {
+          "name": "parent_notifications_hold_while_idle",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "archived_at": {
           "name": "archived_at",
           "type": "integer",
@@ -5641,6 +6138,13 @@
         },
         "storage_deleted_at": {
           "name": "storage_deleted_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "storage_delete_seq": {
+          "name": "storage_delete_seq",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
@@ -5792,6 +6296,13 @@
           ],
           "isUnique": false,
           "where": "\"threads\".\"deleted_at\" IS NULL"
+        },
+        "threads_storage_delete_seq_idx": {
+          "name": "threads_storage_delete_seq_idx",
+          "columns": [
+            "storage_delete_seq"
+          ],
+          "isUnique": false
         },
         "threads_fork_history_copy_idx": {
           "name": "threads_fork_history_copy_idx",

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createQuitGuard,
@@ -7,15 +5,6 @@ import {
   type QuitActivity,
 } from "../src/quit-guard.js";
 import { registerDesktopShutdownSignalHandlers } from "../src/desktop-shutdown.js";
-
-const source = readFileSync(resolve(__dirname, "../src/main.ts"), "utf8");
-const handlerSource = source.slice(
-  source.indexOf("function handleBeforeQuit("),
-  source.indexOf(
-    "\nasync function finishQuit",
-    source.indexOf("function handleBeforeQuit("),
-  ),
-);
 
 function harness(
   activity: QuitActivity | Error | "timeout",
@@ -28,20 +17,17 @@ function harness(
     if (activity instanceof Error) throw activity;
     return activity;
   });
-  const app = { quit: () => handleBeforeQuit({ preventDefault: vi.fn() }) };
+  const app: { quit(): void } = {
+    quit() {
+      guard.handleBeforeQuit({ preventDefault: vi.fn() });
+    },
+  };
   const guard = createQuitGuard({
     queryActivity,
     confirm,
     finishQuit: stopOwnedRuntime,
     quitApplication: () => app.quit(),
   });
-  const handleBeforeQuit: (event: { preventDefault(): void }) => void =
-    new Function(
-      "quitGuard",
-      "finishQuit",
-      "app",
-      `let quitting = false; let stoppingForQuit = false; let appImageRelaunchPath = null; ${handlerSource.replace("event: Event", "event").replace("): void", ")")}\nreturn handleBeforeQuit;`,
-    )(guard, stopOwnedRuntime, app);
   return { guard, app, confirm, queryActivity, stopOwnedRuntime };
 }
 

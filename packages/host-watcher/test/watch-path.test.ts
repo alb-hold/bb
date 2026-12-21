@@ -166,7 +166,7 @@ describe("watchPathChanges", () => {
 
   it.each([
     ["win32", "windows"],
-    ["linux", undefined],
+    ["linux", "inotify"],
   ] as const)(
     "on %s subscribes with backend %s so Windows skips the watchman console probe",
     async (platform, expectedBackend) => {
@@ -180,6 +180,8 @@ describe("watchPathChanges", () => {
       });
       const realPlatform = process.platform;
       Object.defineProperty(process, "platform", { value: platform });
+      vi.stubEnv("PATH", "");
+      vi.stubEnv("WATCHMAN_SOCK", "");
       try {
         const stopWatching = watchPathChanges(watchedRoot, {
           onChange: () => undefined,
@@ -191,6 +193,7 @@ describe("watchPathChanges", () => {
         );
         await stopWatching();
       } finally {
+        vi.unstubAllEnvs();
         Object.defineProperty(process, "platform", { value: realPlatform });
       }
 

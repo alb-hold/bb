@@ -104,6 +104,94 @@ const addedMigrations = [
     createdAt: 1795800861365,
     hash: "6b216e803d2b73c07eb49d380b1e6e80ea73bba633cd7c9d7742abae3a4bd5d7",
   },
+  {
+    createdAt: 1795800861366,
+    hash: "48506d2da246ed0e461d1cfcdf19ab8c501ef48cc411c8a9e7fb26dd69aa8218",
+  },
+  {
+    createdAt: 1795800861367,
+    hash: "b81a0a39e71db5349200e8866bd8a30ad9724013eabf2d3859905b46a97e7eab",
+  },
+  {
+    createdAt: 1795800861368,
+    hash: "6a79d43db64e0b72d6d164c5480860b45ad45b22401506fa7cce4ce217cbd101",
+  },
+  {
+    createdAt: 1795800861369,
+    hash: "5fe73a5228e0897bca89c62349d642c9e6753748d6a558adbef7113963573446",
+  },
+  {
+    createdAt: 1795800861370,
+    hash: "152ff6940cecc36a0e98838c353485554730163a8cd685fe9e7d08e8b354cde4",
+  },
+  {
+    createdAt: 1795800861371,
+    hash: "9f7dc0d3a24039f06de6d2de45f54a00b01e1a5f6977d28ada08520e8c34f6ff",
+  },
+  {
+    createdAt: 1795800861372,
+    hash: "a6d56789a58f3f8a14e4357eddb4a414f12db6c78f05e2f1b27682cfcb2eb49a",
+  },
+  {
+    createdAt: 1795800861373,
+    hash: "eee598791d3a8d38ac45b3f60a77a07ca99171a41ae501a66f7cc76da211e957",
+  },
+  {
+    createdAt: 1795800861374,
+    hash: "961b1326faeb823f6eca7c614c415c67d0dc95af2e90f9dfaf2374bc9ede10c7",
+  },
+  {
+    createdAt: 1795800861375,
+    hash: "70f6e34888d04071f56b1bb3a5ac2a714e4d40bcf9780f999e0bc3ef3cb9ae93",
+  },
+  {
+    createdAt: 1795800861376,
+    hash: "fb30ab5d9ec7f226f9fb6de675baaaa7695730f336fb48eca7f08fe13b5e29c6",
+  },
+  {
+    createdAt: 1795800861377,
+    hash: "60cbcf6285719c626955db52674812ab9c8d9cb6a0410723b2b70f04d6f9270e",
+  },
+  {
+    createdAt: 1795800861378,
+    hash: "3537d59aaeba329304981f601f2d7d53c8e1ae7af1a479576c26adacaca5578d",
+  },
+  {
+    createdAt: 1795800861379,
+    hash: "5dbaea4928b558c885f14a52858e6b35b76c21921c0f2b405949106f03b396fb",
+  },
+  {
+    createdAt: 1796163942393,
+    hash: "12ed0944825d2bb033efcdcea65ba668eb81542dd89043e23b707854378cf9b6",
+  },
+  {
+    createdAt: 1796418755125,
+    hash: "2fca538497036cb3a32429276f36ef29cb4f906f1b3987bc4997fc91e8d88ab0",
+  },
+  {
+    createdAt: 1796430744417,
+    hash: "2d0f1f04074b1e938c2a8000f7c52973bcbaa94db4437a7f4dbae7e5ed892c78",
+  },
+  {
+    createdAt: 1796490493748,
+    hash: "1305f3b6237114424750fffc88d8994276fe028b8a098be39055c03f9bd5b3f0",
+  },
+  {
+    createdAt: 1796504274670,
+    hash: "e379b69d28ebabd4633f6f82eb6f1fadbe4de0dd009ae0e1c74b0e2ec7100c45",
+  },
+  {
+    createdAt: 1796504666894,
+    hash: "069a6922d171c26d49fbc07f9b5053fa1887137caf96b45ac0380400726408be",
+  },
+  {
+    createdAt: 1796793724467,
+    hash: "19d382d72a043e5464f825b9bb2053ce293fa1aecefb5cd6090f0590c739c7fc",
+  },
+  {
+    createdAt: 1796793725040,
+    hash: "64734b969fc6d0d051e6cee50f396e65c3de57149633591709fffb19bc46f208",
+  },
 ];
 const ignoredIndexName = "fork_events_item_completion_lookup_idx";
 

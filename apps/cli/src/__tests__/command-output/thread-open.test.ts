@@ -212,6 +212,7 @@ describe("bb thread open command output", () => {
     expect(openThread).toHaveBeenCalledWith({
       param: { id: "thread-host" },
       json: {
+        callerThreadId: "thread-host",
         file: {
           source: "host",
           path: "/Users/sawyerhood/notes/todo.md",

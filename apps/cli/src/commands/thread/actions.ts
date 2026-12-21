@@ -13,7 +13,7 @@ import {
 import { threadEnvironmentUnavailableApiErrorSchema } from "@bb/server-contract";
 import { action, CliExitError } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
-import { outputJson, reportOperation } from "../../command-result.js";
+import { outputJson, passThroughExitCode, reportOperation } from "../../command-result.js";
 import { requireTextInput, TEXT_FILE_HELP_SUFFIX } from "../../text-input.js";
 import {
   BbHttpError,
@@ -680,7 +680,7 @@ export function registerActionsCommands(
               : { retryOf: clientTurnRequestIdSchema.parse(opts.retryOf) }),
           });
           if (response.delivery === "sent" && response.refusal) {
-            process.exitCode = 1;
+            passThroughExitCode(1);
           }
           if (outputJson(opts, { threadId: id, ...response })) return;
           console.log(
@@ -722,7 +722,7 @@ export function registerActionsCommands(
             ...(opts.reason === undefined ? {} : { reason: opts.reason }),
           });
           if (response.delivery === "sent" && response.refusal) {
-            process.exitCode = 1;
+            passThroughExitCode(1);
           }
           if (outputJson(opts, { threadId, ...response })) return;
           console.log(describeThreadRetryOutcome(threadId, response));

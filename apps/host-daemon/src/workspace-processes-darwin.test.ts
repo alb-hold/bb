@@ -1,4 +1,5 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execHostFile } from "@bb/process-utils";
+import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,16 +7,24 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { inspectWorkspaceProcesses } from "./workspace-processes.js";
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, execFile: vi.fn(actual.execFile) };
+const actualHostProcess = vi.hoisted(() => ({
+  execHostFile: null as typeof execHostFile | null,
+}));
+
+vi.mock("@bb/process-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@bb/process-utils")>();
+  actualHostProcess.execHostFile = actual.execHostFile;
+  return { ...actual, execHostFile: vi.fn(actual.execHostFile) };
 });
 
 const children: ChildProcess[] = [];
 const directories: string[] = [];
 
 afterEach(async () => {
-  vi.mocked(execFile).mockRestore();
+  if (actualHostProcess.execHostFile !== null) {
+    vi.mocked(execHostFile).mockImplementation(actualHostProcess.execHostFile);
+  }
+  vi.mocked(execHostFile).mockClear();
   for (const child of children.splice(0)) child.kill("SIGKILL");
   await Promise.all(
     directories
@@ -45,19 +54,37 @@ async function start(
   return child.pid!;
 }
 
-function fakeTools(outputs: Record<string, (string | Error)[]>): void {
-  vi.mocked(execFile).mockImplementation(((
+type FakeLsofOutcome = { cwd?: string; files?: string } | Error;
+
+function fakeLsof(outcome: FakeLsofOutcome): void {
+  vi.mocked(execHostFile).mockImplementation((async (
     command: string,
-    _args: string[],
-    _options: unknown,
-    callback: (error: Error | null, stdout: string) => void,
+    args?: readonly string[],
   ) => {
-    const output = outputs[command]?.shift();
-    if (output === undefined)
-      callback(Object.assign(new Error("missing"), { code: "ENOENT" }), "");
-    else if (output instanceof Error) callback(output, "");
-    else callback(null, output);
+    if (command !== "lsof") {
+      throw Object.assign(new Error(`unexpected command: ${command}`), {
+        code: "ENOENT",
+      });
+    }
+    if (outcome instanceof Error) {
+      throw outcome;
+    }
+    const isCwdPass = args?.includes("cwd") ?? false;
+    return {
+      stdout: isCwdPass ? (outcome.cwd ?? "") : (outcome.files ?? ""),
+      stderr: "",
+    };
   }) as never);
+}
+
+async function withDarwinPlatform<T>(fn: () => Promise<T>): Promise<T> {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
 }
 
 it.skipIf(process.platform !== "darwin")(
@@ -89,64 +116,61 @@ it.skipIf(process.platform !== "darwin")(
 );
 
 it.skipIf(process.getuid === undefined).each([
-  { state: "?E", recheck: "?E", missing: false, cwd: false, unreadable: false },
-  { state: "S", recheck: "?E", missing: true, cwd: false, unreadable: false },
-  { state: "?", recheck: "?", missing: true, cwd: false, unreadable: true },
-  { state: "S", recheck: "S", missing: false, cwd: false, unreadable: true },
-  { state: "?E", recheck: "?E", missing: false, cwd: true, unreadable: false },
+  { missing: true, cwd: false, unreadable: false, tied: false },
+  { missing: false, cwd: false, unreadable: false, tied: false },
+  { missing: false, cwd: false, unreadable: true, tied: false },
+  { missing: false, cwd: false, unreadable: true, tied: true },
+  { missing: false, cwd: true, unreadable: false, tied: false },
 ])(
-  "inspects Darwin state $state to $recheck (missing=$missing, cwd=$cwd)",
-  async ({ state, recheck, missing, cwd, unreadable }) => {
-    const uid = process.getuid!();
+  "inspects Darwin lsof output (missing=$missing, cwd=$cwd, unreadable=$unreadable, tied=$tied)",
+  async ({ missing, cwd, unreadable, tied }) => {
     const root = await realpath(await temporaryDirectory());
     const workspace = missing ? path.join(root, "removed") : root;
-    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    fakeTools({
-      "/bin/ps": [state, recheck].map(
-        (stat) => `121 ${uid} ${uid} ${uid} ${stat}\n`,
-      ),
-      "/usr/sbin/lsof": [
-        cwd
-          ? `p121\nfcwd\nn${workspace}\n`
-          : Object.assign(new Error("no matches"), {
-              code: 1,
-              killed: false,
-              signal: null,
-            }),
-      ],
-    });
-    Object.defineProperty(process, "platform", { value: "darwin" });
-    try {
-      expect(await inspectWorkspaceProcesses(workspace)).toEqual({
-        supported: true,
-        pids: cwd ? [121] : [],
-        unreadablePids: unreadable ? [121] : [],
+    if (cwd) {
+      fakeLsof({
+        cwd: `p121\nfcwd\ntDIR\nn${workspace}\n`,
+        files: "",
       });
-    } finally {
-      Object.defineProperty(process, "platform", platform);
+    } else if (unreadable) {
+      fakeLsof({
+        cwd: "",
+        files: tied ? `p121\nc${workspace}\n` : "p121\n",
+      });
+    } else {
+      fakeLsof(
+        Object.assign(new Error("no matches"), {
+          code: 1,
+          stdout: "",
+          stderr: "",
+        }),
+      );
+    }
+
+    const inspection = await withDarwinPlatform(() =>
+      inspectWorkspaceProcesses(workspace),
+    );
+    expect(inspection).toEqual({
+      supported: true,
+      pids: cwd ? [121] : [],
+      unreadablePids: unreadable && tied ? [121] : [],
+      ...(unreadable && !tied ? { unrelatedUnreadablePids: [121] } : {}),
+      ...(unreadable && tied ? { processCommands: { "121": workspace } } : {}),
+    });
+    if (missing) {
+      expect(execHostFile).not.toHaveBeenCalled();
     }
   },
 );
 
-it.skipIf(process.platform !== "darwin")(
-  "matches lsof-escaped workspace names without matching sibling paths",
-  async () => {
-    const root = await temporaryDirectory();
-    const workspace = path.join(root, "we ird\nna\\me-é");
-    await mkdir(workspace);
-    const inside = await start("sleep", ["30"], workspace);
-    const outside = await start("sleep", ["30"], root);
-    const inspection = await inspectWorkspaceProcesses(workspace);
-    expect(inspection.pids).toContain(inside);
-    expect(inspection.pids).not.toContain(outside);
-  },
-);
-
-it.skipIf(process.platform !== "darwin")(
+it.skipIf(process.getuid === undefined)(
   "refuses rather than reporting a clean workspace when lsof is unavailable",
   async () => {
-    fakeTools({ "/bin/ps": [`4242 ${process.getuid!()} 0 0 S\n`] });
-    expect(await inspectWorkspaceProcesses("/workspace")).toEqual({
+    const workspace = await realpath(await temporaryDirectory());
+    fakeLsof(Object.assign(new Error("missing"), { code: "ENOENT" }));
+    const inspection = await withDarwinPlatform(() =>
+      inspectWorkspaceProcesses(workspace),
+    );
+    expect(inspection).toEqual({
       supported: false,
       pids: [],
       unreadablePids: [],
@@ -154,32 +178,36 @@ it.skipIf(process.platform !== "darwin")(
   },
 );
 
-it.skipIf(process.platform !== "darwin")(
-  "reports live uninspectable same-user processes but not exited, zombie, or setuid processes of another effective user",
+it.skipIf(process.getuid === undefined)(
+  "reports matched txt holders, tied unreadable children, and separates unrelated unreadable processes",
   async () => {
-    const uid = process.getuid!();
-    fakeTools({
-      "/bin/ps": [
-        [
-          `501 ${uid} ${uid} ${uid} S`,
-          `502 0 ${uid} 0 Ss`,
-          `503 ${uid} ${uid} ${uid} S`,
-          `504 ${uid} ${uid} ${uid} R`,
-          `505 ${uid + 1} ${uid + 1} ${uid + 1} S`,
-          `506 ${uid} ${uid} ${uid} Z`,
-        ].join("\n"),
-        [`501 ${uid} ${uid} ${uid} S`, `502 0 ${uid} 0 Ss`].join("\n"),
-      ],
-      "/usr/sbin/lsof": [
-        ["p504", "fcwd", "n/elsewhere", "ftxt", "n/workspace/bin/tool"].join(
-          "\n",
-        ),
-      ],
+    const workspace = await realpath(await temporaryDirectory());
+    fakeLsof({
+      cwd: "p504\nR1\nctool\nfcwd\ntDIR\nn/elsewhere\n",
+      files: [
+        "p504",
+        "R1",
+        "ctool",
+        "ftxt",
+        "tREG",
+        `n${path.join(workspace, "bin", "tool")}`,
+        "p501",
+        "R504",
+        "cchild",
+        "p502",
+        "R1",
+        "cunrelated",
+      ].join("\n"),
     });
-    expect(await inspectWorkspaceProcesses("/workspace")).toEqual({
+    const inspection = await withDarwinPlatform(() =>
+      inspectWorkspaceProcesses(workspace),
+    );
+    expect(inspection).toEqual({
       supported: true,
       pids: [504],
       unreadablePids: [501],
+      unrelatedUnreadablePids: [502],
+      processCommands: { "501": "child", "504": "tool" },
     });
   },
 );

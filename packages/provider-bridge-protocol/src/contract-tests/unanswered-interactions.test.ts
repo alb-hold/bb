@@ -724,7 +724,7 @@ const CODEX_REQUESTS: Record<
     },
     misfit: {
       kind: "user_answer",
-      answers: { target: { selected: [] } },
+      answers: { "question-1": { selected: ["nonexistent-option"] } },
     },
   },
 };

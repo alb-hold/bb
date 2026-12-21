@@ -22,6 +22,7 @@ const SURFACES_PATH = fileURLToPath(
   ),
 );
 const GUIDE_EXEMPT_EXPORTS = new Set(["definePluginApp"]);
+const INTERNAL_ONLY = /^internal_DO_NOT_USE_/u;
 const PREFIXED = /^(experimental_|internal_DO_NOT_USE_)/u;
 const RETIRED_SECTION = /^(Retired |Compatibility windows|Scheduled removals)/u;
 
@@ -190,7 +191,10 @@ describe("plugin API audit registry", () => {
     }
     expect(
       surface.appExports.filter(
-        (name) => !symbols.has(name) && !GUIDE_EXEMPT_EXPORTS.has(name),
+        (name) =>
+          !symbols.has(name) &&
+          !GUIDE_EXEMPT_EXPORTS.has(name) &&
+          !INTERNAL_ONLY.test(name),
       ),
       "Add these exports to a surface's apiSymbols in plugins/plugin-api-docs/src/surfaces.ts so the Plugin Guide lists them.",
     ).toEqual([]);

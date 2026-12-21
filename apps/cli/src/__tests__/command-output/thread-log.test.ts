@@ -272,20 +272,16 @@ describe("bb thread log command output", () => {
     const output = String(vi.mocked(console.log).mock.calls[0]?.[0]);
     expect(output).not.toContain("fake-secret-123");
     expect(output).not.toContain("fake-machine-secret-789");
-    expect(JSON.parse(output)).toMatchObject([
+    const parsed = JSON.parse(output) as Array<{
+      data: { entries: unknown[] };
+    }>;
+    expect(parsed[0]?.data.entries).toEqual([
+      { name: "PATH", source: "shell", value: "/fake/shell/bin" },
+      { name: "GH_TOKEN", source: "shell" },
       {
-        data: {
-          entries: [
-            { name: "PATH", source: "shell", value: "/fake/shell/bin" },
-            { name: "GH_TOKEN", source: "shell", value: { masked: true } },
-            {
-              name: "FAKE_PLUGIN_TOKEN",
-              source: { plugin: "fake-pool" },
-              value: { masked: true },
-              reason: "Route the agent through the fake pool",
-            },
-          ],
-        },
+        name: "FAKE_PLUGIN_TOKEN",
+        source: { plugin: "fake-pool" },
+        reason: "Route the agent through the fake pool",
       },
     ]);
   });

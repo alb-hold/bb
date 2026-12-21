@@ -1,82 +1,100 @@
 import { z } from "zod";
 
-const nonemptyStringSchema = z.string().check(z.minLength(1));
-const costSchema = z.strictObject({
-  usedUsdCents: z.number().check(z.nonnegative()),
-  limitUsdCents: z.number().check(z.positive()),
-});
+const nonemptyStringSchema = z.string().min(1);
+const costSchema = z
+  .object({
+    usedUsdCents: z.number().nonnegative(),
+    limitUsdCents: z.number().positive(),
+  })
+  .strict();
 
-export const usageWindowSchema = z.strictObject({
-  label: nonemptyStringSchema,
-  usedPercent: z.number(),
-  resetsAt: z.nullable(nonemptyStringSchema),
-  cost: z.nullable(costSchema),
-});
+export const usageWindowSchema = z
+  .object({
+    label: nonemptyStringSchema,
+    usedPercent: z.number(),
+    resetsAt: nonemptyStringSchema.nullable(),
+    cost: costSchema.nullable(),
+  })
+  .strict();
 
 export const providerUsageSchema = z.discriminatedUnion("status", [
-  z.strictObject({
-    status: z.literal("ok"),
-    accountEmail: z.nullable(nonemptyStringSchema),
-    planLabel: z.nullable(nonemptyStringSchema),
-    windows: z.array(usageWindowSchema),
-  }),
-  z.strictObject({ status: z.literal("not_installed") }),
-  z.strictObject({ status: z.literal("unauthenticated") }),
-  z.strictObject({ status: z.literal("expired") }),
-  z.strictObject({
-    status: z.literal("error"),
-    message: nonemptyStringSchema,
-  }),
+  z
+    .object({
+      status: z.literal("ok"),
+      accountEmail: nonemptyStringSchema.nullable(),
+      planLabel: nonemptyStringSchema.nullable(),
+      windows: z.array(usageWindowSchema),
+    })
+    .strict(),
+  z.object({ status: z.literal("not_installed") }).strict(),
+  z.object({ status: z.literal("unauthenticated") }).strict(),
+  z.object({ status: z.literal("expired") }).strict(),
+  z
+    .object({
+      status: z.literal("error"),
+      message: nonemptyStringSchema,
+    })
+    .strict(),
 ]);
 
-const iconTintSchema = z.strictObject({
-  light: nonemptyStringSchema,
-  dark: nonemptyStringSchema,
-});
+const iconTintSchema = z
+  .object({
+    light: nonemptyStringSchema,
+    dark: nonemptyStringSchema,
+  })
+  .strict();
 
-export const usageProviderSchema = z.strictObject({
-  id: nonemptyStringSchema,
-  providerId: nonemptyStringSchema,
-  accountKey: z.optional(z.nullable(nonemptyStringSchema)),
-  accountLabel: z.nullable(nonemptyStringSchema),
-  displayName: nonemptyStringSchema,
-  logoUrl: z.nullable(nonemptyStringSchema),
-  icon: z.nullable(z.strictObject({ glyph: nonemptyStringSchema })),
-  strings: z.strictObject({ iconTint: z.nullable(iconTintSchema) }),
-  signInHint: nonemptyStringSchema,
-  expiredHint: nonemptyStringSchema,
-  refreshError: z.optional(nonemptyStringSchema),
-  usage: z.nullable(providerUsageSchema),
-  accountPool: z.optional(
-    z.nullable(
-      z.strictObject({
+export const usageProviderSchema = z
+  .object({
+    id: nonemptyStringSchema,
+    providerId: nonemptyStringSchema,
+    accountKey: nonemptyStringSchema.nullable().optional(),
+    accountLabel: nonemptyStringSchema.nullable(),
+    displayName: nonemptyStringSchema,
+    logoUrl: nonemptyStringSchema.nullable(),
+    icon: z.object({ glyph: nonemptyStringSchema }).strict().nullable(),
+    strings: z.object({ iconTint: iconTintSchema.nullable() }).strict(),
+    signInHint: nonemptyStringSchema,
+    expiredHint: nonemptyStringSchema,
+    refreshError: nonemptyStringSchema.optional(),
+    usage: providerUsageSchema.nullable(),
+    accountPool: z
+      .object({
         active: z.boolean(),
         enabled: z.boolean(),
         status: z.enum(["disabled", "ready", "held", "exhausted", "error"]),
-        heldUntil: z.nullable(z.number()),
-        error: z.nullable(nonemptyStringSchema),
-        extraUsage: z.nullable(z.enum(["allowed", "rejected"])),
-      }),
-    ),
-  ),
-});
+        heldUntil: z.number().nullable(),
+        error: nonemptyStringSchema.nullable(),
+        extraUsage: z.enum(["allowed", "rejected"]).nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+  })
+  .strict();
 
-export const usageMachineSchema = z.strictObject({
-  id: nonemptyStringSchema,
-  displayName: nonemptyStringSchema,
-  status: z.enum(["connected", "restarting", "disconnected"]),
-  providers: z.array(usageProviderSchema),
-  error: z.nullable(nonemptyStringSchema),
-});
+export const usageMachineSchema = z
+  .object({
+    id: nonemptyStringSchema,
+    displayName: nonemptyStringSchema,
+    status: z.enum(["connected", "restarting", "disconnected"]),
+    providers: z.array(usageProviderSchema),
+    error: nonemptyStringSchema.nullable(),
+  })
+  .strict();
 
-export const usageSnapshotSchema = z.strictObject({
-  machines: z.array(usageMachineSchema),
-});
+export const usageSnapshotSchema = z
+  .object({
+    machines: z.array(usageMachineSchema),
+  })
+  .strict();
 
-export const usageRpcSuccessSchema = z.strictObject({
-  ok: z.literal(true),
-  result: usageSnapshotSchema,
-});
+export const usageRpcSuccessSchema = z
+  .object({
+    ok: z.literal(true),
+    result: usageSnapshotSchema,
+  })
+  .strict();
 
 export type ProviderUsage = z.infer<typeof providerUsageSchema>;
 export type UsageWindow = z.infer<typeof usageWindowSchema>;

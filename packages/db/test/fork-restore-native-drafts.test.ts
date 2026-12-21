@@ -26,6 +26,8 @@ import {
   dropThreadParentNotificationsColumn,
   dropThreadStorageDeleteSeqColumn,
   dropTerminalDefaultColorsColumn,
+  dropUsersSchema,
+  rewindPluginSourceInstalls,
   rewindThreadPruningWork,
   dropQueuedMessageDeliveryColumns,
   dropThreadStatusChangedAtColumn,
@@ -79,12 +81,14 @@ it("lets a user edit and send a first-message draft that the original 0132 moved
       providerId: "never-used-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);
@@ -215,12 +219,14 @@ it("restores a first-message draft from a same-provider thread's turn history wh
       providerId: "history-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);
@@ -350,12 +356,14 @@ it("restores a first-message draft with the most recent same-provider turn's exe
       providerId: "ranked-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);

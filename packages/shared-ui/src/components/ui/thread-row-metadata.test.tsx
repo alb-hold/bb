@@ -15,10 +15,11 @@ it("preserves the capped project and age, dropping a branch below six visible ch
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(callback: () => void) {
-        notify = callback;
+      constructor(callback: (entries: ResizeObserverEntry[]) => void) {
+        notify = () => callback([]);
       }
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );

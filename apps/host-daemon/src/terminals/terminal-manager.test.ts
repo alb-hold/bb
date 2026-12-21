@@ -1698,7 +1698,9 @@ describe("TerminalManager", () => {
     const replayText = replay.chunks
       .map((entry) => Buffer.from(entry.dataBase64, "base64").toString("utf8"))
       .join("");
-    expect(replay.nextSeq).toBe(257);
+    // The initial grid marker prepended before the first 64 KiB chunk splits
+    // that flush into two chunks (2 + 255 + 1 = 258).
+    expect(replay.nextSeq).toBe(258);
     expect(replayText.length).toBeLessThanOrEqual(4 * 1024 * 1024);
     expect(replayText.endsWith("latest")).toBe(true);
 

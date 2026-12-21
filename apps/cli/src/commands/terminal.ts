@@ -14,7 +14,7 @@ import {
 } from "@bb/sdk";
 import { TerminalWebSocketTransport } from "@bb/client-core";
 import { createNodeWebsocketFactory } from "@bb/sdk/node-websocket";
-import { websocketHeaders } from "../server-auth.js";
+import { resolveServerAuthorization, websocketHeaders } from "../server-auth.js";
 import {
   type TerminalSession,
   type ThreadOpenSkipReason,
@@ -33,6 +33,7 @@ import {
 } from "../native-holder.js";
 import {
   outputJson,
+  passThroughExitCode,
   printJsonResult,
   reportCommandResult,
 } from "../command-result.js";
@@ -340,12 +341,12 @@ export function registerTerminalCommands(
             !/^[1-9]\d*$/u.test(opts.markerGeneration) ||
             !/^[0-9a-f]+$/u.test(opts.markerToken)
           ) {
-            process.exitCode = 1;
+            passThroughExitCode(1);
             return;
           }
           const parsedGeneration = Number.parseInt(opts.markerGeneration, 10);
           if (!Number.isSafeInteger(parsedGeneration) || parsedGeneration <= 0) {
-            process.exitCode = 1;
+            passThroughExitCode(1);
             return;
           }
           const socketPath = defaultNativeHolderSocketPath(
@@ -359,7 +360,7 @@ export function registerTerminalCommands(
             opts.markerToken,
           );
           if (holderMarkerGeneration === null) {
-            process.exitCode = 1;
+            passThroughExitCode(1);
             return;
           }
           let ownsSocket = false;
@@ -413,7 +414,7 @@ export function registerTerminalCommands(
               }
             },
           });
-          process.exitCode = exitCode;
+          passThroughExitCode(exitCode);
         },
       ),
     );
@@ -1595,18 +1596,50 @@ export async function attachTerminal(args: {
       DEFAULT_TERMINAL_DETACH_KEY,
   );
 
-  const createSocket = createNodeWebsocketFactory({
-    headers: websocketHeaders,
-  });
+  const wsUrl = terminalWebsocketUrl(args);
+  const auth = resolveServerAuthorization(wsUrl);
+  const authHeaders: Readonly<Record<string, string>> | null =
+    auth.kind === "none"
+      ? null
+      : auth.kind === "local"
+        ? { authorization: auth.authorization }
+        : await websocketHeaders(wsUrl);
+  const createAuthenticatedSocket =
+    authHeaders === null
+      ? null
+      : createNodeWebsocketFactory({ headers: () => authHeaders });
 
   const previousRawMode = process.stdin.isRaw;
   let cleanup = () => {};
   const exit = await new Promise<TerminalSession | null>((resolve, reject) => {
     const transport = new TerminalWebSocketTransport({
-      url: terminalWebsocketUrl(args),
+      url: wsUrl,
       terminalId: args.terminalId,
-      createSocket: (url) => {
-        const rawSocket = createSocket(url);
+      createSocket: (url, protocols) => {
+        if (createAuthenticatedSocket === null) {
+          let socket: WebSocket;
+          try {
+            socket = new WebSocket(url, protocols);
+          } catch (error) {
+            reject(error);
+            throw error;
+          }
+          socket.addEventListener("open", () => {
+            process.stdin.setRawMode(true);
+            process.stdin.resume();
+          });
+          socket.addEventListener("error", () =>
+            reject(new Error("Terminal websocket failed")),
+          );
+          return socket;
+        }
+        let rawSocket: ReturnType<typeof createAuthenticatedSocket>;
+        try {
+          rawSocket = createAuthenticatedSocket(url);
+        } catch (error) {
+          reject(error);
+          throw error;
+        }
         let onopenHandler: ((event: Event) => void) | null = null;
         let onerrorHandler: ((event: Event) => void) | null = null;
         let onmessageHandler: ((event: MessageEvent) => void) | null = null;

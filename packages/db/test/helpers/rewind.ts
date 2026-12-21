@@ -359,6 +359,7 @@ function restoreThreadsBeforeUsers(db: DbConnection): void {
     columns.includes("storage_delete_seq")
       ? ", `storage_delete_seq` integer"
       : "",
+    columns.includes("draft") ? ", `draft` text" : "",
   ].join("");
   sqlite.pragma("foreign_keys = OFF");
   try {

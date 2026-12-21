@@ -13,7 +13,7 @@ export type LegacyProviderChildDescendantState =
 export const FIRST_PARTY_BRIDGE_PLUGIN_BACKGROUND_SCOPED_ITEMS = {
   "provider-acp": [],
   "provider-claude-code": ["backgroundTask", "delegation"],
-  "provider-codex": [],
+  "provider-codex": ["backgroundTask", "delegation"],
   "provider-pi": [],
 } as const satisfies Record<string, readonly BackgroundScopedItemKind[]>;
 

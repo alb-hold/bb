@@ -940,6 +940,7 @@ describe("idle reaping of adopted provider sessions", () => {
 
   it.each([
     { label: "legacy transport", pluginId: "provider-scripted-echo", transportVersion: 2 },
+    { label: "legacy provider-codex", pluginId: "provider-codex", transportVersion: 2 },
     { label: "unanswered current transport", pluginId: "provider-scripted-echo", transportVersion: BRIDGE_SOCKET_TRANSPORT_VERSION },
     { label: "inherited prototype key toString", pluginId: "toString", transportVersion: 2 },
   ])(
@@ -969,7 +970,7 @@ describe("idle reaping of adopted provider sessions", () => {
     WORKER_EXIT_TIMEOUT_MS,
   );
 
-  it.each(["provider-codex", "provider-acp", "provider-pi"])(
+  it.each(["provider-acp", "provider-pi"])(
     "reaps a legacy %s worker whose adapter never emits background-scoped items",
     async (pluginId) => {
       const events: ThreadEvent[] = [];

@@ -494,7 +494,6 @@ const PROJECTION_FOLD_LOOKUP_EVENT_TYPES: ReadonlySet<ThreadEvent["type"]> =
     "client/turn/rejected",
     "turn/input/accepted",
     "turn/started",
-    "turn/completed",
   ]);
 
 function createProjectionFoldLookups(
@@ -995,15 +994,27 @@ export function startEventProjectionFold(
   return { events: orderedEvents, lookups, options, state };
 }
 
-function isLateEchoOfUndeliveredRequest(
+function invalidatesUndeliveredRequests(
   event: ThreadEvent,
-  undeliveredClientRequestIds: ReadonlySet<string>,
+  lookups: ProjectionFoldLookups,
 ): boolean {
+  if (event.type === "turn/completed" && event.status === "interrupted") {
+    const turnId = getEventTurnId(event);
+    if (typeof turnId !== "string") {
+      return false;
+    }
+    for (const accepted of lookups.acceptedClientRequestById.values()) {
+      if (accepted.turnId === turnId) {
+        return true;
+      }
+    }
+    return false;
+  }
   return (
     event.type === "item/completed" &&
     event.item.type === "userMessage" &&
     event.item.clientRequestId !== undefined &&
-    undeliveredClientRequestIds.has(event.item.clientRequestId)
+    lookups.undeliveredClientRequestIds.has(event.item.clientRequestId)
   );
 }
 
@@ -1016,10 +1027,7 @@ export function resumeEventProjectionFold(
     if (
       meta.seq <= lastSeq ||
       PROJECTION_FOLD_LOOKUP_EVENT_TYPES.has(event.type) ||
-      isLateEchoOfUndeliveredRequest(
-        event,
-        fold.lookups.undeliveredClientRequestIds,
-      )
+      invalidatesUndeliveredRequests(event, fold.lookups)
     ) {
       return false;
     }

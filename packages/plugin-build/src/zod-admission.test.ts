@@ -8,6 +8,7 @@ import { build, transform } from "esbuild";
 import { buildPluginApp, runtimeShimPlugin } from "./build-plugin-app.js";
 import { resolvePluginBuildToolchain } from "./toolchain.js";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
 const allowed = new Set(["string", "object", "number"]);
 const dirs: string[] = [];
@@ -84,6 +85,7 @@ it.each([false, true])(
       JSON.stringify({
         name: "bb-plugin-zod-fixture",
         version: "0.0.0",
+        type: "module",
         bb: {
           name: "Zod fixture",
           description: "Runtime admission",
@@ -123,15 +125,14 @@ it.each([false, true])(
       zod: { z: { string: hostZod.z.string } },
     };
     try {
-      const code = await transform(await readFile(output.jsPath, "utf8"), {
-        format: "cjs",
-      });
-      const exports = {};
-      const plugin = new Function(
-        "exports",
-        "module",
-        `${code.code}; return module.exports;`,
-      )(exports, { exports });
+      const plugin = (await import(
+        `${pathToFileURL(output.jsPath).href}?t=${Date.now()}`
+      )) as {
+        schema: {
+          safeParse: (value: unknown) => { success: boolean };
+          constructor: unknown;
+        };
+      };
       expect(plugin.schema.safeParse(42).success).toBe(false);
       if (!unsupported)
         expect(plugin.schema.constructor).toBe(hostZod.ZodString);
@@ -253,6 +254,8 @@ it("evaluates a shimmed plugin with the host schema constructor and host-recogni
   const original = runtimeHost.__bbPluginRuntime;
   runtimeHost.__bbPluginRuntime = { zod: { z: { string: hostZod.z.string } } };
   try {
+    const dir = await mkdtemp(join(tmpdir(), "plugin-zod-eval-"));
+    dirs.push(dir);
     const result = await build({
       stdin: {
         resolveDir: appRoot,
@@ -263,7 +266,7 @@ it("evaluates a shimmed plugin with the host schema constructor and host-recogni
       write: false,
       metafile: true,
       platform: "browser",
-      format: "cjs",
+      format: "esm",
       plugins: [runtimeShimPlugin(undefined, true)],
     });
     expect(
@@ -271,12 +274,12 @@ it("evaluates a shimmed plugin with the host schema constructor and host-recogni
         path.includes("/node_modules/zod/"),
       ),
     ).toBe(false);
-    const exports = {};
-    const plugin = new Function(
-      "exports",
-      "module",
-      `${result.outputFiles[0]!.text};return module.exports;`,
-    )(exports, { exports });
+    const outPath = join(dir, "plugin.mjs");
+    await writeFile(outPath, result.outputFiles[0]!.text);
+    const plugin = (await import(pathToFileURL(outPath).href)) as {
+      schema: { constructor: unknown; parse: (value: unknown) => unknown };
+      fail: () => unknown;
+    };
     expect(plugin.schema.constructor).toBe(hostZod.ZodString);
     expect(plugin.fail).toThrow(hostZod.ZodError);
     expect(plugin.schema.parse("hello")).toBe("hello");

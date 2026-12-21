@@ -8,6 +8,7 @@ import {
   retainedEventOutputs,
   threads,
 } from "../schema.js";
+import { bumpBackgroundTaskAppendGeneration } from "./event-rewrite-generation.js";
 import { queryInSqliteVariableBatches } from "./sqlite-variable-batches.js";
 import { markThreadPruningWork } from "./thread-pruning-work.js";
 
@@ -317,6 +318,9 @@ export function insertThreadHistoryRows(
         ${row.itemKind}, ${row.parentToolCallId}, ${row.data}, ${row.createdAt}
       )
     `);
+    if (row.itemKind === "backgroundTask") {
+      bumpBackgroundTaskAppendGeneration(row.threadId);
+    }
   }
   for (const output of args.retained) {
     if (output.expiresAt <= args.now) continue;

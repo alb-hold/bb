@@ -6,6 +6,7 @@ import {
   buildThreadListEnrichmentScope,
   createConnection,
   createProject,
+  getOwnerUserId,
   listActiveBackgroundTaskCountsByScope,
   listLatestThreadStateEventRowsByScope,
   listQueuedThreadMessageCountsByScope,
@@ -37,14 +38,20 @@ function measureScopeQueries(kind: string, size: number): number {
       path: `/tmp/scope-${kind}`,
     },
   });
+  const ownerUserId = getOwnerUserId(db);
   const insertThread = db.$client.prepare(`
     INSERT INTO threads (
-      id, project_id, provider_id, status, visibility, latest_attention_at,
-      created_at, updated_at, pinned_at, pin_sort_key
-    ) VALUES (?, ?, 'codex', 'idle', 'visible', 1, 1, 1, 1, ?)
+      id, project_id, provider_id, status, visibility, created_by_user_id,
+      latest_attention_at, created_at, updated_at, pinned_at, pin_sort_key
+    ) VALUES (?, ?, 'codex', 'idle', 'visible', ?, 1, 1, 1, 1, ?)
   `);
   for (let index = 0; index < size; index += 1) {
-    insertThread.run(`thread-${kind}-${index}`, project.id, `pin-${index}`);
+    insertThread.run(
+      `thread-${kind}-${index}`,
+      project.id,
+      ownerUserId,
+      `pin-${index}`,
+    );
   }
   const threadIds = Array.from(
     { length: size },
@@ -150,14 +157,15 @@ describe("thread list enrichment scopes", () => {
         path: "/tmp/scope-thread-plan",
       },
     });
+    const ownerUserId = getOwnerUserId(db);
     db.$client
       .prepare(`
         INSERT INTO threads (
-          id, project_id, provider_id, status, visibility, latest_attention_at,
-          created_at, updated_at
-        ) VALUES ('scope-thread-plan-id', ?, 'codex', 'idle', 'visible', 1, 1, 1)
+          id, project_id, provider_id, status, visibility, created_by_user_id,
+          latest_attention_at, created_at, updated_at
+        ) VALUES ('scope-thread-plan-id', ?, 'codex', 'idle', 'visible', ?, 1, 1, 1)
       `)
-      .run(project.id);
+      .run(project.id, ownerUserId);
     const scope = buildThreadListEnrichmentScope(db, {
       threadIds: ["scope-thread-plan-id"],
       archived: false,
@@ -183,14 +191,21 @@ describe("thread list enrichment scopes", () => {
         path: "/tmp/scope-page",
       },
     });
+    const ownerUserId = getOwnerUserId(db);
     const insertThread = db.$client.prepare(`
       INSERT INTO threads (
-        id, project_id, provider_id, status, visibility, latest_attention_at,
-        created_at, updated_at
-      ) VALUES (?, ?, 'codex', 'idle', 'visible', 1, ?, ?)
+        id, project_id, provider_id, status, visibility, created_by_user_id,
+        latest_attention_at, created_at, updated_at
+      ) VALUES (?, ?, 'codex', 'idle', 'visible', ?, 1, ?, ?)
     `);
     for (let index = 0; index < 30; index += 1) {
-      insertThread.run(`thread-page-${index}`, project.id, index, index);
+      insertThread.run(
+        `thread-page-${index}`,
+        project.id,
+        ownerUserId,
+        index,
+        index,
+      );
     }
     const options = { includeHidden: true, limit: 7, offset: 5 };
     const pageIds = listThreadsWithPendingInteractionState(db, options).map(

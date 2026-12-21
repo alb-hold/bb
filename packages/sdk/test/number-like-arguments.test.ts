@@ -175,9 +175,16 @@ function createRecordingSdk() {
   const fetch = vi.fn<FetchImplementation>(async (input) => {
     const url = new URL(String(input));
     urls.push(url);
-    return url.pathname.endsWith("/events/wait")
-      ? new Response(null, { status: 204 })
-      : Response.json({});
+    if (url.pathname.endsWith("/events/wait")) {
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith("/events")) {
+      return Response.json([]);
+    }
+    if (url.pathname.endsWith("/threads/search")) {
+      return Response.json({ active: { results: [] }, archived: { results: [] } });
+    }
+    return Response.json({});
   });
   const sdk = createBbSdk({
     transport: createHttpTransport({

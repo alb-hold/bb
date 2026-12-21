@@ -10,13 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate as migrateHistorical } from "drizzle-orm/better-sqlite3/migrator";
-import {
-  createConnection,
-  migrate,
-  upsertHost,
-  createProject,
-  noopNotifier,
-} from "../src/index.js";
+import { createConnection, migrate } from "../src/index.js";
 import { ensureNativeTerminalThreadsTable } from "../src/fork-native-terminal-threads.js";
 
 function nativeRows(db: ReturnType<typeof createConnection>) {
@@ -70,15 +64,12 @@ describe("native clean exit schema", () => {
       db.$client.pragma("foreign_keys = OFF");
       migrateHistorical(db, { migrationsFolder: directory });
       db.$client.pragma("foreign_keys = ON");
-      const host = upsertHost(db, noopNotifier, { name: "migration-host" });
-      const { project } = createProject(db, noopNotifier, {
-        name: "migration-project",
-        source: {
-          type: "local_path",
-          hostId: host.id,
-          path: "/tmp/native-migration",
-        },
-      });
+      const project = { id: "proj_native_exit_migration" };
+      db.$client
+        .prepare(
+          "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'migration-project', 0, 0)",
+        )
+        .run(project.id);
       const thread = { id: "thr_native_exit_migration" };
       db.$client
         .prepare(

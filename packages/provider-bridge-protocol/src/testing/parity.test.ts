@@ -124,8 +124,8 @@ it.each(["valid", "rejected"])(
           "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');",
           "      tailTimer = setTimeout(() => {",
           "        process.stdout.write(delta(tail) + '\\n');",
-          "        tailTimer = setTimeout(() => process.stdout.write(delta(extra) + '\\n'), 40);",
-          "      }, 100);",
+          "        tailTimer = setTimeout(() => process.stdout.write(delta(extra) + '\\n'), 20);",
+          "      }, 260);",
           "    }",
           "  }",
           "});",
@@ -160,7 +160,7 @@ it.each(["valid", "rejected"])(
           },
         }),
         planFromCurrentLane: true,
-        settleMs: 60,
+        settleMs: 180,
         timeoutMs: 1_000,
       });
 

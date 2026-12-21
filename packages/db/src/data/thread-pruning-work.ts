@@ -46,14 +46,25 @@ export function markThreadPruningPolicyWork(
   }
 }
 
+const EVERY_THREAD_PRUNING_POLICY: Record<ThreadPruningPolicy, true> = {
+  "rate-limits": true,
+  usage: true,
+  "turn-diffs": true,
+  "resolved-items": true,
+  "provider-env-values": true,
+};
+
 export function markEveryThreadPruningPolicyWork(
   db: DbQueryConnection,
   threadIds: Iterable<string>,
 ): void {
+  const policies = Object.keys(EVERY_THREAD_PRUNING_POLICY);
   for (const threadId of new Set(threadIds)) {
     db.run(sql`INSERT INTO thread_pruning_work (policy, thread_id)
-      VALUES ('rate-limits', ${threadId}), ('usage', ${threadId}),
-        ('turn-diffs', ${threadId}), ('resolved-items', ${threadId})
+      VALUES ${sql.join(
+        policies.map((policy) => sql`(${policy}, ${threadId})`),
+        sql`, `,
+      )}
       ON CONFLICT (policy, thread_id) DO UPDATE SET revision = revision + 1`);
   }
 }

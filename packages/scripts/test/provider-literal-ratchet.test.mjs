@@ -61,10 +61,8 @@ describe("scanTree (pure)", () => {
     const tracked = "packages/core/.managed-json-cli-source/entry.mjs";
     const untracked = "packages/core/new.mjs";
     write(tracked, 'const ids = ["codex", "claude-code"];\n');
-    write(untracked, 'const id = "pi";\n');
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    execFileSync("git", ["add", tracked], { cwd: dir });
-    write(
+    writeUntracked(untracked, 'const id = "pi";\n');
+    writeUntracked(
       "packages/core/.managed-json-cli-TEST/entry.mjs",
       'const id = "codex";\n',
     );
@@ -263,9 +261,10 @@ describe("ratchet CLI refusal paths (fixture root)", () => {
       "scripts/provider-literal-baseline.json",
       baseline({ "packages/core/a.ts": 1 }, { "packages/core/a.ts": entry(1) }),
     );
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    execFileSync("git", ["add", "."], { cwd: dir });
-    write("plugins/.bundled-stage-x/runtime.ts", 'const id = "claude-code";\n');
+    writeUntracked(
+      "plugins/.bundled-stage-x/runtime.ts",
+      'const id = "claude-code";\n',
+    );
     expect(
       execFileSync("git", ["check-ignore", "plugins/.bundled-stage-x/runtime.ts"], {
         cwd: dir,

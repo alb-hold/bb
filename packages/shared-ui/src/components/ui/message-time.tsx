@@ -1,6 +1,6 @@
 import type { ExperimentalMessageMetadataProps } from "@get-bb/plugin-sdk";
 import { useState } from "react";
-import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
+import { usePointerCoarse } from "./hooks/use-pointer-coarse";
 
 export function InlineMessageTime({
   message,

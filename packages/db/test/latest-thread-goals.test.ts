@@ -4,18 +4,20 @@ import {
   listLatestThreadStateEventRowsByScope,
   listPendingGoalBackfills,
 } from "../src/data/events.js";
+import { getOwnerUserId } from "../src/index.js";
 import { createMigratedConnection } from "../src/testing.js";
 
 it("keeps the scoped goal lookup current through out-of-order writes, edits and pruning", () => {
   const db = createMigratedConnection();
   try {
+    const ownerUserId = getOwnerUserId(db);
     const threadId = "thr_goal_projection";
     const other = "thr_goal_move";
     const seed = db.$client.prepare(
-      "INSERT INTO threads (id, project_id, provider_id, status, created_at, updated_at, latest_attention_at) VALUES (?, 'proj_personal', 'codex', 'idle', 1, 1, 1)",
+      "INSERT INTO threads (id, project_id, provider_id, status, created_by_user_id, created_at, updated_at, latest_attention_at) VALUES (?, 'proj_personal', 'codex', 'idle', ?, 1, 1, 1)",
     );
-    seed.run(threadId);
-    seed.run(other);
+    seed.run(threadId, ownerUserId);
+    seed.run(other, ownerUserId);
     const insert = db.$client.prepare(
       "INSERT INTO events (id, thread_id, sequence, type, data, scope_kind, created_at) VALUES (?, ?, ?, ?, ?, 'thread', 1)",
     );
@@ -81,12 +83,13 @@ it("matches historical goal selection for pending and resolved threads throughou
     const events = db.$client.prepare(
       "INSERT INTO events (id, thread_id, sequence, type, data, scope_kind, created_at) VALUES (?, ?, ?, 'thread/extensionState/updated', ?, 'thread', 1)",
     );
+    const ownerUserId = getOwnerUserId(db);
     for (const id of ids) {
       db.$client
         .prepare(
-          "INSERT INTO threads (id, project_id, provider_id, status, created_at, updated_at, latest_attention_at) VALUES (?, 'proj_personal', 'codex', 'idle', 1, 1, 1)",
+          "INSERT INTO threads (id, project_id, provider_id, status, created_by_user_id, created_at, updated_at, latest_attention_at) VALUES (?, 'proj_personal', 'codex', 'idle', ?, 1, 1, 1)",
         )
-        .run(id);
+        .run(id, ownerUserId);
       if (id !== "without-goal")
         events.run(id + "-goal", id, 3, '{"kind":"provider-codex/goal"}');
       events.run(id + "-other", id, 4, '{"kind":"other"}');

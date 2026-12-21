@@ -74,7 +74,7 @@ export function settleAfterSharedResizeWrites(settle: () => void): void {
 }
 
 function getSharedResizeObserver(): ResizeObserver {
-  sharedResizeObserver ??= new ResizeObserver((entries) => {
+  sharedResizeObserver ??= new ResizeObserver((entries = []) => {
     dispatchPhased(collectDispatches(entries));
   });
   return sharedResizeObserver;
