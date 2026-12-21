@@ -636,3 +636,54 @@ export function listSpendBackfillThreads(
         ORDER BY usage.thread_id`,
   );
 }
+
+const TURN_SPEND_REPAIR_TABLE = "fork_thread_turn_spend_repair";
+const THREAD_SPEND_REPAIR_TABLE = "fork_thread_spend_rollup_repair";
+
+export function listRepairedThreadTurnSpendIds(
+  db: DbConnection,
+  threadId: string,
+): string[] {
+  return db.$client
+    .prepare<[string], { turnId: string }>(
+      `SELECT turn_id AS turnId FROM ${TURN_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
+    )
+    .all(threadId)
+    .map((row) => row.turnId);
+}
+
+export function hasThreadSpendRollupRepair(
+  db: DbConnection,
+  threadId: string,
+): boolean {
+  return (
+    db.$client
+      .prepare<[string], { threadId: string }>(
+        `SELECT thread_id AS threadId FROM ${THREAD_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
+      )
+      .get(threadId) !== undefined
+  );
+}
+
+export function recordRepairedThreadTurnSpendIds(
+  db: DbConnection,
+  args: { threadId: string; turnIds: Iterable<string>; repairedAt: number },
+): void {
+  const statement = db.$client.prepare<[string, string, number]>(
+    `INSERT OR IGNORE INTO ${TURN_SPEND_REPAIR_TABLE} (thread_id, turn_id, repaired_at) VALUES (?, ?, ?)`,
+  );
+  for (const turnId of args.turnIds) {
+    statement.run(args.threadId, turnId, args.repairedAt);
+  }
+}
+
+export function recordThreadSpendRollupRepair(
+  db: DbConnection,
+  args: { threadId: string; repairedAt: number },
+): void {
+  db.$client
+    .prepare<[string, number]>(
+      `INSERT OR IGNORE INTO ${THREAD_SPEND_REPAIR_TABLE} (thread_id, repaired_at) VALUES (?, ?)`,
+    )
+    .run(args.threadId, args.repairedAt);
+}

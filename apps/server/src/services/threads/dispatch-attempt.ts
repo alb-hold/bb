@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import {
   requestQueuedMachineReadiness,
   requestQueuedMessageDispatch,
@@ -9,7 +8,6 @@ import {
 } from "../machines/lifecycle.js";
 import {
   deleteClaimedQueuedThreadMessageBatchInTransaction,
-  environments,
   getThreadStartupContext,
   getEnvironment,
   getAppSettings,
@@ -19,6 +17,7 @@ import {
   getThread,
   getThreadSpawner,
   isQueuedMessageAutoSendPaused,
+  listEnvironmentHostIdsByIds,
   listRunningThreads,
   type ClaimedQueuedThreadMessageRow,
   type RunningThreadRow,
@@ -227,12 +226,9 @@ export function listIntendedThreadHosts(
       hosts.set(thread.id, intent.machine.hostId);
   }
   if (reused.size === 0) return hosts;
-  const ids = JSON.stringify([...new Set(reused.values())]);
-  const rows = deps.db
-    .select({ id: environments.id, hostId: environments.hostId })
-    .from(environments)
-    .where(sql`${environments.id} IN (SELECT value FROM json_each(${ids}))`)
-    .all();
+  const rows = listEnvironmentHostIdsByIds(deps.db, [
+    ...new Set(reused.values()),
+  ]);
   const byEnvironment = new Map(rows.map((row) => [row.id, row.hostId]));
   for (const [threadId, environmentId] of reused) {
     const hostId = byEnvironment.get(environmentId);

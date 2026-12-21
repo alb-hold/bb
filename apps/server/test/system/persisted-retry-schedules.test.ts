@@ -5,6 +5,7 @@ import {
   environments,
   getEnvironment,
   getHost,
+  getQueuedMessageDispatchRetry,
   getQueuedThreadMessage,
   hosts,
   listSweepItemFailures,
@@ -82,6 +83,11 @@ const PERSISTED_RETRY_SCHEDULES: Record<string, PersistedRetrySchedule> = {
     attemptColumn: "failure_count",
     exhausted: { kind: "stops" },
     arrange: arrangeQueuedMessage,
+  },
+  "fork_queued_message_dispatch_retries.next_attempt_at": {
+    attemptColumn: "attempt",
+    exhausted: { kind: "stops" },
+    arrange: arrangeForkQueuedMessageDispatchRetry,
   },
 };
 
@@ -342,6 +348,84 @@ async function arrangeQueuedMessage(
     operationCalls: () => calls,
     runOwner: (now) =>
       runQueuedMessageDispatch(harness.deps, { kind: "failed-retry", now }),
+    needsRecoveryShown: async () =>
+      toThreadQueuedMessage(row()).state === "failed_exhausted",
+  };
+}
+
+async function arrangeForkQueuedMessageDispatchRetry(
+  harness: TestAppHarness,
+): Promise<RetryScenario> {
+  const { host } = seedHostSession(harness.deps, {
+    name: "Retry guard fork queue",
+  });
+  const { project } = seedProjectWithSource(harness.deps, {
+    hostId: host.id,
+    path: "/tmp/retry-guard-fork-queue",
+  });
+  const environment = seedEnvironment(harness.deps, {
+    hostId: host.id,
+    projectId: project.id,
+    path: "/tmp/retry-guard-fork-queue",
+  });
+  const thread = seedThread(harness.deps, {
+    projectId: project.id,
+    environmentId: environment.id,
+  });
+  const queued = seedQueuedMessage(harness.deps, {
+    threadId: thread.id,
+    content: textInput("Send me with transient failure"),
+    waitingOn: { kind: "thread-busy" },
+  });
+  let calls = 0;
+  const registry: {
+    [K in PluginHookName]: PluginHookRegistration<K>[];
+  } = {
+    "experimental_thread.configure": [],
+    "experimental_thread.route": [],
+    "thread.delete_finalize": [],
+    "message.dispatch": [
+      {
+        pluginId: "retry-guard-fork",
+        handler: () => {
+          calls += 1;
+          throw new Error("transient dispatch failure");
+        },
+      },
+    ],
+  };
+  setPluginHookProvider({
+    listHooks: (hook) => registry[hook],
+    invokeHook: async (_pluginId, _label, run) => ({
+      ok: true,
+      value: await run(),
+    }),
+    decisionTimeoutMs: 10_000,
+    isLoadingPlugins: () => false,
+  });
+  const row = () => {
+    const current = getQueuedThreadMessage(harness.db, queued.id);
+    if (current === null) throw new Error("queued message vanished");
+    return current;
+  };
+  const retry = () => getQueuedMessageDispatchRetry(harness.db, queued.id);
+  await runQueuedMessageDispatch(harness.deps, {
+    kind: "thread-ready",
+    threadId: thread.id,
+  });
+  let lastPersistedAttempt = retry()?.attempt ?? 0;
+  return {
+    schedule: () => retry()?.nextAttemptAt ?? null,
+    attempts: () =>
+      retry()?.attempt ?? lastPersistedAttempt + row().failureCount,
+    operationCalls: () => calls,
+    runOwner: async (now) => {
+      await runQueuedMessageDispatch(harness.deps, { kind: "retry-due", now });
+      lastPersistedAttempt = Math.max(
+        lastPersistedAttempt,
+        retry()?.attempt ?? 0,
+      );
+    },
     needsRecoveryShown: async () =>
       toThreadQueuedMessage(row()).state === "failed_exhausted",
   };

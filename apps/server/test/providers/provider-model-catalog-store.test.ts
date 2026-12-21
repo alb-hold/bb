@@ -1055,7 +1055,7 @@ describe("provider model catalog store", () => {
   it("validates a model switch on a pooled Antigravity thread with the pool's catalog env when the host has no Google sign-in", async () => {
     await withTestHarness(async (harness) => {
       const providerId = "acp-antigravity-acp";
-      const base = requireRegistration(harness, "acp-cursor");
+      const base = requireRegistration(harness, "acp-antigravity");
       harness.deps.providerRegistry.register({
         ...base,
         info: { ...base.info, id: providerId },

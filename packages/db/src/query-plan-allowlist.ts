@@ -37,6 +37,10 @@ export const QUERY_PLAN_ALLOWLIST: readonly QueryPlanAllowlistEntry[] = [
     "Runs once per failed turn completion of an archived thread; provider/error rows are a handful per turn, and the turn/type/item index places item_id before sequence so it cannot satisfy ORDER BY sequence DESC without sorting",
   ),
   acceptedEventsIndex(
+    `${EVENTS}#getLatestStoredTurnProviderError`,
+    "Runs once per failed turn completion of an archived thread; provider/error rows are a handful per turn, and the turn/type/item index places item_id before sequence so it cannot satisfy ORDER BY sequence DESC without sorting",
+  ),
+  acceptedEventsIndex(
     `${EVENTS}#getLatestStoredTurnSystemOperationData`,
     "system/operation events are rare per thread",
   ),

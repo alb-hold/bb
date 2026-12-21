@@ -7,6 +7,7 @@ import type {
 } from "@bb/domain";
 import {
   prepareCachedQuery,
+  rootConnectionOf,
   type DbConnection,
   type DbQueryConnection,
 } from "../connection.js";
@@ -60,23 +61,35 @@ function ensurePerProviderTable(db: DbConnection): void {
   perProviderTableReady.add(db.$client);
 }
 
+const prepareGetPerProviderExecutionDefaults = (db: DbQueryConnection) => {
+  const root = rootConnectionOf(db);
+  if (root === undefined) {
+    throw new Error(
+      "Cached per-provider execution defaults need a root database connection",
+    );
+  }
+  ensurePerProviderTable(root);
+  return root.$client.prepare<[string, string], PerProviderRow>(
+    `
+      SELECT provider_id AS providerId, model,
+        reasoning_level AS reasoningLevel,
+        permission_mode AS permissionMode,
+        service_tier AS serviceTier
+      FROM ${PER_PROVIDER_TABLE}
+      WHERE project_id = ? AND provider_id = ?
+    `,
+  );
+};
+
 function getPerProviderExecutionDefaults(
   db: DbConnection,
   args: { projectId: string; providerId: string },
 ): ProjectExecutionDefaults | null {
   ensurePerProviderTable(db);
-  const row = db.$client
-    .prepare<[string, string], PerProviderRow>(
-      `
-        SELECT provider_id AS providerId, model,
-          reasoning_level AS reasoningLevel,
-          permission_mode AS permissionMode,
-          service_tier AS serviceTier
-        FROM ${PER_PROVIDER_TABLE}
-        WHERE project_id = ? AND provider_id = ?
-      `,
-    )
-    .get(args.projectId, args.providerId);
+  const row = prepareCachedQuery(
+    db,
+    prepareGetPerProviderExecutionDefaults,
+  ).get(args.projectId, args.providerId);
   return row === undefined ? null : { ...row };
 }
 

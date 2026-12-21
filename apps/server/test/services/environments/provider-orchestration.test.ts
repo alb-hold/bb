@@ -1634,7 +1634,7 @@ describe("core environment orchestration", () => {
           });
           await expect(
             sdk.environments.experimental_cleanup({ environmentId }),
-          ).resolves.toEqual({ ok: true, progress: "in-progress" });
+          ).resolves.toEqual({ ok: true, progress: "complete" });
           await expect
             .poll(
               () => getEnvironment(harness.db, environmentId)?.teardownStatus,
@@ -2054,14 +2054,17 @@ describe("core environment orchestration", () => {
       const unpublishedBaseMessage =
         `its base commit ${sha.trim()} is not reachable from any remote-tracking branch`;
       for (const flags of [[], ["--recover"]]) {
+        const expectedFailureCode = flags.includes("--recover")
+          ? "environment_teardown_failed"
+          : "teardown_failed";
         const { result, outcome } = await cleanupAttempt(flags);
         expect(result.code).toBe(1);
         expect(outcome.ok).toBe(false);
-        if (!logAttempts || outcome.error?.code === "teardown_failed") {
+        if (!logAttempts || outcome.error?.code === expectedFailureCode) {
           expect(outcome).toMatchObject({
             ok: false,
             error: {
-              code: "teardown_failed",
+              code: expectedFailureCode,
               message: expect.stringContaining(unpublishedBaseMessage),
             },
           });
@@ -2078,7 +2081,7 @@ describe("core environment orchestration", () => {
         const { result: success, outcome } = await cleanupAttempt(flags);
         if (!logAttempts || outcome.ok === true) {
           expect(success.code, success.stdout).toBe(0);
-          expect(outcome).toEqual({ ok: true });
+          expect(outcome).toEqual({ ok: true, progress: "complete" });
           sawSuccessfulCliResponse = true;
         } else {
           expect(success.code).toBe(1);

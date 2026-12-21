@@ -686,6 +686,7 @@ describe("reaping a native Claude terminal", () => {
       expect(countDaemonMessages(fixture, "terminal.input")).toBe(inputCount);
       expect(viewer.send).toHaveBeenCalledWith(
         expect.stringContaining("terminal_not_running"),
+        { compress: true },
       );
       viewer.send.mockClear();
     } finally {

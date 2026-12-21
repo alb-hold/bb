@@ -565,6 +565,9 @@ export function onDaemonSocketMessage(
     LEASE_RENEWAL_INTERVAL_MS,
   );
   if (acknowledged && !leaseRenewalDue) {
+    if (!args.acceptedAtArrival) {
+      deps.hub.recordDaemonActivity(args.sessionId);
+    }
     return;
   }
 

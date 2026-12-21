@@ -585,23 +585,34 @@ function dispatchThreadStorageDeletion(
   environment: StopEnvironment | null,
   args: { gate: ThreadStorageDeleteGate; now: number },
 ): void {
-  deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
-    threadIds: [thread.id],
-    reason: "thread-deleted",
-  });
-  abortPluginToolCallsForThreads([thread.id], "thread-deleted");
+  const interruptDeletedThreadWork = () => {
+    deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
+      threadIds: [thread.id],
+      reason: "thread-deleted",
+    });
+    abortPluginToolCallsForThreads([thread.id], "thread-deleted");
+  };
+  if (args.gate === "none") {
+    interruptDeletedThreadWork();
+  }
   const host =
     environment === null ? null : getHost(deps.db, environment.hostId);
   if (
     thread.environmentId === null ||
     (host !== null && host.destroyedAt !== null)
   ) {
+    if (args.gate !== "none") {
+      interruptDeletedThreadWork();
+    }
     forgetThreadStorageDelete(deps.db, thread.id);
     markThreadStorageDeleted(deps.db, { threadId: thread.id });
     finalizeStoppedThread(deps, { fence: false, threadId: thread.id });
     return;
   }
   if (environment === null) {
+    if (args.gate !== "none") {
+      interruptDeletedThreadWork();
+    }
     deps.logger.warn(
       { environmentId: thread.environmentId, threadId: thread.id },
       "Thread storage deletion environment is unavailable",
@@ -620,6 +631,9 @@ function dispatchThreadStorageDeletion(
     })
   ) {
     return;
+  }
+  if (args.gate !== "none") {
+    interruptDeletedThreadWork();
   }
   claimThreadStorageDelete(deps.db, thread.id);
   void (async () => {

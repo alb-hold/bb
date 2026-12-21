@@ -1325,6 +1325,7 @@ describe("public project skills route", () => {
       const stub = registerSkillRpc(harness, {
         hostId: host.id,
         sessionId: session.id,
+        installedProviders: ["acp-grok"],
         skillsByProvider: {
           "claude-code": [
             bbSkill,
@@ -1502,7 +1503,7 @@ describe("public project skills route", () => {
       const stub = registerSkillRpc(harness, {
         hostId: host.id,
         sessionId: session.id,
-        installedProviders: ["acp-opencode"],
+        installedProviders: ["acp-grok", "acp-opencode"],
         skillsByProvider: {
           "acp-grok": [readByProvider("acp-grok", agentsSkill), grokOnly],
           "acp-opencode": [readByProvider("acp-opencode", claudePluginSkill)],

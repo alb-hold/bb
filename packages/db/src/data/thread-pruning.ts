@@ -60,7 +60,7 @@ export const PRUNABLE_THREAD_EVENT_TYPES = [
   "item/reasoning/textDelta",
   "item/backgroundTask/progress",
 ] as const satisfies readonly ThreadEventType[];
-const LIVE_PRUNING_POLICIES = THREAD_PRUNING_POLICIES.filter(
+export const LIVE_PRUNING_POLICIES = THREAD_PRUNING_POLICIES.filter(
   (policy) => policy !== "provider-env-values",
 );
 const BATCH_SIZE = 500;

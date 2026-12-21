@@ -1,5 +1,10 @@
 import type { PromptInput, Thread } from "@bb/domain";
-import { listRecentWorkspaceFiles, type DbConnection } from "@bb/db";
+import {
+  listActiveWorkspaceNeighbours,
+  listRecentWorkspaceFiles,
+  type DbConnection,
+  type WorkspaceNeighbour,
+} from "@bb/db";
 
 const MAX_NEIGHBOURS = 16;
 const CACHE_TTL_MS = 500;
@@ -11,12 +16,6 @@ export const SHARED_WORKSPACE_ISOLATION_INSTRUCTION =
   "If you plan to change files inside the shared checkout, first create or choose a dedicated " +
   "worktree outside this path, call update_environment_directory with its absolute path, and " +
   "end this turn before editing.";
-
-interface WorkspaceNeighbour {
-  id: string;
-  title: string | null;
-  status: string;
-}
 
 interface WorkspaceAwarenessCacheEntry {
   expiresAt: number;
@@ -69,18 +68,12 @@ function readNeighbours(
   ) {
     return [];
   }
-  return db.$client
-    .prepare<[string, string, string], WorkspaceNeighbour>(
-      `SELECT t.id AS id, t.title AS title, t.status AS status
-       FROM threads t
-       INNER JOIN environments e ON e.id = t.environment_id
-       WHERE e.host_id = ? AND e.path = ? AND e.provider_owns_path = 0
-         AND t.id <> ? AND t.status IN ('starting', 'active')
-         AND t.archived_at IS NULL AND t.deleted_at IS NULL
-       ORDER BY t.updated_at DESC
-       LIMIT ${MAX_NEIGHBOURS}`,
-    )
-    .all(environment.hostId, environment.path, threadId);
+  return listActiveWorkspaceNeighbours(db, {
+    hostId: environment.hostId,
+    path: environment.path,
+    excludeThreadId: threadId,
+    limit: MAX_NEIGHBOURS,
+  });
 }
 
 function buildNote(

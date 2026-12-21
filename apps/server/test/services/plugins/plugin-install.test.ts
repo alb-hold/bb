@@ -245,6 +245,7 @@ describe("plugin install sources", () => {
             await writeFile(
               join(directory, `file-${index}.txt`),
               `group ${group} file ${index}\n`.repeat(index + 1),
+              { mode: 0o644 },
             );
           }
         }

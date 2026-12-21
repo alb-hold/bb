@@ -2030,11 +2030,36 @@ export function backfillThreadGoal(db: DbConnection, threadId: string): void {
   });
 }
 
+const prepareLatestThreadGoalEventRowsByIds = (db: DbQueryConnection) =>
+  db
+    .select(storedEventRowFields)
+    .from(latestThreadGoals)
+    .innerJoin(
+      events,
+      and(
+        eq(events.threadId, latestThreadGoals.threadId),
+        eq(
+          events.sequence,
+          sql`coalesce(${latestThreadGoals.sequence}, ${latestGoalSequence(latestThreadGoals.threadId)})`,
+        ),
+      ),
+    )
+    .where(
+      sql`${latestThreadGoals.threadId} IN (SELECT value FROM json_each(${placeholder("threadIds")}))`,
+    )
+    .prepare();
+
 export function listLatestThreadStateEventRowsByScope(
   db: DbQueryConnection,
   args: { scope: ThreadListEnrichmentScope; kind: string },
 ): StoredEventRow[] {
+  if (args.scope.kind === "ids" && args.scope.ids.length === 0) return [];
   if (args.kind === LEGACY_CODEX_GOAL_EXTENSION_KIND) {
+    if (args.scope.kind === "ids") {
+      return prepareCachedQuery(db, prepareLatestThreadGoalEventRowsByIds).all({
+        threadIds: JSON.stringify(args.scope.ids),
+      });
+    }
     return db.select(storedEventRowFields)
       .from(latestThreadGoals)
       .innerJoin(events, and(
@@ -2274,11 +2299,53 @@ export function listOpenTurnInputAcceptedRowsByThreadIds(
   );
 }
 
+const prepareOpenTurnInputAcceptedRowsByIds = (db: DbQueryConnection) => {
+  const acceptedType = "turn/input/accepted" satisfies ThreadEventType;
+  const completedType = "turn/completed" satisfies ThreadEventType;
+  const interruptedType = "system/thread/interrupted" satisfies ThreadEventType;
+  const completed = alias(events, "completed_turn_for_accepted_input");
+  return db
+    .select(storedEventRowFields)
+    .from(events)
+    .where(
+      and(
+        sql`${events.threadId} IN (SELECT value FROM json_each(${placeholder("threadIds")}))`,
+        eq(events.type, acceptedType),
+        isNotNull(events.turnId),
+        sql`${events.sequence} > COALESCE((
+          SELECT MAX(interrupted.sequence)
+          FROM events interrupted
+          WHERE interrupted.thread_id = ${events.threadId}
+            AND interrupted.type = ${interruptedType}
+        ), -1)`,
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(completed)
+            .where(
+              and(
+                eq(completed.threadId, events.threadId),
+                eq(completed.turnId, events.turnId),
+                eq(completed.type, completedType),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(events.threadId, events.sequence)
+    .prepare();
+};
+
 export function listOpenTurnInputAcceptedRowsByScope(
   db: DbQueryConnection,
   scope: ThreadListEnrichmentScope,
 ): StoredEventRow[] {
-  if (scope.kind === "ids" && scope.ids.length === 0) return [];
+  if (scope.kind === "ids") {
+    if (scope.ids.length === 0) return [];
+    return prepareCachedQuery(db, prepareOpenTurnInputAcceptedRowsByIds).all({
+      threadIds: JSON.stringify(scope.ids),
+    });
+  }
   const acceptedType = "turn/input/accepted" satisfies ThreadEventType;
   const completedType = "turn/completed" satisfies ThreadEventType;
   const interruptedType = "system/thread/interrupted" satisfies ThreadEventType;
@@ -3428,10 +3495,108 @@ function queryActiveBackgroundTaskCountsByPredicate(
   `);
 }
 
+const prepareActiveBackgroundTaskCountsByIds = (db: DbQueryConnection) => {
+  const root = rootConnectionOf(db);
+  if (root === undefined) {
+    throw new Error(
+      "Cached background task count lookup needs a root database connection",
+    );
+  }
+  const backgroundTaskItemKind =
+    "backgroundTask" satisfies ThreadEventItemType;
+  return root.$client.prepare<unknown[], ActiveBackgroundTaskCountRow>(`
+    WITH latest_background_task_state AS (
+      SELECT
+        "events"."thread_id" AS thread_id,
+        "events"."item_id" AS item_id,
+        MAX(
+          CASE
+            WHEN "events"."type" IN (?, ?) THEN "events"."sequence"
+            ELSE NULL
+          END
+        ) AS sequence,
+        MAX(
+          CASE
+            WHEN "events"."type" = ? THEN 1
+            ELSE 0
+          END
+        ) AS is_completed
+      FROM "events" INDEXED BY events_background_task_thread_type_item_sequence_idx
+      WHERE "events"."thread_id" IN (SELECT value FROM json_each(?))
+        AND "events"."item_kind" = '${backgroundTaskItemKind}'
+        AND "events"."type" IN (?, ?, ?)
+        AND "events"."item_id" IS NOT NULL
+      GROUP BY "events"."thread_id", "events"."item_id"
+    )
+    SELECT
+      active_event.thread_id AS threadId,
+      SUM(
+        CASE
+          WHEN json_extract(active_event.data, '$.item.taskType') = ?
+          THEN 1
+          ELSE 0
+        END
+      ) AS activeWorkflowCount,
+      SUM(
+        CASE
+          WHEN json_extract(active_event.data, '$.item.taskType') IN (?, ?)
+          THEN 1
+          ELSE 0
+        END
+      ) AS activeBackgroundAgentCount,
+      SUM(
+        CASE
+          WHEN json_extract(active_event.data, '$.item.taskType') IN (?, ?)
+          THEN 1
+          ELSE 0
+        END
+      ) AS activeBackgroundCommandCount
+    FROM latest_background_task_state latest
+    JOIN events active_event
+      ON active_event.thread_id = latest.thread_id
+      AND active_event.sequence = latest.sequence
+    WHERE latest.is_completed = 0
+      AND latest.sequence IS NOT NULL
+      AND json_extract(active_event.data, '$.item.status') = 'pending'
+      AND json_extract(active_event.data, '$.item.taskType') IN (?, ?, ?, ?, ?)
+      AND COALESCE(json_extract(active_event.data, '$.item.skipTranscript'), 0) = 0
+      AND COALESCE(json_extract(active_event.data, '$.item.foreground'), 0) = 0
+    GROUP BY active_event.thread_id
+    ORDER BY active_event.thread_id
+  `);
+};
+
 export function listActiveBackgroundTaskCountsByScope(
   db: DbQueryConnection,
   scope: ThreadListEnrichmentScope,
 ): ActiveBackgroundTaskCountRow[] {
+  if (scope.kind === "ids") {
+    if (scope.ids.length === 0) return [];
+    const startedType = "item/started" satisfies ThreadEventType;
+    const progressType =
+      "item/backgroundTask/progress" satisfies ThreadEventType;
+    const completedType =
+      "item/backgroundTask/completed" satisfies ThreadEventType;
+    return prepareCachedQuery(db, prepareActiveBackgroundTaskCountsByIds).all(
+      startedType,
+      progressType,
+      completedType,
+      JSON.stringify(scope.ids),
+      startedType,
+      progressType,
+      completedType,
+      LOCAL_WORKFLOW_TASK_TYPE,
+      LOCAL_AGENT_TASK_TYPE,
+      LOCAL_SUBAGENT_TASK_TYPE,
+      LOCAL_BASH_TASK_TYPE,
+      LOCAL_SCRIPT_TASK_TYPE,
+      LOCAL_WORKFLOW_TASK_TYPE,
+      LOCAL_AGENT_TASK_TYPE,
+      LOCAL_SUBAGENT_TASK_TYPE,
+      LOCAL_BASH_TASK_TYPE,
+      LOCAL_SCRIPT_TASK_TYPE,
+    );
+  }
   return queryActiveBackgroundTaskCountsByPredicate(
     db,
     threadListEnrichmentScopePredicate(events.threadId, scope),
@@ -7016,4 +7181,89 @@ export interface GetLatestThreadInterruptedReasonArgs {
 export interface HasStoredTerminalClientTurnRequestEventArgs {
   requestId: ClientTurnRequestId;
   threadId: string;
+}
+
+const prepareStoredTurnStartCreatedAt = (db: DbQueryConnection) =>
+  db
+    .select({ createdAt: sql<number>`${events.createdAt}` })
+    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, placeholder("threadId")),
+        eq(events.turnId, placeholder("turnId")),
+        eq(events.type, "turn/started"),
+      ),
+    )
+    .limit(1)
+    .prepare();
+
+export function getStoredTurnStartCreatedAt(
+  db: DbQueryConnection,
+  args: { threadId: string; turnId: string },
+): number | null {
+  return (
+    prepareCachedQuery(db, prepareStoredTurnStartCreatedAt).get({
+      threadId: args.threadId,
+      turnId: args.turnId,
+    })?.createdAt ?? null
+  );
+}
+
+const prepareLatestStoredTurnProviderError = (db: DbQueryConnection) =>
+  db
+    .select({
+      createdAt: sql<number>`${events.createdAt}`,
+      data: sql<string>`${events.data}`,
+    })
+    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, placeholder("threadId")),
+        eq(events.turnId, placeholder("turnId")),
+        eq(events.type, "provider/error"),
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .prepare();
+
+export function getLatestStoredTurnProviderError(
+  db: DbQueryConnection,
+  args: { threadId: string; turnId: string },
+): { createdAt: number; data: string } | null {
+  return (
+    prepareCachedQuery(db, prepareLatestStoredTurnProviderError).get({
+      threadId: args.threadId,
+      turnId: args.turnId,
+    }) ?? null
+  );
+}
+
+const prepareFirstNonEmptyAssistantReplyText = (db: DbQueryConnection) =>
+  db
+    .select({
+      text: sql<string | null>`json_extract(${events.data}, '$.item.text')`,
+    })
+    .from(sql`${events} INDEXED BY events_thread_type_item_kind_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, placeholder("threadId")),
+        eq(events.type, "item/completed"),
+        eq(events.itemKind, "agentMessage"),
+        sql`COALESCE(json_extract(${events.data}, '$.item.text'), '') <> ''`,
+      ),
+    )
+    .orderBy(events.sequence)
+    .limit(1)
+    .prepare();
+
+export function getFirstNonEmptyAssistantReplyText(
+  db: DbQueryConnection,
+  threadId: string,
+): string | null {
+  return (
+    prepareCachedQuery(db, prepareFirstNonEmptyAssistantReplyText).get({
+      threadId,
+    })?.text ?? null
+  );
 }

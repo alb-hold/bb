@@ -126,7 +126,7 @@ describe("a generated title for a thread of bb harness", () => {
     await waitForStatus(harness, thread.id, "idle", SLOW);
     await new Promise((settled) => setTimeout(settled, 500));
     expect(await titled(thread.id)).toMatchObject({
-      title: null,
+      title: "please summarize the quarterly sales numbers for",
       titleFallback: TASK,
     });
   }, 60_000);

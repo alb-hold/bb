@@ -2,7 +2,6 @@ import { finishThreadPage, parseThreadCursor } from "./list-pagination.js";
 import { nativeThreadExitRuntime } from "../../services/threads/thread-runtime-display.js";
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
-import { and, eq, ne } from "drizzle-orm";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
 import { readSidebarThreadPage } from "../../services/threads/sidebar-thread-page.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
@@ -30,7 +29,7 @@ import {
   markThreadDeleted,
   listThreadDeletionTree,
   listPluginThreadMetadata,
-  queuedThreadMessages,
+  listConflictingQueuedMessageIdsForChildModel,
   listThreadAncestors,
   listThreadDescendants,
   searchThreadsWithPendingInteractionState,
@@ -947,25 +946,12 @@ export function registerThreadBaseRoutes(
             );
           }
           if (afterPolicy !== null && afterPolicy !== beforePolicy) {
-            const conflictingQueuedRows = tx
-              .select({
-                id: queuedThreadMessages.id,
-                model: queuedThreadMessages.model,
-              })
-              .from(queuedThreadMessages)
-              .where(
-                and(
-                  eq(queuedThreadMessages.threadId, current.id),
-                  ne(queuedThreadMessages.model, afterPolicy),
-                  existing.modelOverride === null
-                    ? undefined
-                    : ne(queuedThreadMessages.model, existing.modelOverride),
-                ),
-              )
-              .all();
-            const conflictingQueuedMessageIds = conflictingQueuedRows.map(
-              (row) => row.id,
-            );
+            const conflictingQueuedMessageIds =
+              listConflictingQueuedMessageIdsForChildModel(tx, {
+                threadId: current.id,
+                policyModel: afterPolicy,
+                exemptModel: existing.modelOverride,
+              });
             if (conflictingQueuedMessageIds.length > 0) {
               throw new ApiError(
                 400,

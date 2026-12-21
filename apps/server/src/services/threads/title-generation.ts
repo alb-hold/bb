@@ -1,7 +1,6 @@
 import { renderTemplate } from "@bb/templates";
-import { and, eq, sql } from "drizzle-orm";
-import { events } from "@bb/db";
 import {
+  getFirstNonEmptyAssistantReplyText,
   getThread,
   listStoredTaskTurnRequestEvents,
   updateThread,
@@ -406,22 +405,10 @@ function isPrefixOfFirstAssistantReply(
   threadId: string,
   title: string,
 ): boolean {
-  const firstAssistantReply = deps.db
-    .select({
-      text: sql<string | null>`json_extract(${events.data}, '$.item.text')`,
-    })
-    .from(events)
-    .where(
-      and(
-        eq(events.threadId, threadId),
-        eq(events.type, "item/completed"),
-        eq(events.itemKind, "agentMessage"),
-        sql`COALESCE(json_extract(${events.data}, '$.item.text'), '') <> ''`,
-      ),
-    )
-    .orderBy(events.sequence)
-    .limit(1)
-    .get()?.text;
+  const firstAssistantReply = getFirstNonEmptyAssistantReplyText(
+    deps.db,
+    threadId,
+  );
   return typeof firstAssistantReply === "string"
     ? firstAssistantReply.startsWith(title)
     : false;

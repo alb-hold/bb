@@ -83,6 +83,10 @@ export {
   getSpendThreadLatestSequence,
   hasThreadRewind,
   hasStoredTokenUsageEvents,
+  hasThreadSpendRollupRepair,
+  listRepairedThreadTurnSpendIds,
+  recordRepairedThreadTurnSpendIds,
+  recordThreadSpendRollupRepair,
   SPEND_PRUNE_SAFE_SEQUENCE,
   listSpendBackfillThreads,
   listSpendRollupRows,
@@ -166,10 +170,12 @@ export {
 } from "./fork-workspace-write-claims.js";
 export type { WorkspaceWriteClaim } from "./fork-workspace-write-claims.js";
 export {
+  listActiveWorkspaceNeighbours,
   listRecentWorkspaceFiles,
   recordWorkspaceFileChanges,
   type RecentWorkspaceFile,
   type WorkspaceCollisionNotice,
+  type WorkspaceNeighbour,
 } from "./fork-workspace-collisions.js";
 export {
   addWritingUsage,

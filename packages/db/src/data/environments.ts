@@ -1107,3 +1107,22 @@ export function adoptHeldEnvironment(db: DbConnection, provisioning: Environment
 export function releaseEnvironmentHolds(db: EnvironmentWriteConnection, holder: EnvironmentHolder): string[] {
   return db.update(environments).set({ heldBy: null, updatedAt: Date.now() }).where(and(eq(environments.heldBy, holder), isNull(environments.ownerThreadId))).returning({ id: environments.id }).all().map((row) => row.id);
 }
+
+const prepareListEnvironmentHostIdsByIds = (db: DbQueryConnection) =>
+  db
+    .select({ id: environments.id, hostId: environments.hostId })
+    .from(environments)
+    .where(
+      sql`${environments.id} IN (SELECT value FROM json_each(${placeholder("environmentIds")}))`,
+    )
+    .prepare();
+
+export function listEnvironmentHostIdsByIds(
+  db: DbQueryConnection,
+  environmentIds: readonly string[],
+): Array<{ id: string; hostId: string }> {
+  if (environmentIds.length === 0) return [];
+  return prepareCachedQuery(db, prepareListEnvironmentHostIdsByIds).all({
+    environmentIds: JSON.stringify(environmentIds),
+  });
+}

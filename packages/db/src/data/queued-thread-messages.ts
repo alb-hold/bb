@@ -2209,10 +2209,38 @@ export function listQueuedThreadMessageCountsByThreadIds(
   });
 }
 
+const prepareQueuedThreadMessageCountsByIds = (db: DbQueryConnection) =>
+  db
+    .select({
+      threadId: queuedThreadMessages.threadId,
+      queuedMessageCount: count(queuedThreadMessages.id),
+      userQueuedMessageCount: count(
+        sql`CASE WHEN ${and(isNull(queuedThreadMessages.systemNotice), or(isNull(queuedThreadMessages.requestedByInitiator), ne(queuedThreadMessages.requestedByInitiator, "system")))} THEN 1 END`,
+      ),
+      failedQueuedMessageCount: count(
+        sql`CASE WHEN ${inArray(queuedThreadMessages.state, [...QUEUED_MESSAGE_FAILED_STATES])} THEN 1 END`,
+      ),
+    })
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        sql`${queuedThreadMessages.threadId} IN (SELECT value FROM json_each(${placeholder("threadIds")}))`,
+        liveQueuedThreadMessage(),
+      ),
+    )
+    .groupBy(queuedThreadMessages.threadId)
+    .prepare();
+
 export function listQueuedThreadMessageCountsByScope(
   db: DbQueryConnection,
   scope: ThreadListEnrichmentScope,
 ): QueuedThreadMessageCounts[] {
+  if (scope.kind === "ids") {
+    if (scope.ids.length === 0) return [];
+    return prepareCachedQuery(db, prepareQueuedThreadMessageCountsByIds).all({
+      threadIds: JSON.stringify(scope.ids),
+    });
+  }
   return db
     .select({
       threadId: queuedThreadMessages.threadId,
@@ -2231,6 +2259,30 @@ export function listQueuedThreadMessageCountsByScope(
     )
     .groupBy(queuedThreadMessages.threadId)
     .all();
+}
+
+export function listConflictingQueuedMessageIdsForChildModel(
+  db: DbQueryConnection,
+  args: {
+    threadId: string;
+    policyModel: string;
+    exemptModel: string | null;
+  },
+): string[] {
+  return db
+    .select({ id: queuedThreadMessages.id })
+    .from(queuedThreadMessages)
+    .where(
+      and(
+        eq(queuedThreadMessages.threadId, args.threadId),
+        ne(queuedThreadMessages.model, args.policyModel),
+        args.exemptModel === null
+          ? undefined
+          : ne(queuedThreadMessages.model, args.exemptModel),
+      ),
+    )
+    .all()
+    .map((row) => row.id);
 }
 
 function waitHolderFor(

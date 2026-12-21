@@ -1018,7 +1018,7 @@ export async function createThreadFromRequest(
           : decision.providerId;
       if (deps.providerRegistry.get(decision.providerId) === null) {
         rejection = "unknown provider";
-      } else {
+      } else if (!isServerPlacedProvider(deps, decision.providerId)) {
         try {
           requireBridgeLaunchForProviderId(deps, decision.providerId);
         } catch (error) {
@@ -1086,7 +1086,10 @@ export async function createThreadFromRequest(
         .join(", ")}.`,
     );
   }
-  if (requestInput.nativeTerminal !== true) {
+  if (
+    requestInput.nativeTerminal !== true &&
+    !isServerPlacedProvider(deps, providerId)
+  ) {
     requireBridgeLaunchForProviderId(deps, providerId);
   }
   const {

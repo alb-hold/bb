@@ -337,6 +337,7 @@ describe("plugin agent contributions reach thread runtime config", () => {
             value: "2:1",
             reason: "observed",
             source: { plugin: "env-slow" },
+            recordValue: false,
           },
         ],
       });
@@ -631,7 +632,7 @@ describe("plugin agent contributions reach thread runtime config", () => {
       thread,
     });
 
-    expect(command.contributedEnv).toEqual([
+    const expectedPluginEnv = [
       {
         name: "PLUGIN_CONTEXT",
         value: `${thread.id}:${project.id}:${host.id}`,
@@ -653,6 +654,9 @@ describe("plugin agent contributions reach thread runtime config", () => {
         source: { plugin: "env-second" },
         recordValue: true,
       },
+    ];
+    expect(command.contributedEnv).toEqual([
+      ...expectedPluginEnv,
       {
         name: "BB_THREAD_TOKEN",
         value: harness.deps.threadTokens.issue(thread.id),
@@ -670,7 +674,7 @@ describe("plugin agent contributions reach thread runtime config", () => {
         experimental_runtimeKind: "native",
       },
     });
-    expect(nativeEnv.entries).toEqual(command.contributedEnv);
+    expect(nativeEnv.entries).toEqual(expectedPluginEnv);
   });
 
   it("does not build a thread start command without a failing plugin's environment", async () => {

@@ -3625,7 +3625,10 @@ export class TerminalSessionLifecycle {
       return;
     }
 
-    if (!this.directOutputSockets.has(args.socket)) {
+    if (
+      !this.directOutputSockets.has(args.socket) &&
+      !this.directOutputSessionIds.has(current.daemonSessionId)
+    ) {
       this.outputFlow.subscribe(
         current.id,
         args.socket,
@@ -4949,7 +4952,9 @@ export class TerminalSessionLifecycle {
     ) {
       return;
     }
-    this.outputFlow.bindDaemonSession(args.terminalId, args.daemonSessionId);
+    if (!this.directOutputSessionIds.has(args.daemonSessionId)) {
+      this.outputFlow.bindDaemonSession(args.terminalId, args.daemonSessionId);
+    }
     const requestId = randomUUID();
     const pending: PendingTerminalRpcKey = {
       daemonSessionId: args.daemonSessionId,
@@ -5329,6 +5334,7 @@ export class TerminalSessionLifecycle {
       this.directOutputSessionIds.has(pending.daemonSessionId) !==
       this.directOutputSockets.has(pending.socket)
     ) {
+      this.outputFlow.removeClient(pending.terminalId, pending.socket);
       pending.socket.close(1013, "terminal-output-path-changed");
       return;
     }
@@ -5338,6 +5344,13 @@ export class TerminalSessionLifecycle {
       current.id,
       pending.socket,
     );
+    if (!this.directOutputSockets.has(pending.socket)) {
+      this.outputFlow.subscribe(
+        current.id,
+        pending.socket,
+        pending.daemonSessionId,
+      );
+    }
     this.setOutputFlowClientState(current.id, pending.socket, message.nextSeq);
     this.setForwardedNextSeq(
       current.id,

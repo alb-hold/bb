@@ -1,5 +1,10 @@
 import { sql } from "drizzle-orm";
-import type { DbConnection, DbQueryConnection } from "./connection.js";
+import {
+  prepareCachedQuery,
+  rootConnectionOf,
+  type DbConnection,
+  type DbQueryConnection,
+} from "./connection.js";
 
 export interface NativeTerminalThreadRecord {
   threadId: string;
@@ -232,20 +237,25 @@ export function createNativeTerminalThread(
   };
 }
 
+function prepareGetNativeTerminalThread(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<
+    [string],
+    RawNativeTerminalThreadRow<NativeTerminalThreadRecord>
+  >(
+    `SELECT ${SELECT_COLUMNS}
+     FROM fork_native_terminal_threads n
+     LEFT JOIN terminal_sessions t ON t.id = n.terminal_session_id
+     WHERE n.thread_id = ?`,
+  );
+}
+
 export function getNativeTerminalThread(
   db: DbConnection,
   threadId: string,
 ): NativeTerminalThreadRecord | null {
-  const row = db.$client
-    .prepare(
-      `SELECT ${SELECT_COLUMNS}
-       FROM fork_native_terminal_threads n
-       LEFT JOIN terminal_sessions t ON t.id = n.terminal_session_id
-       WHERE n.thread_id = ?`,
-    )
-    .get(threadId) as
-    | RawNativeTerminalThreadRow<NativeTerminalThreadRecord>
-    | undefined;
+  const row = prepareCachedQuery(db, prepareGetNativeTerminalThread).get(
+    threadId,
+  );
   return row === undefined ? null : mapTerminalCleanExit(row);
 }
 
@@ -275,14 +285,34 @@ export function deleteNativeTerminalThread(
     .run(threadId);
 }
 
+function prepareIsNativeTerminalThread(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<[string], { present: number }>(
+    `SELECT 1 AS present FROM fork_native_terminal_threads WHERE thread_id = ?`,
+  );
+}
+
 export function isNativeTerminalThread(
   db: DbQueryConnection,
   threadId: string,
 ): boolean {
+  const root = rootConnectionOf(db);
+  if (root !== undefined) {
+    return (
+      prepareCachedQuery(root, prepareIsNativeTerminalThread).get(threadId) !==
+      undefined
+    );
+  }
   return (
     db.get(
       sql`SELECT 1 AS present FROM fork_native_terminal_threads WHERE thread_id = ${threadId}`,
     ) !== undefined
+  );
+}
+
+function prepareListNativeTerminalThreadIds(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<[string], { threadId: string }>(
+    `SELECT thread_id AS threadId FROM fork_native_terminal_threads
+     WHERE thread_id IN (SELECT value FROM json_each(?))`,
   );
 }
 
@@ -291,13 +321,33 @@ export function listNativeTerminalThreadIds(
   threadIds: readonly string[],
 ): Set<string> {
   if (threadIds.length === 0) return new Set();
-  const rows = db.$client
-    .prepare(
-      `SELECT thread_id AS threadId FROM fork_native_terminal_threads
-       WHERE thread_id IN (SELECT value FROM json_each(?))`,
-    )
-    .all(JSON.stringify(threadIds)) as { threadId: string }[];
+  const rows = prepareCachedQuery(
+    db,
+    prepareListNativeTerminalThreadIds,
+  ).all(JSON.stringify(threadIds));
   return new Set(rows.map((row) => row.threadId));
+}
+
+function prepareListNativeTerminalThreadsByIds(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<[string], unknown>(
+    `SELECT n.thread_id AS threadId, n.provider_id AS providerId,
+       n.native_session_id AS nativeSessionId,
+       n.terminal_session_id AS terminalSessionId,
+       t.status AS terminalStatus,
+       t.created_at AS terminalCreatedAt,
+       t.last_user_input_at AS terminalLastUserInputAt,
+       ${CLEAN_EXIT_COLUMN},
+       ${AWAITING_SESSION_START_COLUMN},
+       n.lost_idle_terminal_session_id AS lostIdleTerminalSessionId,
+       n.last_evidence_at AS lastEvidenceAt,
+       n.last_evidence_kind AS lastEvidenceKind,
+       n.last_tool_call_at AS lastToolCallAt,
+       n.last_tool_call_session_id AS lastToolCallSessionId,
+       n.updated_at AS updatedAt
+     FROM fork_native_terminal_threads n
+     LEFT JOIN terminal_sessions t ON t.id = n.terminal_session_id
+     WHERE n.thread_id IN (SELECT value FROM json_each(?))`,
+  );
 }
 
 export function listNativeTerminalThreadsByIds(
@@ -340,29 +390,9 @@ export function listNativeTerminalThreadsByIds(
     | "nativeSessionId"
     | "updatedAt"
   >;
-  const rows = db.$client
-    .prepare(
-      `SELECT n.thread_id AS threadId, n.provider_id AS providerId,
-         n.native_session_id AS nativeSessionId,
-         n.terminal_session_id AS terminalSessionId,
-         t.status AS terminalStatus,
-         t.created_at AS terminalCreatedAt,
-         t.last_user_input_at AS terminalLastUserInputAt,
-         ${CLEAN_EXIT_COLUMN},
-         ${AWAITING_SESSION_START_COLUMN},
-         n.lost_idle_terminal_session_id AS lostIdleTerminalSessionId,
-         n.last_evidence_at AS lastEvidenceAt,
-         n.last_evidence_kind AS lastEvidenceKind,
-         n.last_tool_call_at AS lastToolCallAt,
-         n.last_tool_call_session_id AS lastToolCallSessionId,
-         n.updated_at AS updatedAt
-       FROM fork_native_terminal_threads n
-       LEFT JOIN terminal_sessions t ON t.id = n.terminal_session_id
-       WHERE n.thread_id IN (SELECT value FROM json_each(?))`,
-    )
-    .all(
-      JSON.stringify(threadIds),
-    ) as RawNativeTerminalThreadRow<ListedNativeTerminalThread>[];
+  const rows = prepareCachedQuery(db, prepareListNativeTerminalThreadsByIds).all(
+    JSON.stringify(threadIds),
+  ) as RawNativeTerminalThreadRow<ListedNativeTerminalThread>[];
   return rows.map(mapTerminalCleanExit);
 }
 

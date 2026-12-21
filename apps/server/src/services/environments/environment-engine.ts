@@ -1353,6 +1353,7 @@ async function removeEnvironment(
   const row = getEnvironment(deps.db, environmentId);
   if (
     row?.teardownStatus === "failed" &&
+    !getHost(deps.db, row.hostId)?.destroyedAt &&
     !environmentHasLiveThreads(deps.db, environmentId)
   ) {
     if (persistedRetryExhausted(TEARDOWN_RETRY_DELAYS_MS, row.teardownAttempt)) {
@@ -1621,7 +1622,10 @@ export async function cleanupEnvironment(
   )
     return false;
   if (row.teardownStatus === "removed") return true;
-  if (persistedRetryExhausted(TEARDOWN_RETRY_DELAYS_MS, row.teardownAttempt))
+  if (
+    persistedRetryExhausted(TEARDOWN_RETRY_DELAYS_MS, row.teardownAttempt) &&
+    !getHost(deps.db, row.hostId)?.destroyedAt
+  )
     throw environmentNeedsRecoveryError(environmentId);
   writeEnvironment(deps, environmentId, { retireAt: Date.now() });
   await sweepProviderEnvironment(deps, environmentId);

@@ -1132,21 +1132,20 @@ export class TerminalDataPlaneChild {
     const daemonSessionId =
       !attach.closed &&
       attach.attachedFrameSent &&
-      attach.outputAcks &&
       route !== undefined &&
       route.mode === "data-socket" &&
       this.daemonSockets.has(route.daemonSessionId)
         ? route.daemonSessionId
         : null;
-    const governs = daemonSessionId !== null;
-    if (governs === attach.flowClient) {
+    const subscribed = daemonSessionId !== null;
+    if (subscribed === attach.flowClient) {
       return;
     }
-    attach.flowClient = governs;
+    attach.flowClient = subscribed;
     if (daemonSessionId !== null) {
       this.flow.subscribe(attach.terminalId, attach, daemonSessionId);
       this.flow.setClientState(attach.terminalId, attach, {
-        acknowledgesOutput: true,
+        acknowledgesOutput: attach.outputAcks,
         nextSeq: Math.max(0, attach.nextSeq - attach.sequenceBase),
         visible: attach.visible,
       });

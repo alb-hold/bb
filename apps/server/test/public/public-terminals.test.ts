@@ -1505,7 +1505,7 @@ describe("public terminal routes", () => {
         sinceSeq: 0,
         terminalId: stored.id,
       });
-      const attachMessage = await waitForDaemonMessage(fixture.socket);
+      const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
       expect(attachMessage).toMatchObject({
         type: "terminal.attach",
         terminalId: stored.id,
@@ -1540,7 +1540,7 @@ describe("public terminal routes", () => {
         sinceSeq: 0,
         terminalId: stored.id,
       });
-      const second = await waitForDaemonMessage(fixture.socket, 1);
+      const second = await waitForDaemonMessage(fixture.socket, 2);
       if (second.type !== "terminal.attach")
         throw new Error("Missing second attach request");
       await service.handleDaemonTerminalMessage({
@@ -1717,7 +1717,7 @@ describe("public terminal routes", () => {
         dataBase64: Buffer.from("pwd\n").toString("base64"),
       },
     });
-    const inputMessage = await waitForDaemonMessage(fixture.socket, 2);
+    const inputMessage = await waitForDaemonMessage(fixture.socket, 3);
     expect(inputMessage).toMatchObject({
       type: "terminal.input",
       terminalId: stored.id,
@@ -1768,7 +1768,7 @@ describe("public terminal routes", () => {
       sinceSeq: 0,
       terminalId: stored.id,
     });
-    const attachMessage = await waitForDaemonMessage(fixture.socket);
+    const attachMessage = await waitForDaemonMessage(fixture.socket, 1);
     if (attachMessage.type !== "terminal.attach") {
       throw new Error(
         `Expected terminal.attach, received ${attachMessage.type}`,
@@ -5434,7 +5434,10 @@ describe("public terminal routes", () => {
         socket,
         sinceSeq: 0,
       });
-      const request = await waitForDaemonMessage(fixture.socket, before);
+      let request = await waitForDaemonMessage(fixture.socket, before);
+      if (request.type === "terminal.stream") {
+        request = await waitForDaemonMessage(fixture.socket, before + 1);
+      }
       if (request.type !== "terminal.attach") {
         throw new Error(`Expected terminal.attach, received ${request.type}`);
       }
@@ -5556,7 +5559,10 @@ describe("public terminal routes", () => {
         socket,
         sinceSeq: 0,
       });
-      const request = await waitForDaemonMessage(fixture.socket, before);
+      let request = await waitForDaemonMessage(fixture.socket, before);
+      if (request.type === "terminal.stream") {
+        request = await waitForDaemonMessage(fixture.socket, before + 1);
+      }
       if (request.type !== "terminal.attach") {
         throw new Error(`Expected terminal.attach, received ${request.type}`);
       }
@@ -6400,6 +6406,7 @@ describe("public terminal routes", () => {
     ack(first, 4);
     expect(flowMessages()).toEqual([
       { type: "terminal.stream", terminalId: stored.id, enabled: true },
+      { type: "terminal.ack", terminalId: stored.id, nextSeq: 2 },
       { type: "terminal.ack", terminalId: stored.id, nextSeq: 4 },
     ]);
 
@@ -6441,6 +6448,7 @@ describe("public terminal routes", () => {
     ack(second, 8);
     expect(flowMessages().slice(flowCountAfterDetach)).toEqual([
       { type: "terminal.stream", terminalId: stored.id, enabled: true },
+      { type: "terminal.ack", terminalId: stored.id, nextSeq: 6 },
       { type: "terminal.ack", terminalId: stored.id, nextSeq: 8 },
     ]);
 
