@@ -19,7 +19,6 @@ import {
   experimental_recordProviderChildIo,
 } from "@get-bb/plugin-sdk/provider-bridge";
 import type { ClaudePermissionMode } from "../interactive-contract.js";
-import type { SettingsCompatibleSandbox } from "./pinned-settings.js";
 import {
   isMissingClaudeCliMessage,
   missingClaudeCliGuidance,
@@ -28,6 +27,7 @@ import {
 import {
   applyPinnedSettings,
   type SettingsCompatibleOptions,
+  type SettingsCompatibleSandbox,
 } from "./pinned-settings.js";
 
 export interface SdkSessionOptions {

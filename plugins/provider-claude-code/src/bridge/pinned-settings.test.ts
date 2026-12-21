@@ -11,18 +11,14 @@ import {
 describe("applyPinnedSettings", () => {
   it("writes the workspace sandbox unchanged", () => {
     const sandbox = buildWorkspaceWriteSandbox({
-      cwd: "/workspace",
-      instructionMode: "append",
       permissionMode: "acceptEdits",
       permissionScope: "workspace",
-      serviceTier: "standard",
-      workflowsEnabled: false,
-      chromeEnabled: false,
-      disable1MContext: false,
-      artifactsEnabled: false,
       sandboxEnabled: true,
       additionalWorkspaceWriteRoots: [],
     });
+    expect(sandbox).toBeDefined();
+    expect(sandbox?.enabled).toBe(true);
+    expect(sandbox?.failIfUnavailable).toBe(false);
     const source = mkdtempSync(join(tmpdir(), "bb-settings-source-"));
     try {
       const pinned = applyPinnedSettings({
@@ -34,7 +30,8 @@ describe("applyPinnedSettings", () => {
       try {
         const settingsPath = pinned.options.settings;
         expect(typeof settingsPath).toBe("string");
-        if (typeof settingsPath !== "string") throw new Error("missing settings file");
+        if (typeof settingsPath !== "string")
+          throw new Error("missing settings file");
         expect(JSON.parse(readFileSync(settingsPath, "utf8")).sandbox).toEqual(
           sandbox,
         );

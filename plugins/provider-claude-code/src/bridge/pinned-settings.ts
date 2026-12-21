@@ -66,9 +66,7 @@ export function applyPinnedSettings(
     typeof options.settings === "object" ? options.settings : {};
   const contents: Settings = {
     ...base,
-    ...(sandbox
-      ? { sandbox: withDefaultFailIfUnavailable(sandbox) }
-      : {}),
+    ...(sandbox ? { sandbox: withDefaultFailIfUnavailable(sandbox) } : {}),
     apiKeyHelper: "",
     env: { ...base.env, ...pins },
   };
