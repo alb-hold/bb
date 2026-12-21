@@ -44,6 +44,7 @@ export const scriptedEchoBridgeModulePath = join(
 
 export interface ScriptedEchoLaunchScript {
   startDelayMs?: number;
+  startReleasePath?: string;
   turnStartResponseDelayMs?: number;
   turnStartErrorAfterMs?: number;
   steerResponseDelayMs?: number;

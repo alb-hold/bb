@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -411,11 +411,16 @@ describe("createAgentRuntime command contracts", () => {
   ])(
     "rejects $method while thread/start has not returned a providerThreadId",
     async ({ method, send }) => {
+      const releaseStartPath = join(tmpDir, "release-thread-start-response");
       const { record, runtime } = createContractRuntime({
-        launch: { scripted: { startDelayMs: 1_000 } },
+        launch: {
+          scripted: { startDelayMs: 1_000, startReleasePath: releaseStartPath },
+        },
       });
+      let start: Promise<unknown> | undefined;
+      let startFailure: unknown;
       try {
-        const start = runtime.startThread({
+        start = runtime.startThread({
           environmentId: "env-1",
           threadId: "t1",
           projectId: "p1",
@@ -429,10 +434,16 @@ describe("createAgentRuntime command contracts", () => {
           /No provider thread id available for t1/,
         );
         expect(record.last(method)).toBeUndefined();
-        await start;
       } finally {
+        writeFileSync(releaseStartPath, "release");
+        if (start !== undefined) {
+          await start.catch((error: unknown) => {
+            startFailure = error;
+          });
+        }
         await runtime.shutdown();
       }
+      expect(startFailure).toBeUndefined();
     },
   );
 

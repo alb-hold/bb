@@ -639,7 +639,9 @@ describe("createAgentRuntime process lifecycle", () => {
     await manager.ensureProvider(MANAGER_PROVIDER);
     const { child } = manager.requireProviderProcess(MANAGER_PROVIDER);
     await lifeline.waitForHolders(1);
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const exited = new Promise<void>((resolve) =>
+      child.once("exit", () => resolve()),
+    );
     writeFileSync(exitFile, "exit");
     await exited;
     expect(exitInfo).not.toHaveBeenCalled();
@@ -704,15 +706,22 @@ describe("createAgentRuntime process lifecycle", () => {
     const crashScript = join(tmpDir, "stale-descendant-output-provider.cjs");
     const startMarker = join(tmpDir, "stale-descendant-output.started");
     const startsLog = join(tmpDir, "stale-descendant-output.starts");
+    const writerReadyMarker = join(tmpDir, "stale-descendant-output.ready");
+    const releaseMarker = join(tmpDir, "stale-descendant-output.release");
     const writeMarker = join(tmpDir, "stale-descendant-output.wrote");
     const delayedWriter = `${lifeline.holdSource("delayed-writer")}
       const fs = require("node:fs");
+      const writerReadyMarker = ${JSON.stringify(writerReadyMarker)};
+      const releaseMarker = ${JSON.stringify(releaseMarker)};
       const writeMarker = ${JSON.stringify(writeMarker)};
       process.on("SIGTERM", () => {});
-      setTimeout(() => {
-        fs.writeFileSync(writeMarker, "wrote");
+      fs.writeFileSync(writerReadyMarker, "ready");
+      const releaseInterval = setInterval(() => {
+        if (!fs.existsSync(releaseMarker)) return;
+        clearInterval(releaseInterval);
         process.stdout.write("stale-from-old-provider\\n");
-      }, 1_200);
+        fs.writeFileSync(writeMarker, "wrote");
+      }, 10);
       setTimeout(() => process.exit(0), 5_000);`;
     writeCrashOnceScript({
       scriptPath: crashScript,
@@ -723,7 +732,14 @@ describe("createAgentRuntime process lifecycle", () => {
           stdio: ["ignore", "inherit", "inherit"],
         });
         writer.unref();
-        setTimeout(() => process.exit(42), 50);`,
+        const waitForWriterReady = () => {
+          if (require("node:fs").existsSync(${JSON.stringify(writerReadyMarker)})) {
+            process.exit(42);
+            return;
+          }
+          setTimeout(waitForWriterReady, 10);
+        };
+        waitForWriterReady();`,
     });
     const lines: Array<{ childPid: number | undefined; line: string }> = [];
     const exitInfo = vi.fn<NonNullable<AgentRuntimeOptions["onProcessExit"]>>();
@@ -747,12 +763,12 @@ describe("createAgentRuntime process lifecycle", () => {
         processKey: "fake",
         providerId: "fake",
       });
+      writeFileSync(releaseMarker, "release");
       await waitForRuntimeState({
         label: "old provider descendant attempted delayed output",
         timeoutMs: 5_000,
         predicate: () => existsSync(writeMarker),
       });
-      await new Promise((resolve) => setTimeout(resolve, 100));
 
       const replacementProvider = manager.requireProviderProcess({
         processKey: "fake",
@@ -766,6 +782,15 @@ describe("createAgentRuntime process lifecycle", () => {
         line: "stale-from-old-provider",
       });
     } finally {
+      if (exitInfo.mock.calls.length === 1) {
+        writeFileSync(releaseMarker, "release");
+        await waitForRuntimeState({
+          label:
+            "old provider descendant attempted delayed output during cleanup",
+          timeoutMs: 5_000,
+          predicate: () => existsSync(writeMarker),
+        });
+      }
       await manager.shutdown();
     }
   });

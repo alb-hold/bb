@@ -31,7 +31,7 @@ import {
   runBridgeRequest,
   type ProviderRecoveryHint,
 } from "@get-bb/plugin-sdk/provider-bridge";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 
 const scriptedMethodSchema = z.enum([
@@ -53,6 +53,7 @@ const scriptedMethodSchema = z.enum([
 export const scriptedEchoOptionsSchema = z
   .object({
     startDelayMs: z.number().int().nonnegative().optional(),
+    startReleasePath: z.string().min(1).optional(),
     turnStartResponseDelayMs: z.number().int().nonnegative().optional(),
     turnStartErrorAfterMs: z.number().int().nonnegative().optional(),
     steerResponseDelayMs: z.number().int().nonnegative().optional(),
@@ -1077,11 +1078,26 @@ function identityResult(session: Session): Record<string, unknown> {
 }
 
 function afterStartDelay(options: ScriptedEchoOptions, run: () => void): void {
+  const releasePath = options.startReleasePath;
+  const afterDelay = (): void => {
+    if (releasePath === undefined) {
+      run();
+      return;
+    }
+    const waitForRelease = (): void => {
+      if (existsSync(releasePath)) {
+        run();
+        return;
+      }
+      setTimeout(waitForRelease, 10);
+    };
+    waitForRelease();
+  };
   if (options.startDelayMs === undefined || options.startDelayMs === 0) {
-    run();
-    return;
+    afterDelay();
+  } else {
+    setTimeout(afterDelay, options.startDelayMs);
   }
-  setTimeout(run, options.startDelayMs);
 }
 
 type RequestHandler = (id: JsonRpcId, params: unknown) => void;
@@ -1400,7 +1416,10 @@ const handlers: Record<string, RequestHandler> = {
         },
       ]);
       io.sendResult(id, {});
-      if (settleForeground && session.activeTurn?.providerTurnId === providerTurnId) {
+      if (
+        settleForeground &&
+        session.activeTurn?.providerTurnId === providerTurnId
+      ) {
         clearActiveTurn(session);
         emitDeltas(session.threadId, [
           {
