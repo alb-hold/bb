@@ -24,7 +24,11 @@ import {
   missingClaudeCliGuidance,
   translateMissingClaudeCliError,
 } from "./missing-cli-error.js";
-import { applyPinnedSettings } from "./pinned-settings.js";
+import {
+  applyPinnedSettings,
+  type SettingsCompatibleOptions,
+  type SettingsCompatibleSandbox,
+} from "./pinned-settings.js";
 
 export interface SdkSessionOptions {
   cwd: string;
@@ -35,7 +39,7 @@ export interface SdkSessionOptions {
   sessionId?: string;
   permissionMode?: ClaudePermissionMode;
   allowBypassPermissions: boolean;
-  sandbox?: Options["sandbox"];
+  sandbox?: SettingsCompatibleSandbox;
   hooks?: Options["hooks"];
   mcpServers?: Record<string, McpServerConfig>;
   allowedTools?: string[];
@@ -390,7 +394,7 @@ export class SdkSession {
       });
     };
     const recordThreadId = this.options.recordThreadId;
-    const sdkOptions: Options = {
+    const sdkOptions: SettingsCompatibleOptions = {
       abortController: this.abortController,
       cwd: this.options.cwd,
       systemPrompt: this.options.systemPrompt,

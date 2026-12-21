@@ -14,6 +14,7 @@ import type {
   ClaudeSdkReasoningEffort,
   SdkSessionOptions,
 } from "./sdk-session.js";
+import type { SettingsCompatibleSandbox } from "./pinned-settings.js";
 
 export interface BuildSessionOptionsArgs {
   additionalWorkspaceWriteRoots?: readonly string[];
@@ -143,7 +144,7 @@ function isWorkspaceWriteSession(params: WorkspaceWriteSandboxArgs): boolean {
 
 export function buildWorkspaceWriteSandbox(
   params: WorkspaceWriteSandboxArgs,
-): Options["sandbox"] | undefined {
+): SettingsCompatibleSandbox | undefined {
   if (!params.sandboxEnabled || !isWorkspaceWriteSession(params)) {
     return undefined;
   }

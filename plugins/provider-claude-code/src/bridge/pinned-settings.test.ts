@@ -1,5 +1,48 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { selectPinnedSettingsEnv } from "./pinned-settings.js";
+import { buildWorkspaceWriteSandbox } from "./session-options.js";
+import {
+  applyPinnedSettings,
+  selectPinnedSettingsEnv,
+} from "./pinned-settings.js";
+
+describe("applyPinnedSettings", () => {
+  it("writes the workspace sandbox unchanged", () => {
+    const sandbox = buildWorkspaceWriteSandbox({
+      permissionMode: "acceptEdits",
+      permissionScope: "workspace",
+      sandboxEnabled: true,
+      additionalWorkspaceWriteRoots: [],
+    });
+    expect(sandbox).toBeDefined();
+    expect(sandbox?.enabled).toBe(true);
+    expect(sandbox?.failIfUnavailable).toBe(false);
+    const source = mkdtempSync(join(tmpdir(), "bb-settings-source-"));
+    try {
+      const pinned = applyPinnedSettings({
+        cwd: source,
+        systemPrompt: "test",
+        sandbox,
+        env: { BB_CLAUDE_SETTINGS_ENV_PIN: "PINNED", PINNED: "value" },
+      });
+      try {
+        const settingsPath = pinned.options.settings;
+        expect(typeof settingsPath).toBe("string");
+        if (typeof settingsPath !== "string")
+          throw new Error("missing settings file");
+        expect(JSON.parse(readFileSync(settingsPath, "utf8")).sandbox).toEqual(
+          sandbox,
+        );
+      } finally {
+        pinned.release();
+      }
+    } finally {
+      rmSync(source, { force: true, recursive: true });
+    }
+  });
+});
 
 describe("selectPinnedSettingsEnv", () => {
   it("copies the listed variables and blanks the ones the launch env lacks", () => {
