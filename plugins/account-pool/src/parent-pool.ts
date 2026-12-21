@@ -124,11 +124,17 @@ export class ParentAvailability {
     const loaded = await this.load();
     const now = this.options.now();
     const ttlMs = this.options.ttlMs ?? DEFAULT_AVAILABILITY_TTL_MS;
-    if (loaded !== null) {
-      this.lastGood = loaded;
+    if (loaded.kind === "ok") {
+      this.lastGood = loaded.value;
       this.failingSince = null;
-      this.cached = { value: loaded, expiresAt: now + ttlMs };
-      return loaded;
+      this.cached = { value: loaded.value, expiresAt: now + ttlMs };
+      return loaded.value;
+    }
+    if (loaded.kind === "rejected") {
+      this.lastGood = null;
+      this.failingSince = null;
+      this.cached = { value: UNAVAILABLE_POOL, expiresAt: now + ttlMs };
+      return UNAVAILABLE_POOL;
     }
     this.failingSince ??= now;
     if (now - this.failingSince >= LAST_GOOD_GRACE_MS) {
@@ -140,7 +146,11 @@ export class ParentAvailability {
     return value;
   }
 
-  private async load(): Promise<PoolAvailability | null> {
+  private async load(): Promise<
+    | { kind: "ok"; value: PoolAvailability }
+    | { kind: "rejected" }
+    | { kind: "transient" }
+  > {
     try {
       const response = await this.options.fetch(
         `${this.options.parent.baseUrl}${AVAILABILITY_PATH}`,
@@ -154,14 +164,20 @@ export class ParentAvailability {
         },
       );
       if (response.ok) {
-        return poolAvailabilitySchema.parse(await response.json());
+        return {
+          kind: "ok",
+          value: poolAvailabilitySchema.parse(await response.json()),
+        };
       }
       this.options.onError?.(
         new Error(`parent availability returned HTTP ${response.status}`),
       );
+      if (response.status === 401 || response.status === 403) {
+        return { kind: "rejected" };
+      }
     } catch (error) {
       this.options.onError?.(error);
     }
-    return null;
+    return { kind: "transient" };
   }
 }

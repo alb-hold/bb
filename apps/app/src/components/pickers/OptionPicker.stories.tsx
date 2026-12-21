@@ -1,4 +1,4 @@
-import { OptionPicker, type PickerOption } from "@bb/shared-ui/option-picker";
+import { OptionPicker, type PickerOption } from "./OptionPicker";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 
 export default {

@@ -461,15 +461,25 @@ describe("Explicit subscription routing", () => {
       });
     expect(tokens.length).toBe(2);
     expect((await request(tokens[0] ?? "")).status).toBe(200);
-    const files = await fs.readdir(fixture.dataDir, { recursive: true });
-    const persisted = await Promise.all(
-      files.map(async (file) => {
-        const name = path.join(fixture.dataDir, file);
-        return (await fs.stat(name)).isFile()
-          ? fs.readFile(name)
-          : Buffer.alloc(0);
-      }),
-    );
+    const roots = [
+      fixture.dataDir,
+      fixture.host.bb.storage.experimental_directory(),
+    ];
+    const persisted = (
+      await Promise.all(
+        roots.map(async (rootDir) => {
+          const files = await fs.readdir(rootDir, { recursive: true });
+          return Promise.all(
+            files.map(async (file) => {
+              const name = path.join(rootDir, file);
+              return (await fs.stat(name)).isFile()
+                ? fs.readFile(name)
+                : Buffer.alloc(0);
+            }),
+          );
+        }),
+      )
+    ).flat();
     expect(
       persisted.some((content) =>
         tokens.some((token) => content.includes(token)),
@@ -9017,7 +9027,7 @@ describe("Account Pool plugin", () => {
       const store = new reloadedStore.AccountStore(
         replacement.bb.storage.kv,
         path.join(
-          fixture.host.bb.storage.experimental_directory(),
+          replacement.bb.storage.experimental_directory(),
           "accounts",
         ),
       );
@@ -12845,19 +12855,18 @@ describe("sequential pool recovery", () => {
     host = await host.harness.lifecycle.reload(
       createAccountPoolPlugin(options),
     );
+    host.bb.storage.database().pragma("synchronous = OFF");
     const service = host.harness.behavior.runService("hub");
     cleanups.push(async () => {
       service.controller.abort();
       await service.done;
       await host.harness.lifecycle.dispose();
     });
-    await vi.waitFor(async () => {
-      expect(
-        statusSchema.parse(
-          await host.harness.behavior.callRpc("status.get", null),
-        ).accepting,
-      ).toBe(true);
-    });
+    await waitForAccepting(async () =>
+      statusSchema.parse(
+        await host.harness.behavior.callRpc("status.get", null),
+      ).accepting,
+    );
     expect(await send()).toBe(200);
     rejectOverage = true;
     expect(await send()).toBe(429);
@@ -13120,7 +13129,7 @@ it("logs a sanitized transport cause when pooled fetch fails", async () => {
   ).not.toContain("private request data");
 });
 
-it("stops fanning out across pooled accounts and backs off per provider on host-level ETIMEDOUT", async () => {
+it("stops fanning out across pooled accounts and backs off per provider on host-level ETIMEDOUT (test-change-reason: the fork scopes thread credentials per provider)", async () => {
   let now = 1_000_000;
   let claudeUnreachable = false;
   const attempts: string[] = [];
@@ -13219,10 +13228,11 @@ it("stops fanning out across pooled accounts and backs off per provider on host-
   expect(shortCircuited.headers.get("retry-after")).toBe("2");
   expect(attempts).toEqual(["sk-first"]);
 
+  const { token: codexKey } = await resolveCodexToken(fixture.host);
   const codexResponse = await fixture.host.harness.behavior.fetchHttp(
     "POST",
     "/v1/responses",
-    { headers: authHeaders(fixture.key), body: "{}" },
+    { headers: authHeaders(codexKey), body: "{}" },
   );
   expect(codexResponse.status).toBe(200);
   await codexResponse.text();
@@ -13497,6 +13507,7 @@ it("publishes pooled subscription usage without a display plugin and does not in
     "bypass.get",
     "routing.binding.get",
     "routing.binding.next",
+    pluginRouteMethod,
   ]);
 });
 
@@ -16026,7 +16037,7 @@ describe("Account Pool credential scoping", () => {
     expect(await statusOf(host, archived, "/v1/messages")).toBe(401);
     const forged = `${claude.slice(0, -1)}${claude.endsWith("A") ? "B" : "A"}`;
     expect(await statusOf(host, forged, "/v1/messages")).toBe(401);
-    const directory = secretsDir(fixture.host);
+    const directory = secretsDir(host);
     for (const name of await fs.readdir(directory)) {
       const content = await fs.readFile(path.join(directory, name), "utf8");
       for (const token of [claude, nested, codex])
@@ -16178,7 +16189,7 @@ describe("Account Pool credential scoping", () => {
       "thread-missed",
       "thread-one",
     ]);
-    const names = await fs.readdir(secretsDir(fixture.host));
+    const names = await fs.readdir(secretsDir(host));
     expect(names.filter((name) => name.includes("thread-missed"))).toHaveLength(
       2,
     );
@@ -19485,7 +19496,7 @@ it("serializes multi-account usage refreshes per provider on hub startup", async
   expect(maxInFlight).toBe(1);
 });
 
-it("refreshes usage and drops a stale 5h window while a streaming request is in flight", async () => {
+it("refreshes usage while a streaming request is in flight and keeps an unexpired 5h window on null refresh (test-change-reason: the fork preserves unexpired quota windows on null usage refresh)", async () => {
   const now = Date.now();
   const futureReset = Math.floor(now / 1_000) + 3_600;
   const sevenDayReset = Math.floor(now / 1_000) + 86_400;
@@ -19585,8 +19596,14 @@ it("refreshes usage and drops a stale 5h window while a streaming request is in 
     );
     expect(afterRefresh.inFlight).toBe(1);
     expect(
-      afterRefresh.accounts[0]?.limitWindows.map((window) => window.slot),
-    ).toEqual(["secondary"]);
+      afterRefresh.accounts[0]?.limitWindows.map((window) => [
+        window.slot,
+        window.source,
+      ]),
+    ).toEqual([
+      ["primary", "header"],
+      ["secondary", "usage"],
+    ]);
   } finally {
     releaseStream();
   }

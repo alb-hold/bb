@@ -358,10 +358,19 @@
     "to 1049.0 / 286.7. Boot gained 0.5 KB raw (the slot reveal signal in",
     "PluginSlotMount). The limits did not change; the new splitBoundaries",
     "keep the moved modules out of PluginFrontend and the pages that do not",
-    "render them."
+    "render them.",
+    "",
+    "On 2026-12-21 merging upstream desktop-v0.52.0 moved @radix-ui/react-dialog,",
+    "plugin-slot-resolvers, clipboard and message-clipboard off boot into",
+    "PluginFrontend and added upstream SDK members (WideBlock, ThreadInfo,",
+    "conversation-outline, environment-state). Boot dropped to 1648.0 KB raw /",
+    "404.4 KB brotli while PluginFrontend measured 401.5 KB raw / 116.9 KB brotli",
+    "(combined boot + PluginFrontend shrank 10.7 KB raw / 1.9 KB brotli).",
+    "Tightened boot limits to 1693500 / 416500 and set PluginFrontend limits to",
+    "415232 / 121856 (~4 KB raw / ~2 KB brotli measured allowance)."
   ],
-  "maxBootBytes": 1721126,
-  "maxBootBrotliBytes": 426287,
+  "maxBootBytes": 1693500,
+  "maxBootBrotliBytes": 416500,
   "forbiddenBootPackages": [
     "@dnd-kit/accessibility",
     "@dnd-kit/core",
@@ -883,8 +892,8 @@
   },
   "routeClosures": {
     "PluginFrontend": {
-      "maxBytes": 388537,
-      "maxBrotliBytes": 109501,
+      "maxBytes": 415232,
+      "maxBrotliBytes": 121856,
       "forbiddenPackages": [
         "@radix-ui/react-hover-card",
         "@radix-ui/react-menubar",

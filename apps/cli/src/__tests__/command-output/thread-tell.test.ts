@@ -108,13 +108,16 @@ describe("bb thread tell command output", () => {
       register,
     );
 
-    expect(post).toHaveBeenCalledWith({
-      param: { id: "thread-inbox" },
-      json: {
-        input: [{ type: "text", text: "fyi", mentions: [] }],
-        mode: "inbox",
+    expect(post).toHaveBeenCalledWith(
+      {
+        param: { id: "thread-inbox" },
+        json: {
+          input: [{ type: "text", text: "fyi", mentions: [] }],
+          mode: "inbox",
+        },
       },
-    });
+      sendOptions,
+    );
     expect(vi.mocked(console.log).mock.calls[0]?.[0]).toBe(
       "Thread thread-inbox message queued (held until the thread's next turn); it dispatches when that clears",
     );

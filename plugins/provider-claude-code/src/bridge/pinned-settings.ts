@@ -56,7 +56,9 @@ export function applyPinnedSettings(options: Options): PinnedLaunchOptions {
   const { sandbox, ...rest } = options;
   const base: Settings =
     typeof options.settings === "object" ? options.settings : {};
-  const contents: Settings = {
+  const contents: Omit<Settings, "sandbox"> & {
+    sandbox?: Settings["sandbox"] | Options["sandbox"];
+  } = {
     ...base,
     ...(sandbox ? { sandbox: withDefaultFailIfUnavailable(sandbox) } : {}),
     apiKeyHelper: "",

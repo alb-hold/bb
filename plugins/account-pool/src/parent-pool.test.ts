@@ -170,7 +170,7 @@ describe("ParentAvailability", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  function scriptedParent(answers: Array<"ok" | "timeout" | "down">): {
+  function scriptedParent(answers: Array<"ok" | "timeout" | "down" | "rejected">): {
     fetchImpl: typeof fetch;
     calls: () => number;
   } {
@@ -184,6 +184,7 @@ describe("ParentAvailability", () => {
           "TimeoutError",
         );
       }
+      if (answer === "rejected") return new Response(null, { status: 401 });
       if (answer === "down") return new Response(null, { status: 503 });
       return Response.json({ claude: true, codex: false });
     }) as unknown as typeof fetch;
@@ -197,16 +198,48 @@ describe("ParentAvailability", () => {
       fetchImpl: parent.fetchImpl,
       now: () => clock,
     });
-    await expect(client.get()).resolves.toEqual({ claude: true, codex: false });
+    await expect(client.get()).resolves.toEqual({
+      claude: true,
+      codex: false,
+      gemini: false,
+    });
     clock = 1_001;
-    await expect(client.get()).resolves.toEqual({ claude: true, codex: false });
+    await expect(client.get()).resolves.toEqual({
+      claude: true,
+      codex: false,
+      gemini: false,
+    });
     expect(parent.calls()).toBe(2);
     clock = 5_000;
     await client.get();
     expect(parent.calls()).toBe(2);
     clock = 6_002;
-    await expect(client.get()).resolves.toEqual({ claude: true, codex: false });
+    await expect(client.get()).resolves.toEqual({
+      claude: true,
+      codex: false,
+      gemini: false,
+    });
     expect(parent.calls()).toBe(3);
+  });
+
+  it("fails closed immediately without grace when the parent rejects the token", async () => {
+    const parent = scriptedParent(["ok", "rejected"]);
+    let clock = 0;
+    const client = availability({
+      fetchImpl: parent.fetchImpl,
+      now: () => clock,
+    });
+    await expect(client.get()).resolves.toEqual({
+      claude: true,
+      codex: false,
+      gemini: false,
+    });
+    clock = 1_001;
+    await expect(client.get()).resolves.toEqual({
+      claude: false,
+      codex: false,
+      gemini: false,
+    });
   });
 
   it("reports a parent that stays down as unavailable once the grace lapses", async () => {
@@ -223,12 +256,14 @@ describe("ParentAvailability", () => {
       await expect(client.get()).resolves.toEqual({
         claude: true,
         codex: false,
+        gemini: false,
       });
       clock += 5_001;
     }
     await expect(client.get()).resolves.toEqual({
       claude: false,
       codex: false,
+      gemini: false,
     });
     const callsWhenUnavailable = parent.calls();
     clock += 900;
@@ -247,8 +282,13 @@ describe("ParentAvailability", () => {
     await expect(client.get()).resolves.toEqual({
       claude: false,
       codex: false,
+      gemini: false,
     });
     clock = 5_001;
-    await expect(client.get()).resolves.toEqual({ claude: true, codex: false });
+    await expect(client.get()).resolves.toEqual({
+      claude: true,
+      codex: false,
+      gemini: false,
+    });
   });
 });

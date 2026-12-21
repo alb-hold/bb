@@ -735,11 +735,12 @@ describe("buildCodexConfig", () => {
         CODEX_OPENAI_BASE_URL: "http://127.0.0.1/pool",
         BB_ACCOUNT_POOL_PARENT_TOKEN: "private-parent-token",
         BB_ACCOUNT_POOL_PARENT_URL: "http://127.0.0.1/parent",
-        TEST_VAR: "preserved",
+        BB_PROJECT_ID: "proj-preserved",
       },
     });
     expect(config).toMatchObject({
-      "shell_environment_policy.set.TEST_VAR": "preserved",
+      "shell_environment_policy.set.BB_PROJECT_ID": "proj-preserved",
+      "shell_environment_policy.set.BB_THREAD_ID": "bb-thread-1",
     });
     expect(Object.keys(config ?? {}).some((key) => /POOL/iu.test(key))).toBe(
       false,

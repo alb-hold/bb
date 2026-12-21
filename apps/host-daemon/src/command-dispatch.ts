@@ -190,12 +190,22 @@ type OnlineRpcHandlerMap = {
   ) => Promise<HostDaemonOnlineRpcResult<TType>>;
 };
 
-function throwExpectedWorkspacePathNotFoundOrRethrow(error: unknown): never {
+function toExpectedWorkspacePathNotFound(
+  error: unknown,
+): ExpectedCommandDispatchError | null {
   if (
     (error instanceof WorkspaceError && error.code === "path_not_found") ||
     error instanceof ProviderWorkspaceMissingError
   ) {
-    throw new ExpectedCommandDispatchError(error.code, error.message);
+    return new ExpectedCommandDispatchError(error.code, error.message);
+  }
+  return null;
+}
+
+function throwExpectedWorkspacePathNotFoundOrRethrow(error: unknown): never {
+  const expected = toExpectedWorkspacePathNotFound(error);
+  if (expected !== null) {
+    throw expected;
   }
   throw error;
 }
@@ -827,6 +837,10 @@ export async function dispatchCommand<
       commandHandlers[command.type](command, options),
     );
   } catch (error) {
+    const expected = toExpectedWorkspacePathNotFound(error);
+    if (expected !== null) {
+      throw expected;
+    }
     const workspaceContext =
       "workspaceContext" in command
         ? command.workspaceContext
@@ -843,7 +857,7 @@ export async function dispatchCommand<
         `Folder does not exist: ${workspaceContext.workspacePath}`,
       );
     }
-    throwExpectedWorkspacePathNotFoundOrRethrow(error);
+    throw error;
   }
 }
 

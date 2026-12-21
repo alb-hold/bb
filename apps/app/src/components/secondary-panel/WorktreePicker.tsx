@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { OptionPicker, type PickerOption } from "@bb/shared-ui/option-picker";
+import { OptionPicker, type PickerOption } from "@/components/pickers/OptionPicker";
 import type { ThreadWorktree } from "@/lib/thread-worktrees";
 
 interface WorktreePickerProps {

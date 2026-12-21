@@ -102,7 +102,6 @@ describe("createServerClient", () => {
       return Response.json(
         {
           sessionId: "session-1",
-          agentCpuPriority: false,
           endedInteractiveRequests: [],
           machineEnvironment: { revision: 0, entries: [] },
           idleProviderSessionTimeoutMinutes: 30,
@@ -307,7 +306,6 @@ describe("createServerClient", () => {
         return Response.json(
           {
             sessionId: "session-1",
-            agentCpuPriority: false,
             endedInteractiveRequests: [],
             machineEnvironment: { revision: 0, entries: [] },
             idleProviderSessionTimeoutMinutes: 30,
@@ -351,7 +349,6 @@ describe("createServerClient", () => {
       return Response.json(
         {
           sessionId: "session-1",
-          agentCpuPriority: false,
           endedInteractiveRequests: [],
           heartbeatIntervalMs: 30_000,
           reconnectGraceMs: 30_000,

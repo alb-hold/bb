@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { Link } from "react-router-dom";
-import { OptionPicker } from "@bb/shared-ui/option-picker";
+import { OptionPicker } from "@/components/pickers/OptionPicker";
 import {
   useSidebarNavigation,
   useSidebarNavigationPreview,

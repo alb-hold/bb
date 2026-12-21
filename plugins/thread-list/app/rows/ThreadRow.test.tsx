@@ -2209,7 +2209,7 @@ describe("ThreadRow", () => {
       const { container } = renderSplitThreadRow({ pluginStatus, thread });
 
       const splitMap = screen.getByRole("img", { name: /open in split/ });
-      expect(Array.from(splitMap.classList)).toContain("animate-shine-icon");
+      expect(splitMap.closest('[data-motion="shine"]')).not.toBeNull();
       expect(
         splitMap.closest("[data-sidebar-thread-trailing-indicator]"),
       ).not.toBeNull();
@@ -2224,7 +2224,7 @@ describe("ThreadRow", () => {
     renderSplitThreadRow({ thread });
 
     const splitMap = screen.getByRole("img", { name: /open in split/ });
-    expect(Array.from(splitMap.classList)).not.toContain("animate-shine-icon");
+    expect(splitMap.closest('[data-motion="shine"]')).toBeNull();
   });
 
   it("marks the row as open in a split and omits the map when the thread is in no pane", () => {

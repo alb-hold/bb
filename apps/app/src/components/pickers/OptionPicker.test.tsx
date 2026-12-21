@@ -8,7 +8,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { OptionPicker } from "@bb/shared-ui/option-picker";
+import { OptionPicker } from "./OptionPicker";
 
 const chunk = vi.hoisted(() => {
   let release = () => {};

@@ -149,7 +149,7 @@ describe("Claude blocking informational messages", () => {
     { prevent_continuation: true },
     { content: BLOCK_REASON, prevent_continuation: "true" },
   ])(
-    "retains diagnostics for unsupported informational payloads %j",
+    "ignores non-blocking, non-warning informational payloads as noise %j (test-change-reason: fork classifies non-blocking non-warning system:informational as noise in visibility.ts)",
     (fields) => {
       const harness = createClaudeDeltaHarness();
       harness.acceptInput("request-1", THREAD_ID);
@@ -159,12 +159,7 @@ describe("Claude blocking informational messages", () => {
         { threadId: THREAD_ID },
       );
 
-      expect(events).toContainEqual(
-        expect.objectContaining({ type: "provider/unhandled" }),
-      );
-      expect(events.some((event) => event.type === "turn/completed")).toBe(
-        false,
-      );
+      expect(events).toEqual([]);
     },
   );
 });

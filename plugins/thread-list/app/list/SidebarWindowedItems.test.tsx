@@ -287,6 +287,7 @@ describe("SidebarWindowedItems", () => {
     );
 
     render(<HostScroller>{list()}</HostScroller>);
+    act(() => emitViewportResize(screen.getByTestId("host-scroller")));
 
     expect(screen.getAllByTestId(/^real-item-/)).toHaveLength(1);
     expect(screen.getByTestId("real-item-0")).toBeDefined();

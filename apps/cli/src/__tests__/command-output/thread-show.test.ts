@@ -32,6 +32,7 @@ describe("bb thread show command output", () => {
 
   function stubThreadApi(handlers: Parameters<typeof stubServerApi>[0]): void {
     stubServerApi({
+      "v1.threads.:id.head-state.$get": fixtures.makeEmptyHeadStateGetMock(),
       "v1.threads.:id.child-summary.$get": vi.fn(async () => ({
         nonDeletedChildCount: 0,
         unarchivedDescendantCount: 0,
@@ -64,14 +65,14 @@ describe("bb thread show command output", () => {
     ),
   )("shows pending input=$pending in json=$json", async ({ pending, json }) => {
     const thread = {
-      ...fixtures.makeThread({
+      ...fixtures.makeThreadResponse({
         id: "thr-question",
         projectId: "project-question",
         providerId: "codex",
         status: "active",
       }),
       hasPendingInteraction: pending,
-      runtime: { displayStatus: "active" },
+      runtime: { displayStatus: "active", failure: null },
     };
     stubThreadApi({
       "v1.threads.:id.$get": async () => thread,
@@ -92,7 +93,7 @@ describe("bb thread show command output", () => {
     "shows %i queued messages waiting behind an open question",
     async (queuedMessageCount) => {
       const thread = {
-        ...fixtures.makeThread({
+        ...fixtures.makeThreadResponse({
           id: "thr-held",
           projectId: "project-held",
           providerId: "claude-code",
@@ -100,7 +101,7 @@ describe("bb thread show command output", () => {
         }),
         hasPendingInteraction: true,
         queuedMessageCount,
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
       };
       stubThreadApi({
         "v1.threads.:id.$get": async () => thread,
@@ -122,7 +123,7 @@ describe("bb thread show command output", () => {
     "uses non-error display for clean=$clean in show json=$json",
     async ({ clean, json }) => {
       const thread = {
-        ...fixtures.makeThread({
+        ...fixtures.makeThreadResponse({
           id: "thr-exit-show",
           projectId: "project-exit",
           providerId: "codex",
@@ -130,6 +131,7 @@ describe("bb thread show command output", () => {
         }),
         runtime: {
           displayStatus: "error",
+          failure: null,
           ...(clean ? { nativeSessionExit: "clean" } : {}),
         },
       };
@@ -306,6 +308,7 @@ describe("bb thread show command output", () => {
     const get = vi.fn(async () => thread);
     stubServerApi({
       "v1.threads.:id.$get": get,
+      "v1.threads.:id.events.$get": vi.fn(async () => []),
       "v1.threads.:id.head-state.$get": fixtures.makeEmptyHeadStateGetMock(),
       "v1.threads.:id.default-execution-options.$get":
         fixtures.makeDefaultExecutionOptionsGetMock(),
@@ -345,7 +348,7 @@ describe("bb thread show command output", () => {
   ])(
     "bb thread show prints $flag timestamp for $flag threads",
     async ({ flag, stamp, label }) => {
-      const thread: domain.Thread = fixtures.makeThread({
+      const thread = fixtures.makeThreadResponse({
         id: `thread-${flag}-1`,
         projectId: "proj-1",
         providerId: "codex",
@@ -373,7 +376,7 @@ describe("bb thread show command output", () => {
   );
 
   it("bb thread show prints the latest failed turn error", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thread-show-error",
       projectId: "proj-1",
       providerId: "codex",
@@ -445,7 +448,7 @@ describe("bb thread show command output", () => {
   });
 
   it("loads timeline rows for the on-demand token usage analysis", async () => {
-    const thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thread-usage-analysis",
       projectId: "proj-1",
       providerId: "codex",
@@ -904,7 +907,7 @@ describe("bb thread show command output", () => {
   });
 
   it("prints token kinds and child agent states", async () => {
-    const thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thread-spend-show",
       projectId: "proj-1",
       providerId: "codex",
@@ -965,7 +968,7 @@ describe("bb thread show command output", () => {
   });
 
   it("renders the live Claude token rows with partial-history labels", async () => {
-    const thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thr_k3d6qji9a4",
       projectId: "proj-1",
       providerId: "claude-code",
@@ -1020,7 +1023,7 @@ describe("bb thread show command output", () => {
   });
 
   it("keeps thread show available when spend summary routes fail", async () => {
-    const thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thread-spend-unavailable",
       projectId: "proj-1",
       providerId: "codex",
@@ -1183,7 +1186,7 @@ describe("bb thread show command output", () => {
   });
 
   it("shows native session state instead of (no turn yet) for a native thread", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thr-native-show",
       projectId: "proj-1",
       providerId: "codex",
@@ -1238,7 +1241,7 @@ describe("bb thread show command output", () => {
   });
 
   it("keeps bb thread status as an alias for showing a thread", async () => {
-    const thread: domain.Thread = fixtures.makeThread({
+    const thread = fixtures.makeThreadResponse({
       id: "thread-status-show-alias",
       projectId: "proj-1",
       providerId: "codex",

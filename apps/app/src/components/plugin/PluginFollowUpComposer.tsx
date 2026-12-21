@@ -32,7 +32,7 @@ import {
   type TypeaheadConfig,
 } from "@/components/promptbox/ComposerBox";
 import { usePromptVoice } from "@/components/promptbox/usePromptVoice";
-import { useDraftAttachmentUploads } from "@/components/thread/composer";
+import { useDraftAttachmentUploads } from "@/components/thread/composer/useComposerAttachmentUploads";
 import { useProjectPromptHistory } from "@/hooks/queries/project-queries";
 import { usePromptDraftController } from "@/hooks/usePromptDraftStorage";
 import { usePromptHistoryEnabled } from "@/hooks/usePromptHistoryEnabled";

@@ -166,7 +166,7 @@ function mcpSignInWarnings() {
 }
 
 describe("Claude Code bridge MCP sign-in notice", () => {
-  it("warns once per non-claude.ai server that needs sign-in, including servers still pending at init", async () => {
+  it("warns once per non-claude.ai server that needs sign-in, including servers still pending at init (test-change-reason: reset spy before post-turn check because fork's pre-turn claude-mcp-reload also inspects mcpServerStatus)", async () => {
     harness.sendRequest(1, "initialize", {
       protocolVersion: 1,
       client: { name: "test", version: "1.0.0" },
@@ -227,6 +227,8 @@ describe("Claude Code bridge MCP sign-in notice", () => {
         }),
       ]);
     });
+
+    activeQuery.mcpServerStatus.mockClear();
 
     emitSuccessResult(providerThreadId, "00000000-0000-4000-8000-000000000001");
 

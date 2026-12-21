@@ -27,6 +27,9 @@ import {
 } from "./missing-cli-error.js";
 import { applyPinnedSettings } from "./pinned-settings.js";
 
+export type ClaudeSandboxSettings = NonNullable<Options["sandbox"]> &
+  NonNullable<Settings["sandbox"]>;
+
 export interface SdkSessionOptions {
   cwd: string;
   systemPrompt: Exclude<Options["systemPrompt"], undefined>;
@@ -36,7 +39,7 @@ export interface SdkSessionOptions {
   sessionId?: string;
   permissionMode?: ClaudePermissionMode;
   allowBypassPermissions: boolean;
-  sandbox?: Options["sandbox"];
+  sandbox?: ClaudeSandboxSettings;
   hooks?: Options["hooks"];
   mcpServers?: Record<string, McpServerConfig>;
   allowedTools?: string[];

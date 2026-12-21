@@ -59,7 +59,7 @@ it("shares the selection provider's sidebar subscription across 100 closed row m
     },
   });
   expect(screen.getAllByText("closed")).toHaveLength(100);
-  expect(subscriptions).toHaveBeenCalledTimes(2);
+  expect(subscriptions).toHaveBeenCalledTimes(1);
 });
 
 function Selection() {

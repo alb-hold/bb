@@ -60,6 +60,11 @@ async function fixture() {
       hosts: { list: async () => [{ id: "host-one", name: "One" }] },
       threads: { get: async () => readThread() },
       system: { providerStates: async () => ({ providers: [] }) },
+      plugins: {
+        list: async () => ({
+          plugins: [{ id: "account-pool", enabled: true }],
+        }),
+      },
     },
   });
   const upstream = vi.fn<typeof fetch>(async () =>
@@ -236,6 +241,11 @@ describe("Account Pooler archive undo grace", () => {
             },
           },
           system: { providerStates: async () => ({ providers: [] }) },
+          plugins: {
+            list: async () => ({
+              plugins: [{ id: "account-pool", enabled: true }],
+            }),
+          },
         },
       });
       await createAccountPoolPlugin({
@@ -310,6 +320,11 @@ describe("Account Pooler archive undo grace", () => {
           },
         },
         system: { providerStates: async () => ({ providers: [] }) },
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "account-pool", enabled: true }],
+          }),
+        },
       },
     });
     await createAccountPoolPlugin({
@@ -439,6 +454,11 @@ describe("Account Pooler archive undo grace", () => {
           get: async () => thread,
         },
         system: { providerStates: async () => ({ providers: [] }) },
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "account-pool", enabled: true }],
+          }),
+        },
       },
     });
     await createAccountPoolPlugin({
