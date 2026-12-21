@@ -5,6 +5,21 @@ import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
 
 export const CLAUDE_SETTINGS_ENV_PIN = "BB_CLAUDE_SETTINGS_ENV_PIN";
 
+export function toSettingsSandbox(
+  sandbox: NonNullable<Options["sandbox"]>,
+): NonNullable<Settings["sandbox"]> {
+  const network = sandbox.network;
+  if (!network?.allowedDomains) return sandbox;
+  const allowedDomains = network.allowedDomains.filter(
+    (domain): domain is string | [string, ...string[]] =>
+      typeof domain === "string" || domain.length > 0,
+  );
+  return {
+    ...sandbox,
+    network: { ...network, allowedDomains },
+  };
+}
+
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const PIN_DIRECTORY_PREFIX = "bb-claude-flag-settings-";
 const liveDirectories = new Set<string>();
@@ -58,7 +73,9 @@ export function applyPinnedSettings(options: Options): PinnedLaunchOptions {
     typeof options.settings === "object" ? options.settings : {};
   const contents: Settings = {
     ...base,
-    ...(sandbox ? { sandbox: withDefaultFailIfUnavailable(sandbox) } : {}),
+    ...(sandbox
+      ? { sandbox: toSettingsSandbox(withDefaultFailIfUnavailable(sandbox)) }
+      : {}),
     apiKeyHelper: "",
     env: { ...base.env, ...pins },
   };

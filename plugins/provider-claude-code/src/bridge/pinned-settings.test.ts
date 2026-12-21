@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { selectPinnedSettingsEnv } from "./pinned-settings.js";
+import { selectPinnedSettingsEnv, toSettingsSandbox } from "./pinned-settings.js";
+
+describe("toSettingsSandbox", () => {
+  it("preserves string and non-empty domain entries and drops empty entries", () => {
+    expect(
+      toSettingsSandbox({
+        enabled: true,
+        network: { allowedDomains: ["example.com", ["api.example.com", "*.example.com"], []] },
+      }).network?.allowedDomains,
+    ).toEqual(["example.com", ["api.example.com", "*.example.com"]]);
+  });
+});
 
 describe("selectPinnedSettingsEnv", () => {
   it("copies the listed variables and blanks the ones the launch env lacks", () => {
