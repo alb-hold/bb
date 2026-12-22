@@ -47,9 +47,26 @@ import {
   useSidebarNavigationPreviewWithSelected,
 } from "./sidebar-selected-thread-projection";
 
-const routeState = vi.hoisted(() => ({
-  threadId: undefined as string | undefined,
-}));
+const routeState = vi.hoisted(() => {
+  let currentThreadId: string | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    get threadId(): string | undefined {
+      return currentThreadId;
+    },
+    set threadId(next: string | undefined) {
+      if (currentThreadId === next) return;
+      currentThreadId = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+});
 
 vi.mock("../../../../server/test/helpers/provider-registry.js", () => ({
   registerFirstPartyProviders: vi.fn(),
@@ -65,10 +82,18 @@ vi.mock("../../../../server/src/install-machine-asset.js", async () => {
     ),
   };
 });
-vi.mock("@/hooks/useRouteState", () => ({
-  useRouteState: () =>
-    routeState.threadId === undefined ? {} : { threadId: routeState.threadId },
-}));
+vi.mock("@/hooks/useRouteState", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useRouteState: () => {
+      const threadId = useSyncExternalStore(
+        routeState.subscribe,
+        () => routeState.threadId,
+      );
+      return threadId === undefined ? {} : { threadId };
+    },
+  };
+});
 vi.mock("@/hooks/useRealtimeSubscription");
 
 afterEach(() => {
@@ -926,12 +951,14 @@ it("renders off-page selected root and nested child rows on both desktop sidebar
         ).toContain("Off-page Root Updated");
       });
 
-      routeState.threadId = offpageChildId;
-      view.rerender(
-        createElement(SidebarAndMobileSurface, {
-          selectedThreadId: offpageChildId,
-        }),
-      );
+      act(() => {
+        routeState.threadId = offpageChildId;
+        view.rerender(
+          createElement(SidebarAndMobileSurface, {
+            selectedThreadId: offpageChildId,
+          }),
+        );
+      });
 
       await waitFor(() => {
         expect(
