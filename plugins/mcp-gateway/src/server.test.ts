@@ -55,14 +55,27 @@ function load(experiments: readonly string[] = [EXPERIMENT_KEY]) {
   cleanups.push(() => host.harness.lifecycle.dispose());
   host.harness.sdk.stub("projects.list", () => []);
   plugin(host.bb);
-  const cli = async (...argv: string[]) => {
-    const result = await host.harness.behavior.runCli(argv);
+  const runCli = async (
+    argv: string[],
+    experimental_stdinInputs?: Readonly<Record<string, string>>,
+  ) => {
+    const result = await host.harness.behavior.runCli(
+      argv,
+      experimental_stdinInputs === undefined
+        ? {}
+        : { experimental_stdinInputs },
+    );
     return {
       ...result,
       json: () => JSON.parse(result.stdout ?? "") as unknown,
     };
   };
-  return { host, cli };
+  const cli = (...argv: string[]) => runCli(argv);
+  const cliWithStdin = (
+    argv: string[],
+    experimental_stdinInputs: Readonly<Record<string, string>>,
+  ) => runCli(argv, experimental_stdinInputs);
+  return { host, cli, cliWithStdin };
 }
 
 const tokenOutput = z.object({
@@ -80,14 +93,31 @@ describe("the gateway plugin", () => {
 
   it("adds a server, lists its tools and calls one from the CLI", async () => {
     const url = await listen("legacy", "s3cret");
-    const { cli } = load();
+    const { cli, cliWithStdin } = load();
     expect((await cli("list")).stdout).toContain("No connections yet");
 
     const refused = await cli("add", url, "--name", "Docs");
     expect(refused.stdout).toContain("Could not reach the server");
     await cli("remove", "docs");
 
-    const added = await cli("add", url, "--name", "Docs", "--bearer", "s3cret");
+    const refusedInline = await cli(
+      "add",
+      url,
+      "--name",
+      "Docs",
+      "--bearer",
+      "s3cret",
+    );
+    expect(refusedInline.exitCode).not.toBe(0);
+    expect(refusedInline.stderr).toContain(
+      "--bearer accepts input only through --bearer-stdin",
+    );
+    expect(refusedInline.stderr).not.toContain("s3cret");
+
+    const added = await cliWithStdin(
+      ["add", url, "--name", "Docs", "--bearer-stdin"],
+      { bearer: "s3cret" },
+    );
     expect(added.exitCode).toBe(0);
     expect(added.stdout).toContain('Added "Docs" as docs.');
     expect(added.stdout).toContain("protocol 2025-11-25, 5 tools");

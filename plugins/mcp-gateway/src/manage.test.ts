@@ -113,13 +113,19 @@ function load(
       threadId,
       projectId: THREADS[threadId] ?? "proj_none",
     });
-  const cli = (argv: string[], threadId?: string) =>
-    host.harness.behavior.runCli(
-      argv,
-      threadId === undefined
+  const cli = (
+    argv: string[],
+    threadId?: string,
+    experimental_stdinInputs?: Readonly<Record<string, string>>,
+  ) =>
+    host.harness.behavior.runCli(argv, {
+      ...(threadId === undefined
         ? {}
-        : { threadId, projectId: THREADS[threadId] ?? "proj_none" },
-    );
+        : { threadId, projectId: THREADS[threadId] ?? "proj_none" }),
+      ...(experimental_stdinInputs === undefined
+        ? {}
+        : { experimental_stdinInputs }),
+    });
   const pending = () => host.harness.inspection.pendingInteractions;
   const card = async (rendererId: string, skip = 0) => {
     for (let attempt = 0; attempt < 300; attempt += 1) {
@@ -1119,12 +1125,25 @@ describe("the CLI from inside a thread", () => {
   it("refuses a header value passed by an agent and asks the person instead", async () => {
     const url = await listen(KEY);
     const { host, cli, approval, secret, submit } = load();
-    const refused = await cli(
+    const refusedInline = await cli(
       ["add", url, "--name", "Stripe", "--bearer", KEY],
       "thr_a1",
     );
+    expect(refusedInline.exitCode).not.toBe(0);
+    expect(refusedInline.stderr).toContain(
+      "--bearer accepts input only through --bearer-stdin",
+    );
+    expect(refusedInline.stderr).not.toContain(KEY);
+    expect(await list(host)).toEqual([]);
+
+    const refused = await cli(
+      ["add", url, "--name", "Stripe", "--bearer-stdin"],
+      "thr_a1",
+      { bearer: KEY },
+    );
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stderr).toContain("typed by the person");
+    expect(refused.stderr).not.toContain(KEY);
     expect(await list(host)).toEqual([]);
 
     const run = cli(

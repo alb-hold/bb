@@ -68,11 +68,24 @@ async function world(
   plugin(host.bb);
 
   const shown: string[] = [];
-  const cli = async (...argv: string[]) => {
-    const result = await host.harness.behavior.runCli(argv);
+  const runCli = async (
+    argv: string[],
+    experimental_stdinInputs?: Readonly<Record<string, string>>,
+  ) => {
+    const result = await host.harness.behavior.runCli(
+      argv,
+      experimental_stdinInputs === undefined
+        ? {}
+        : { experimental_stdinInputs },
+    );
     shown.push(result.stdout ?? "", result.stderr ?? "");
     return result;
   };
+  const cli = (...argv: string[]) => runCli(argv);
+  const cliWithStdin = (
+    argv: string[],
+    experimental_stdinInputs: Readonly<Record<string, string>>,
+  ) => runCli(argv, experimental_stdinInputs);
   const rpc = async (method: string, input: unknown): Promise<unknown> => {
     const result = await host.harness.behavior.callRpc(method, input);
     shown.push(JSON.stringify(result));
@@ -100,7 +113,17 @@ async function world(
       ...host.harness.inspection.logEntries.map((entry) => entry.message),
       JSON.stringify(host.harness.inspection.realtimeSignals),
     ].join("\n");
-  return { host, auth, url, cli, rpc, callback, approve, everythingShown };
+  return {
+    host,
+    auth,
+    url,
+    cli,
+    cliWithStdin,
+    rpc,
+    callback,
+    approve,
+    everythingShown,
+  };
 }
 
 describe("signing in through the plugin", () => {
@@ -267,19 +290,40 @@ describe("signing in through the plugin", () => {
     expect(asked.stdout).toContain(CALLBACK);
     expect(asked.stdout).toContain("--client-id");
 
-    expect(
-      (await made.cli("sign-in", "notes", "--client-secret", "my-app-secret"))
-        .exitCode,
-    ).not.toBe(0);
-    const started = await made.cli(
+    const refusedInline = await made.cli(
       "sign-in",
       "notes",
-      "--client-id",
-      "my-app",
       "--client-secret",
       "my-app-secret",
-      "--json",
     );
+    expect(refusedInline.exitCode).not.toBe(0);
+    expect(refusedInline.stderr).toContain(
+      "--client-secret accepts input only through --client-secret-stdin",
+    );
+    expect(refusedInline.stderr).not.toContain("my-app-secret");
+
+    const missingClientId = await made.cliWithStdin(
+      ["sign-in", "notes", "--client-secret-stdin"],
+      { "client-secret": "my-app-secret" },
+    );
+    expect(missingClientId.exitCode).not.toBe(0);
+    expect(missingClientId.stderr).toContain(
+      "a client secret needs the client ID it belongs to",
+    );
+    expect(missingClientId.stderr).not.toContain("my-app-secret");
+
+    const started = await made.cliWithStdin(
+      [
+        "sign-in",
+        "notes",
+        "--client-id",
+        "my-app",
+        "--client-secret-stdin",
+        "--json",
+      ],
+      { "client-secret": "my-app-secret" },
+    );
+    expect(started.exitCode).toBe(0);
     const { authorizationUrl } = startSchema.parse(
       JSON.parse(started.stdout ?? ""),
     );
