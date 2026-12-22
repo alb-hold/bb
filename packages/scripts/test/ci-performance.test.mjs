@@ -35,11 +35,7 @@ it("rejects a missing lockfile snapshot before starting CI jobs", ({
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(
     join(root, "package.json"),
-    JSON.stringify({
-      name: "fixture",
-      dependencies: { "is-number": "7.0.0" },
-      packageManager,
-    }),
+    JSON.stringify({ name: "fixture", dependencies: { "is-number": "7.0.0" } }),
   );
   writeFileSync(
     join(root, "pnpm-lock.yaml"),
