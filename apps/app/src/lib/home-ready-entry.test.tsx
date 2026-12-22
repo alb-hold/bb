@@ -30,7 +30,8 @@ vi.mock("@tanstack/react-query", async (original) => ({
   QueryClientProvider: ({ children }: { children: React.ReactNode }) =>
     children,
 }));
-vi.mock("react-router-dom", () => ({
+vi.mock("react-router-dom", async (original) => ({
+  ...(await original<typeof import("react-router-dom")>()),
   BrowserRouter: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("../components/AppErrorBoundary", () => ({

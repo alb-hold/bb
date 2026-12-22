@@ -1642,9 +1642,9 @@ describe("thread action data input", () => {
   it("coalesces row subscription timers while preserving quiet and maximum wait deadlines", async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const timer = vi.spyOn(globalThis, "setTimeout");
     try {
       const { seen, Surface } = renderRecorder();
-      const timer = vi.spyOn(globalThis, "setTimeout");
       const ids = Array.from({ length: 100 }, (_, index) => `thr_${index}`);
       const view = render(<Surface ids={ids} />);
       expect(timer).toHaveBeenCalledTimes(1);
@@ -1662,6 +1662,7 @@ describe("thread action data input", () => {
       await act(() => vi.advanceTimersByTimeAsync(32));
       expect(vi.getTimerCount()).toBe(0);
     } finally {
+      timer.mockRestore();
       vi.useRealTimers();
     }
   });

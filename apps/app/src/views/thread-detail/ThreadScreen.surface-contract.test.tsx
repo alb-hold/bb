@@ -401,6 +401,10 @@ it("centers the contained side-chat transcript and composer like the main chat",
   const side = renderSurface(SURFACES[2]!);
   const mainRow = await findRow(main.container, "assistant_row");
   const sideRow = await findRow(side.container, "assistant_row");
+  await waitFor(() => {
+    expect(main.container.querySelector('[data-testid="prompt-area"]')).not.toBeNull();
+    expect(side.container.querySelector('[data-testid="prompt-area"]')).not.toBeNull();
+  });
 
   const getColumnLayout = (content: Element) => {
     const column = content.closest(".mx-auto.w-full, .max-w-none");
