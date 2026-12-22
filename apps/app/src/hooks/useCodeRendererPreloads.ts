@@ -32,14 +32,17 @@ export function useCodeRendererPreloads(): void {
     const onIntent = (event: Event) => {
       if (!(event.target instanceof Element)) return;
       if (!event.target.closest("[data-sidebar-thread-id]")) return;
-      queueSplitPreload(async () => {
-        if (cancelled) return;
-        await Promise.all([
-          warmDiff && BbDiffSplit.preload(),
-          warmSource && BbSourceCodeSplit.preload(),
-          preloadLazyPluginRenderers(warmDiff, warmSource),
-        ]).catch(() => undefined);
-      });
+      queueSplitPreload(
+        async () => {
+          if (cancelled) return;
+          await Promise.all([
+            warmDiff && BbDiffSplit.preload(),
+            warmSource && BbSourceCodeSplit.preload(),
+            preloadLazyPluginRenderers(warmDiff, warmSource),
+          ]).catch(() => undefined);
+        },
+        { priority: "intent" },
+      );
     };
     document.addEventListener("pointerover", onIntent);
     document.addEventListener("focusin", onIntent);

@@ -93,12 +93,28 @@ export async function downloadSplit(id: string): Promise<void> {
   await pending;
 }
 
+const priorityPreloadQueue = new Set<() => Promise<void>>();
 const preloadQueue = new Set<() => Promise<void>>();
 let preloadingStarted = false;
 let drainScheduled = false;
 let pendingCriticalLoads = 0;
 let preloadHolds = 0;
 const settledWaiters: Array<() => void> = [];
+
+function hasQueuedPreloads(): boolean {
+  return priorityPreloadQueue.size > 0 || preloadQueue.size > 0;
+}
+
+function takeNextPreload(): (() => Promise<void>) | undefined {
+  const priority = priorityPreloadQueue.values().next().value;
+  if (priority) {
+    priorityPreloadQueue.delete(priority);
+    return priority;
+  }
+  const warm = preloadQueue.values().next().value;
+  if (warm) preloadQueue.delete(warm);
+  return warm;
+}
 
 function resolveSettledWaitersAfterRender() {
   requestAnimationFrame(() => {
@@ -148,8 +164,7 @@ function drainPreloadQueue() {
     return;
   }
   const schedule = createSettledWorkSchedule(() => true);
-  const warm = preloadQueue.values().next().value;
-  if (warm) preloadQueue.delete(warm);
+  const warm = takeNextPreload();
   void schedule
     .run(warm ?? (() => Promise.resolve()))
     .catch(() => undefined)
@@ -161,7 +176,7 @@ function drainPreloadQueue() {
 }
 
 function scheduleDrain() {
-  if (drainScheduled || preloadQueue.size === 0) return;
+  if (drainScheduled || !hasQueuedPreloads()) return;
   drainScheduled = true;
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -174,8 +189,13 @@ function scheduleDrain() {
   });
 }
 
-export function queueSplitPreload(warm: () => Promise<void>): void {
-  preloadQueue.add(warm);
+export function queueSplitPreload(
+  warm: () => Promise<void>,
+  options?: { priority?: "background" | "intent" },
+): void {
+  const queue =
+    options?.priority === "intent" ? priorityPreloadQueue : preloadQueue;
+  queue.add(warm);
   if (preloadingStarted) scheduleDrain();
 }
 
