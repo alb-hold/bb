@@ -41,6 +41,14 @@ vi.mock("../components/ApplicationUrlDialog", () => ({
   ApplicationUrlDialog: () => null,
 }));
 vi.mock("../components/AppToaster", () => ({ AppToaster: () => null }));
+vi.mock("../components/ui/app-route-anchor", () => ({
+  RouteNavigationProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
+vi.mock("./plugin-action-context-provider", () => ({
+  PluginActionContextProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
 vi.mock("../components/provider-cli/provider-cli-install-state", () => ({
   registerProviderCliInstallQueryClient: vi.fn(),
 }));
