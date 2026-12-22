@@ -51,29 +51,28 @@ function open(
 }
 
 describe("openNewThread", () => {
-  it("focuses the open New thread pane and replaces history instead of opening a second one", () => {
+  it("opens another New thread pane beside the focused pane when one is already open", () => {
     const start = rowOf([
       threadPane(1),
       { type: "pane", paneId: "pane-2", content: { kind: "new-thread" } },
     ]);
     const { navigate, layout } = open(start, { focusPrompt: true });
-    expect(layout?.root).toBe(start.root);
-    expect(layout?.focusedPaneId).toBe("pane-2");
+    expect(countPanes(layout!.root)).toBe(3);
+    expect(layout?.focusedPaneId).toBe("pane-3");
     expect(navigate).toHaveBeenCalledWith("/", {
-      replace: true,
       state: { focusPrompt: true },
     });
   });
 
-  it("replaces the focused pane at the pane cap", () => {
+  it("refuses to open a new pane at the pane cap without navigating", () => {
     const start = rowOf(
       Array.from({ length: MAX_PANES }, (_, index) => threadPane(index + 1)),
     );
-    const { layout } = open(start);
+    const { navigate, layout } = open(start);
+    expect(layout).toBe(start);
     expect(countPanes(layout!.root)).toBe(MAX_PANES);
-    expect(
-      findPaneByContent(layout!.root, { kind: "new-thread" })?.paneId,
-    ).toBe("pane-1");
+    expect(findPaneByContent(layout!.root, { kind: "new-thread" })).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("navigates without touching the panes on a compact viewport or without split", () => {

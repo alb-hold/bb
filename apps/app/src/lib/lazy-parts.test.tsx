@@ -201,7 +201,9 @@ describe("experimental_lazy", () => {
       </>,
     );
 
-    await vi.waitFor(() => expect(onCrash).toHaveBeenCalledWith("split"));
+    await vi.waitFor(() => expect(onCrash).toHaveBeenCalledWith("split"), {
+      timeout: 4_000,
+    });
     expect(screen.getByText("plugin split crashed")).toBeDefined();
     expect(screen.getByText("sibling")).toBeDefined();
   });

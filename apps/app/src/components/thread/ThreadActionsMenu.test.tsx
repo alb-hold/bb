@@ -27,6 +27,7 @@ import {
   makeThreadListEntry,
 } from "@bb/test-helpers/domain-fixtures";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
+import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { appToast } from "@/components/ui/app-toast";
 import {
   environmentQueryKey,
@@ -88,14 +89,26 @@ vi.mock("@/lib/sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sdk")>()),
   sdk: { threads: sdkThreads },
 }));
-vi.mock("@/lib/clipboard", () => ({ copyToClipboard }));
+vi.mock("@/lib/clipboard", () => ({
+  copyToClipboard: (...args: unknown[]) => {
+    copyToClipboard(...args);
+    return Promise.resolve(true);
+  },
+}));
 vi.mock("@/lib/split-layout/openThreadInSplit", async (importOriginal) => {
   const actual =
     await importOriginal<
       typeof import("@/lib/split-layout/openThreadInSplit")
     >();
-  openThreadInSplit.mockImplementation(actual.openThreadInSplit);
-  return { ...actual, openThreadInSplit };
+  return {
+    ...actual,
+    openThreadInSplit: (
+      ...args: Parameters<typeof actual.openThreadInSplit>
+    ) => {
+      openThreadInSplit(...args);
+      return actual.openThreadInSplit(...args);
+    },
+  };
 });
 const appCommandShortcuts = vi.hoisted(() => ({
   current: new Map<string, { label: string }>(),
@@ -367,12 +380,32 @@ function renderSurface(
   if (cached) {
     queryClient.setQueryData(threadQueryKey(options.thread.id), options.thread);
   }
+  const activeThreadInProjects =
+    options.thread.archivedAt === null &&
+    projects.some((project) => project.id === options.thread.projectId);
   queryClient.setQueryData(
     sidebarNavigationQueryKey(),
     makeSidebarBootstrapResponse({
       projects: projects.map((project) =>
-        makeProjectWithThreadsResponse({ ...project, threads: [] }),
+        makeProjectWithThreadsResponse({
+          ...project,
+          threads:
+            options.thread.archivedAt === null &&
+            project.id === options.thread.projectId
+              ? [options.thread]
+              : [],
+        }),
       ),
+      ...(options.thread.archivedAt === null && !activeThreadInProjects
+        ? {
+            personalProject: makeProjectWithThreadsResponse({
+              id: "proj_personal",
+              kind: "personal",
+              name: "Personal",
+              threads: [options.thread],
+            }),
+          }
+        : {}),
     }),
   );
   setPluginSlotRegistrations(
@@ -390,17 +423,19 @@ function renderSurface(
     <QueryClientProvider client={queryClient}>
       <Provider store={store}>
         <MemoryRouter initialEntries={[route]}>
-          <SidebarThreadEntriesTestProvider>
-            <CompactViewportOverrideProvider
-              isCompactViewport={surface.compact}
-            >
-              <ThreadActionCollectors
-                coreRegistrations={CORE_THREAD_ACTIONS}
-                requestRename={defaultRequestRename}
-              />
-              {surface.render(options)}
-            </CompactViewportOverrideProvider>
-          </SidebarThreadEntriesTestProvider>
+          <RouteNavigationProvider>
+            <SidebarThreadEntriesTestProvider>
+              <CompactViewportOverrideProvider
+                isCompactViewport={surface.compact}
+              >
+                <ThreadActionCollectors
+                  coreRegistrations={CORE_THREAD_ACTIONS}
+                  requestRename={defaultRequestRename}
+                />
+                {surface.render(options)}
+              </CompactViewportOverrideProvider>
+            </SidebarThreadEntriesTestProvider>
+          </RouteNavigationProvider>
         </MemoryRouter>
       </Provider>
     </QueryClientProvider>,
@@ -587,8 +622,9 @@ describe.each(SURFACES)("thread actions on the $name", (surface) => {
       route: "/",
       layout: null,
       desktop: [
-        "Open in split",
+        "Open beside",
         "Copy link",
+        "Open above or below",
         "---",
         "Mark unread",
         "---",

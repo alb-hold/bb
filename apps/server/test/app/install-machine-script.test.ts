@@ -396,7 +396,7 @@ function serviceSettingsAddedSinceFirstUnit(unit: string): string[] {
     .filter(
       (line) =>
         line !== "" &&
-        !/^(ExecStart|Environment|Restart|RestartSec)=/u.test(line),
+        !/^(ExecStart|Environment|Restart|RestartSec|KillMode)=/u.test(line),
     );
 }
 
@@ -2270,6 +2270,7 @@ fi
       expect(unit).toContain(
         `Environment="BB_APP_NPM_PREFIX=${realpathSync(fixture.dataDir)}/npm"`,
       );
+      expect(unit).toMatch(/^KillMode=process$/mu);
       expect(serviceSettingsAddedSinceFirstUnit(unit)).toEqual(
         HOST_DAEMON_SYSTEMD_SERVICE_DIRECTIVES,
       );

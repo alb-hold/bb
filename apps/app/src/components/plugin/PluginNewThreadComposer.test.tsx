@@ -438,9 +438,15 @@ vi.mock("@/hooks/queries/host-queries", () => ({
       {
         id: "host_1",
         name: "Machine",
+        os: null,
         maxPermissionMode: mocks.hostPermissionCeiling,
       },
-      { id: "host_2", name: "Other machine", maxPermissionMode: "full" },
+      {
+        id: "host_2",
+        name: "Other machine",
+        os: null,
+        maxPermissionMode: "full",
+      },
     ],
   }),
   selectHosts: <T,>(hosts: T[] | undefined) => hosts ?? [],

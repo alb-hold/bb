@@ -10,6 +10,7 @@ beforeEach(() => {
   );
   vi.stubGlobal("performance", {
     mark: vi.fn(),
+    now: () => Date.now(),
     getEntriesByName: () => [],
   });
 });
@@ -44,7 +45,7 @@ it.each([true, false])(
       "terminal-search",
       "terminal-web-links",
     ]);
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
     window.history.replaceState(null, "", "/");
     const frames: FrameRequestCallback[] = [];
     const idle: (() => void)[] = [];
@@ -137,7 +138,7 @@ it.each(["hidden", "empty"])(
   "does not prefetch thread details for a %s composer that exists before readiness",
   async (state) => {
     vi.resetModules();
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
     const { scheduleHomeInteractionPreloads } =
       await import("./home-interaction-preloads");
     document.body.innerHTML =
@@ -179,7 +180,7 @@ it.each(["hidden", "empty"])(
 
 it("cancels the post-ready delay before an idle fallback can start", async () => {
   vi.resetModules();
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"] });
   const { scheduleHomeInteractionPreloads } =
     await import("./home-interaction-preloads");
   document.body.innerHTML =

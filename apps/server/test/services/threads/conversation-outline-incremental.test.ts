@@ -893,7 +893,7 @@ describe("incremental conversation outlines", () => {
     });
   });
 
-  it("rebuilds when a new nested item points into the completed prefix", () => {
+  it("skips a new nested item pointing into the completed prefix on the root-only path", () => {
     withTestThread((testThread) => {
       seed(testThread, 100, parentCall("turn-0", "historical-call"));
       expectMatchesFull(testThread);
@@ -919,7 +919,7 @@ describe("incremental conversation outlines", () => {
         load(testThread);
       });
 
-      expect(selectedRows).toBeGreaterThan(500);
+      expect(selectedRows).toBeLessThan(20);
       expectMatchesFull(testThread);
     });
   });

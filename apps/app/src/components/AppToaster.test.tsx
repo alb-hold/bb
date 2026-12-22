@@ -72,6 +72,11 @@ afterEach(async () => {
     await drainSonnerTimeouts();
     cleanup();
     toast.dismiss();
+    if (vi.isFakeTimers()) {
+      await act(async () => {
+        await vi.runOnlyPendingTimersAsync();
+      });
+    }
     await drainSonnerTimeouts();
     expect(pendingSonnerTimeouts.size).toBe(0);
     if (vi.isFakeTimers()) {

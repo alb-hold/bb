@@ -4,6 +4,7 @@ import type { SidebarBootstrapResponse } from "@bb/server-contract";
 import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import {
   archivedThreadsListQueryKey,
+  compactSidebarNavigationQueryKey,
   sidebarNavigationQueryKey,
 } from "@/hooks/queries/query-keys";
 import {
@@ -22,30 +23,37 @@ export function addSidebarThreads(
   projectId: string,
   threads: readonly ThreadListEntry[],
 ): void {
+  const updater = (
+    current: SidebarBootstrapResponse | undefined,
+  ): SidebarBootstrapResponse => {
+    const base = current ?? makeSidebarBootstrapResponse({ projects: [] });
+    const ids = new Set(threads.map((thread) => thread.id));
+    const existing = base.projects.find(
+      (project) => project.id === projectId,
+    );
+    const project = makeProjectWithThreadsResponse({
+      ...existing,
+      id: projectId,
+      threads: [
+        ...(existing?.threads ?? []).filter((thread) => !ids.has(thread.id)),
+        ...threads,
+      ],
+    });
+    return {
+      ...base,
+      projects: [
+        ...base.projects.filter((candidate) => candidate.id !== projectId),
+        project,
+      ],
+    };
+  };
   queryClient.setQueryData<SidebarBootstrapResponse>(
     sidebarNavigationQueryKey(),
-    (current) => {
-      const base = current ?? makeSidebarBootstrapResponse({ projects: [] });
-      const ids = new Set(threads.map((thread) => thread.id));
-      const existing = base.projects.find(
-        (project) => project.id === projectId,
-      );
-      const project = makeProjectWithThreadsResponse({
-        ...existing,
-        id: projectId,
-        threads: [
-          ...(existing?.threads ?? []).filter((thread) => !ids.has(thread.id)),
-          ...threads,
-        ],
-      });
-      return {
-        ...base,
-        projects: [
-          ...base.projects.filter((candidate) => candidate.id !== projectId),
-          project,
-        ],
-      };
-    },
+    updater,
+  );
+  queryClient.setQueryData<SidebarBootstrapResponse>(
+    compactSidebarNavigationQueryKey(),
+    updater,
   );
 }
 

@@ -233,6 +233,7 @@ function legacySearchGroup(
   const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
   return {
     total: group.total,
+    totalCapped: group.totalCapped,
     results: group.results.map((result) => ({
       thread: entriesById.get(result.thread.id)!,
       matches: result.matches,

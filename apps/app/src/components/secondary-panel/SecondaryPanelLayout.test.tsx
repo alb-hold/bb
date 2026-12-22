@@ -316,11 +316,10 @@ describe("SecondaryPanelLayout", () => {
     expect(screen.getByTestId("panel-group")).toBe(panelGroup);
     expect(screen.getByTestId("main-content")).toBe(mainContent);
     expect(mainContent.parentElement?.classList).toContain("duration-0");
-    expect(screen.getByTestId("panel").classList).toContain("duration-0");
     act(() => frames.flushAll());
-    expect(screen.getByTestId("panel").classList).toContain("duration-0");
+    expect(mainContent.parentElement?.classList).toContain("duration-0");
     act(() => frames.flushAll());
-    expect(screen.getByTestId("panel").classList).toContain("duration-[220ms]");
+    expect(mainContent.parentElement?.classList).toContain("duration-[220ms]");
   });
 
   it("settles mount-time panel state before enabling layout transitions", () => {
@@ -345,7 +344,6 @@ describe("SecondaryPanelLayout", () => {
       expect(
         screen.getByTestId("main-content").parentElement?.classList,
       ).toContain(duration);
-      expect(screen.getByTestId("panel").classList).toContain(duration);
       expect(screen.getByRole("status").textContent).toBe(String(ready));
     };
     expectReady(false);

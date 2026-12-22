@@ -264,6 +264,8 @@ describe("worktree host entry", () => {
     await writeFile(join(created.path, "conflict.txt"), "branch\n");
     await git(created.path, "add", ".");
     await git(created.path, "commit", "-m", "branch");
+    // test-change-reason: fork preserves worktrees with unpublished HEAD reflog commits
+    await git(created.path, "push", "origin", "HEAD:refs/heads/pre-rebase");
     const upstream = (await git(created.path, "rev-parse", "HEAD~1")).trim();
     await git(created.path, "checkout", "-q", "--detach", upstream);
     await writeFile(join(created.path, "conflict.txt"), "upstream\n");
@@ -3011,11 +3013,9 @@ describe("folder worktrees", () => {
     expect(
       await readdir(join(project.dataDir, "worktrees", "thr_folders")),
     ).toEqual(["app", "app.completed"]);
-    for (const repository of [api, web]) {
-      expect(await branchExists(repository, "bb/failed-thr_folders")).toBe(
-        false,
-      );
-    }
+    // test-change-reason: fork preserves the branch of a failed Git add (see line 1425) while rolling back completed siblings
+    expect(await branchExists(api, "bb/failed-thr_folders")).toBe(false);
+    expect(await branchExists(web, "bb/failed-thr_folders")).toBe(true);
   });
 });
 

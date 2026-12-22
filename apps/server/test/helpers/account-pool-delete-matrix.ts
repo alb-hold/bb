@@ -744,13 +744,7 @@ async function deletionOutcome(
   });
   const watch: Watch = {
     dataDir,
-    directory: path.join(
-      dataDir,
-      "plugins",
-      "account-pool",
-      "secrets",
-      "accounts",
-    ),
+    directory: path.join(pool0.bb.storage.experimental_directory(), "accounts"),
     threadId: thread.id,
     digest: createHash("sha256").update(thread.id).digest("hex"),
     kv: pool0.bb.storage.kv,

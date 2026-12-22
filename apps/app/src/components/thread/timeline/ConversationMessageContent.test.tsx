@@ -127,6 +127,7 @@ describe("ConversationMessageContent user images", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
     expect(
       screen
@@ -247,6 +248,7 @@ describe("ConversationMessageContent user sizing", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(
@@ -288,6 +290,7 @@ describe("ConversationMessageContent assistant sizing", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(container.querySelector("table")).not.toBeNull();
@@ -679,6 +682,7 @@ describe("ConversationMessageContent undelivered automation messages", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(screen.getByText("Steer failed")).toBeTruthy();
@@ -762,12 +766,24 @@ function renderTouchActions(
         threadId="thr_actions"
         turnId="turn_actions"
         showActions
+        actions={[
+          {
+            key: "bb--core/copy",
+            pluginId: "bb--core",
+            icon: "Copy",
+            label: "Copy message",
+            placement: "inline",
+            disabled: false,
+            run: async () => {},
+          },
+        ]}
         mobileActionDisplay={mobileActionDisplay}
         streaming={false}
         timestamp={0}
         text={text}
       />
     </MemoryRouter>,
+    { wrapper: TestQueryClientProvider },
   );
   const message = view.container.querySelector<HTMLElement>(
     "[data-touch-actions-visible]",

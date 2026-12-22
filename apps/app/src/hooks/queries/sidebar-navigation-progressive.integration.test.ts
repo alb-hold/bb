@@ -88,7 +88,7 @@ it.each(["unread", "collapse", "counts"] as const)(
         const parentId = "thr_paging_parent";
         const childId = "thr_paging_child";
         const insert = db.$client.prepare(
-          "INSERT INTO threads (id, project_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', 'idle', ?, ?, 1, 1, ?, ?)",
+          "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', 'idle', ?, ?, 1, 1, ?, ?)",
         );
         insert.run(parentId, PERSONAL_PROJECT_ID, null, 100, 1, null);
         for (let i = 0; i < 24; i++) {
@@ -189,7 +189,7 @@ it("loads page 1 while idle, advances to page 2 on scroll, and commits complete 
     { seedFirstPartyProviders: false },
     async ({ app, db }) => {
       const insert = db.$client.prepare(
-        "INSERT INTO threads (id, project_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', 'idle', NULL, ?, 1, 1, 1, ?)",
+        "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', 'idle', NULL, ?, 1, 1, 1, ?)",
       );
       for (let i = 0; i < 52; i++) {
         insert.run(`thr_active_${String(i).padStart(2, "0")}`, PERSONAL_PROJECT_ID, 200 - i, null);
@@ -317,7 +317,7 @@ it("prefers fresh multi-page partial overview over warm placeholder and clears s
     { seedFirstPartyProviders: false },
     async ({ app, db }) => {
       const insert = db.$client.prepare(
-        "INSERT INTO threads (id, project_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', 'idle', ?, ?, 1, 1, ?, NULL)",
+        "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, status, parent_thread_id, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', 'idle', ?, ?, 1, 1, ?, NULL)",
       );
       insert.run("thr_seed_0", PERSONAL_PROJECT_ID, null, 300, 1);
       const oldComplete = sidebarBootstrapResponseSchema.parse(
@@ -490,7 +490,7 @@ it("reports off-page child counts and unread rollups on page 1 while excluding a
       const unreadErrorChildId = "thr_offpage_child_error";
       const readChildId = "thr_offpage_child_read";
       const insert = db.$client.prepare(
-        "INSERT INTO threads (id, project_id, provider_id, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', ?, ?, ?, ?, 1, ?, ?, ?)",
+        "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', ?, ?, ?, ?, 1, ?, ?, ?)",
       );
       insert.run(
         parentId,
@@ -622,7 +622,7 @@ it.each(["archived", "hidden", "active-offpage"] as const)(
         const archivedChildId = "thr_targeted_archived_child";
         const hiddenChildId = "thr_targeted_hidden_child";
         const insert = db.$client.prepare(
-          "INSERT INTO threads (id, project_id, provider_id, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', 'idle', ?, ?, ?, 1, 1, 1, ?)",
+          "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', 'idle', ?, ?, ?, 1, 1, 1, ?)",
         );
         insert.run(
           parentId,
@@ -772,7 +772,7 @@ it("renders off-page selected root and nested child rows on both desktop sidebar
       const offpageParentId = "thr_proj_offpage_parent";
       const offpageChildId = "thr_proj_offpage_child";
       const insert = db.$client.prepare(
-        "INSERT INTO threads (id, project_id, provider_id, title, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', ?, 'idle', ?, 'visible', ?, 1, 1, 1, NULL)",
+        "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, title, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', ?, 'idle', ?, 'visible', ?, 1, 1, 1, NULL)",
       );
       insert.run(grandparentId, PERSONAL_PROJECT_ID, "Grandparent", null, 300);
       for (let i = 0; i < 24; i++) {
@@ -997,7 +997,7 @@ it("renders newest threads across all projects with their descendants on the fir
       }
       const allProjects = [PERSONAL_PROJECT_ID, ...extraProjects];
       const insertThread = db.$client.prepare(
-        "INSERT INTO threads (id, project_id, provider_id, title, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, 'codex', ?, 'idle', ?, 'visible', ?, ?, ?, ?, NULL)",
+        "INSERT INTO threads (id, project_id, created_by_user_id, provider_id, title, status, parent_thread_id, visibility, created_at, updated_at, last_read_at, latest_attention_at, archived_at) VALUES (?, ?, (SELECT id FROM users ORDER BY rowid LIMIT 1), 'codex', ?, 'idle', ?, 'visible', ?, ?, ?, ?, NULL)",
       );
       for (let i = 0; i < 26; i++) {
         const ts = 200 - i;

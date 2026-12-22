@@ -80,7 +80,13 @@ vi.mock("@/lib/sdk", () => ({
 
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandContext: () => undefined,
-  useAppCommandHandler: (command: string, handler: CapturedCommandHandler) => {
+  useAppCommandHandler: (
+    command: string,
+    handler: CapturedCommandHandler,
+    _priority?: number,
+    enabled = true,
+  ) => {
+    if (!enabled) return;
     commandHandlers.set(command, handler);
   },
   useIndexedAppCommandHandlers: (
@@ -89,7 +95,10 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
       index: number,
       invocation: { target: EventTarget | null },
     ) => boolean,
+    _priority?: number,
+    enabled = true,
   ) => {
+    if (!enabled) return;
     commands.forEach((command, index) => {
       commandHandlers.set(command, (invocation) => handler(index, invocation));
     });

@@ -675,6 +675,7 @@ describe("CommandPalette", () => {
     await flushAnimationFrames();
     await settleLazyModules();
     await flushAnimationFrames();
+    await settleLazyModules();
 
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Search threads",

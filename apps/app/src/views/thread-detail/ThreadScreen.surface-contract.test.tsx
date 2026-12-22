@@ -187,6 +187,7 @@ vi.mock("./ThreadDetailSecondaryContent", () => ({
 
 vi.mock("./useThreadDetailThread", () => ({
   useThreadDetailThread: () => ({
+    thread: THREAD,
     hasThreadDetailBootstrapSettled: true,
     threadDetailBootstrapQuery: { isFetching: false },
     threadQuery: {

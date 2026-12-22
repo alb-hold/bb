@@ -21,7 +21,7 @@ beforeEach(() => {
   preloads.mockReset();
   preloads.mockResolvedValue(true);
   vi.useFakeTimers();
-  vi.stubGlobal("performance", { mark: vi.fn() });
+  vi.stubGlobal("performance", { mark: vi.fn(), now: () => Date.now() });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({

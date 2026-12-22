@@ -1288,6 +1288,7 @@ describe("createRealtimeCacheEffects", () => {
             thread: makeThreadListEntry({
               id: "thr_1",
               status: "active",
+              statusChangedAt: 200,
               updatedAt: 200,
             }),
             matches: [],

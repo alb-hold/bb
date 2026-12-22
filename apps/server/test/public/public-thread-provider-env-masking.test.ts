@@ -52,6 +52,20 @@ const maskedEntries = [
   },
 ];
 
+const legacyMaskedEntries = [
+  { name: "PATH", source: "shell" },
+  { name: "GH_TOKEN", source: "shell" },
+  {
+    name: "FAKE_PLUGIN_TOKEN",
+    source: { plugin: "fake-pool" },
+    reason: "Route the agent through the fake pool",
+  },
+  {
+    name: "FAKE_CORE_TOKEN",
+    source: { core: "project-environment" },
+  },
+];
+
 function storedEnvironmentData(harness: TestAppHarness, threadId: string) {
   return harness.db
     .select({ data: events.data, type: events.type })
@@ -146,7 +160,10 @@ describe("provider environment values", () => {
       );
       expectNoSecrets(eventsText);
       expect(JSON.parse(eventsText)).toMatchObject([
-        { type: "provider.env-resolved", data: { entries: maskedEntries } },
+        {
+          type: "provider.env-resolved",
+          data: { entries: legacyMaskedEntries },
+        },
       ]);
 
       const waitText = await readText(
@@ -155,7 +172,7 @@ describe("provider environment values", () => {
       );
       expectNoSecrets(waitText);
       expect(JSON.parse(waitText)).toMatchObject({
-        data: { entries: maskedEntries },
+        data: { entries: legacyMaskedEntries },
       });
 
       setAppSettings(harness.db, {
@@ -169,7 +186,8 @@ describe("provider environment values", () => {
         );
         expect(timelineText).toContain("Provider environment resolved");
         expectNoSecrets(timelineText);
-        expect(timelineText).toContain(`PATH=${SHELL_PATH} (shell)`);
+        expect(timelineText).toContain("PATH=•••••• (shell)");
+        expect(timelineText).not.toContain(SHELL_PATH);
         expect(timelineText).toContain("GH_TOKEN=•••••• (shell)");
         expect(timelineText).toContain("FAKE_PLUGIN_TOKEN=•••••• (fake-pool)");
         expect(timelineText).toContain(

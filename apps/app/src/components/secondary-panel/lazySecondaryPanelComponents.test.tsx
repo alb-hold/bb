@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { createThreadInfoFixedPanelTab } from "@bb/client-core";
 import type { ExperimentalThreadTabProps } from "@get-bb/plugin-sdk";
 import type {
   BrowserFixedPanelTab,
@@ -164,12 +165,7 @@ describe("LazyThreadSecondaryPanel thread info placeholder", () => {
     (renderAsDrawer) => {
       renderLoadingPanel({
         renderAsDrawer,
-        activeTab: {
-          id: "plugin-fixed:core:info",
-          kind: "plugin-fixed",
-          pluginId: "core",
-          tabId: "info",
-        },
+        activeTab: createThreadInfoFixedPanelTab(),
         threadInfo: null,
       });
 

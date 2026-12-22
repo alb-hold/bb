@@ -23,6 +23,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
     isCommandAvailable: () => true,
   }),
   useAppCommandShortcut: () => null,
+  useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
 }));
 

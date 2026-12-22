@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
+  useThreads: () => ({ data: undefined, isError: false }),
   useArchivedThreads: () => ({
     data: undefined,
     isLoadingError: false,

@@ -240,7 +240,7 @@ describe("ProvidersSettingsSection", () => {
       provider("gamma", "Gamma"),
     ];
     const onChange = vi.fn();
-    render(
+    const { container } = render(
       <ProvidersSettingsSection
         disabled={false}
         generalSettings={defaultAppSettings}
@@ -248,7 +248,7 @@ describe("ProvidersSettingsSection", () => {
       />,
     );
 
-    const providersSection = screen.getByText("Alpha").closest("section");
+    const providersSection = container.querySelector("section");
     if (providersSection === null) throw new Error("Providers section missing");
     const rows = within(providersSection).getAllByText(/Alpha|Beta|Gamma/);
     expect(rows.map((row) => row.textContent)).toEqual([

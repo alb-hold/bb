@@ -322,6 +322,27 @@ describe("user Git settings on machine reads", () => {
     ).resolves.toEqual(["machine", "never", "false"]);
   });
 
+  it("drops inherited GIT_CONFIG_COUNT entries when caller unsets GIT_CONFIG_COUNT", async () => {
+    const repoPath = await repoWithConfig({});
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "bb.inherited");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "machine");
+
+    const inherited = await runGit(["config", "--get", "bb.inherited"], {
+      cwd: repoPath,
+      env: { GIT_CONFIG_COUNT: undefined },
+      allowFailure: true,
+    });
+    const colorUi = await runGit(["config", "--get", "color.ui"], {
+      cwd: repoPath,
+      env: { GIT_CONFIG_COUNT: undefined },
+    });
+
+    expect(inherited.exitCode).not.toBe(0);
+    expect(inherited.stdout.trim()).toBe("");
+    expect(colorUi.stdout.trim()).toBe("never");
+  });
+
   it.skipIf(process.platform === "win32")(
     "leaves signature checks out of log and show output under log.showSignature",
     async () => {

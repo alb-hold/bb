@@ -53,7 +53,7 @@ describe("describeQueuedMessageWait", () => {
       "Waiting for turn to start",
     );
     expect(describeWait({ kind: "provisioning" })).toBe(
-      "Waiting for workspace",
+      "Waiting for environment",
     );
     expect(describeWait({ kind: "interaction" })).toBe(
       "Waiting for your reply",

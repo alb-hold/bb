@@ -162,8 +162,13 @@ it("loads one page of visible roots plus all pinned trees without cutting apart 
     );
     expect(smallRest.nextCursor).not.toBeNull();
     expect(
-      (await app.request("/api/v1/sidebar-bootstrap?limit=2")).status,
+      (await app.request("/api/v1/sidebar-bootstrap?cursor=invalid")).status,
     ).toBe(400);
+    const fullLimited = await app.request("/api/v1/sidebar-bootstrap?limit=2");
+    expect(fullLimited.status).toBe(200);
+    expect(
+      sidebarBootstrapResponseSchema.parse(await fullLimited.json()).page,
+    ).toBeUndefined();
     expect(
       (await app.request("/api/v1/sidebar-bootstrap?view=compact&limit=0"))
         .status,

@@ -518,10 +518,9 @@ it("packs phone actions using their full 44px minimum width", () => {
   render(
     <MessageActionBar
       timestamp={TIMESTAMP}
-      messageText="Answer"
+      actions={[copyAction(), editAction()]}
       alignment="start"
       mobileActionDisplay="inline"
-      onEdit={vi.fn()}
     />,
   );
   observer.reportWidth(140);

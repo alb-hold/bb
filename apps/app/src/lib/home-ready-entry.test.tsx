@@ -84,7 +84,12 @@ it("test-change-reason: boot subscribes to installer state separately from job e
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {});
-  vi.stubGlobal("performance", { mark: vi.fn(), getEntriesByName: () => [] });
+  vi.stubGlobal("performance", {
+    mark: vi.fn(),
+    now: () => Date.now(),
+    timeOrigin: 0,
+    getEntriesByName: () => [],
+  });
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
     frames.push(callback),

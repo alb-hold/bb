@@ -80,19 +80,36 @@ interface SetupResult {
   hub: NotificationHub;
 }
 
+const nativeActivityLookupCounters = new WeakMap<
+  DbConnection,
+  { count: number }
+>();
+
 function countNativeActivityLookupStatements(
   db: DbConnection,
   work: () => void,
 ): number {
-  const prepare = vi.spyOn(db.$client, "prepare");
-  try {
-    work();
-    return prepare.mock.calls.filter(([query]) =>
-      String(query).includes("last_evidence_at AS lastEvidenceAt"),
-    ).length;
-  } finally {
-    prepare.mockRestore();
+  let counter = nativeActivityLookupCounters.get(db);
+  if (counter === undefined) {
+    counter = { count: 0 };
+    nativeActivityLookupCounters.set(db, counter);
+    const originalPrepare = db.$client.prepare.bind(db.$client);
+    const activeCounter = counter;
+    db.$client.prepare = ((...args: Parameters<typeof db.$client.prepare>) => {
+      const statement = originalPrepare(...args);
+      if (String(args[0]).includes("last_evidence_at AS lastEvidenceAt")) {
+        const originalAll = statement.all.bind(statement);
+        statement.all = ((...allArgs: Parameters<typeof statement.all>) => {
+          activeCounter.count += 1;
+          return originalAll(...allArgs);
+        }) as typeof statement.all;
+      }
+      return statement;
+    }) as typeof db.$client.prepare;
   }
+  const before = counter.count;
+  work();
+  return counter.count - before;
 }
 
 interface OpenTestSessionArgs {

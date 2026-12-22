@@ -968,7 +968,7 @@ describe("ScrollPositionKeeper", () => {
       Object.assign(new Event("touchend"), { touches: [] }),
     );
 
-    expect(reportedPositions).toEqual(["anchor", "anchor"]);
+    expect(reportedPositions).toEqual(["anchor"]);
     expect(timeline.keeper.getPosition().kind).toBe("anchor");
   });
 

@@ -60,6 +60,7 @@ function plugin(status: "starting" | "running") {
     publisherLabel: "BB Official",
     isOrphanedBuiltin: false,
     sourceDisplay: "builtin · keep-awake",
+    update: { tracked: false },
     updateState: { outcome: "pinned", lastCheckAt: 1 },
     enabled: true,
     description: "Keeps hosts awake.",
@@ -89,6 +90,7 @@ it("test-change-reason: upstream tracks lazy imports, so the boot is settled; re
     async () =>
       new Response(
         JSON.stringify({
+          version: PLUGIN_SHELL_SUMMARY_VERSION,
           plugins: [
             plugin(fetchMock.mock.calls.length === 1 ? "starting" : "running"),
           ],
@@ -130,7 +132,12 @@ it("keeps re-checking after a failed plugin-list request until plugins run", asy
           status: 503,
           headers: { "content-type": "application/json" },
         })
-      : new Response(JSON.stringify({ plugins: [plugin(step)] }), {
+      : new Response(
+          JSON.stringify({
+            version: PLUGIN_SHELL_SUMMARY_VERSION,
+            plugins: [plugin(step)],
+          }),
+          {
           headers: { "content-type": "application/json" },
         });
   });

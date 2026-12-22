@@ -93,7 +93,7 @@ it("test-change-reason: upstream holds tracked lazy imports, so the warm-up is s
     markPluginFrontendsSettled();
     release();
   });
-  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  await act(async () => settleLazyModules(vi.runAllTimersAsync()));
   expect(imports.diff).not.toHaveBeenCalled();
   expect(imports.source).not.toHaveBeenCalled();
 

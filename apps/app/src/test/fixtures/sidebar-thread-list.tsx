@@ -19,6 +19,7 @@ import {
 } from "@bb/test-helpers/domain-fixtures";
 import { makeProjectWithThreadsResponse } from "@/test/fixtures/projects";
 import {
+  compactSidebarNavigationQueryKey,
   hostsQueryKey,
   sidebarNavigationQueryKey,
   uiPreferencesQueryKey,
@@ -173,10 +174,9 @@ export function seedSidebarQueryClient(threadCount: number): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  queryClient.setQueryData(
-    sidebarNavigationQueryKey(),
-    buildBootstrap(threadCount),
-  );
+  const bootstrap = buildBootstrap(threadCount);
+  queryClient.setQueryData(sidebarNavigationQueryKey(), bootstrap);
+  queryClient.setQueryData(compactSidebarNavigationQueryKey(), bootstrap);
   queryClient.setQueryData(uiPreferencesQueryKey(), {
     preferences: Object.fromEntries(
       UI_PREFERENCE_KEYS.map((key) => [

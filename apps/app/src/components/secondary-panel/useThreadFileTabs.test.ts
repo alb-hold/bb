@@ -1651,10 +1651,10 @@ describe("useThreadFileTabs file opener diversion", () => {
   });
 
   it("honors a pinned built-in preference from the file search", () => {
-    window.localStorage.setItem(
-      "bb.fileOpenerByExtension",
-      JSON.stringify({ md: "__builtin__" }),
-    );
+    getDefaultStore().set(fileOpenerPreferenceAtom, { md: "__builtin__" });
+    onTestFinished(() => {
+      getDefaultStore().set(fileOpenerPreferenceAtom, {});
+    });
     registerNotesOpener();
     const { result } = renderThreadHook(() =>
       useThreadFileTabsWithActiveTab({

@@ -151,6 +151,7 @@ vi.mock("./ThreadDetailPromptArea", () => ({
 }));
 vi.mock("./useThreadDetailThread", () => ({
   useThreadDetailThread: () => ({
+    thread: fixtures.thread,
     hasThreadDetailBootstrapSettled: true,
     threadDetailBootstrapQuery: { isFetching: false },
     threadQuery: {
