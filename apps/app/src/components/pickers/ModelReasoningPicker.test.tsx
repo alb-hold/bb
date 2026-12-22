@@ -1054,7 +1054,12 @@ describe("ModelReasoningPicker", () => {
       expect(
         await screen.findByRole("button", { name: "Codex", pressed: true }),
       ).not.toBeNull();
-      expect(screen.getAllByText("5.5")).toHaveLength(2);
+      if (compact) {
+        expect(screen.getAllByText("5.5")).toHaveLength(1);
+        expect(screen.getAllByText("GPT-5.5")).toHaveLength(1);
+      } else {
+        expect(screen.getAllByText("GPT-5.5")).toHaveLength(2);
+      }
       const alternateProvider = screen.getByRole("button", {
         name: "Claude Code",
         pressed: false,
@@ -1070,7 +1075,12 @@ describe("ModelReasoningPicker", () => {
       expect(
         screen.getByRole("button", { name: "Claude Code", pressed: true }),
       ).toBe(alternateProvider);
-      expect(screen.getAllByText("5.5")).toHaveLength(1);
+      if (compact) {
+        expect(screen.getAllByText("5.5")).toHaveLength(1);
+        expect(screen.queryByText("GPT-5.5")).toBeNull();
+      } else {
+        expect(screen.getAllByText("GPT-5.5")).toHaveLength(1);
+      }
       expect(onModelChange).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByText("Opus 4.7"));

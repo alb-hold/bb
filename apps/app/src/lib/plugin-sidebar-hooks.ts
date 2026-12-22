@@ -224,7 +224,10 @@ export function useSidebarThreads(
     { ...filter, archived: false },
     { enabled: scoped && enabled },
   );
-  const paginate = !scoped && options?.experimental_paginateActive === true;
+  const paginate =
+    !scoped &&
+    options?.experimental_paginateActive === true &&
+    options?.experimental_previewRows !== true;
   const limit = paginate ? options?.limit : undefined;
   const query = useSidebarNavigation({
     view: paginate ? "compact" : !scoped ? "full" : undefined,
@@ -237,23 +240,25 @@ export function useSidebarThreads(
     limit,
   );
   const compactPaginated = paginate && compactData?.page !== undefined;
+  const useCompactPaging =
+    paginate && (bootstrap === undefined || compactData?.page !== undefined);
   const selectedThreadId = useSelectedSidebarThreadId();
   const preview = useSidebarNavigationPreviewWithSelected(selectedThreadId);
   const previewRows =
     !scoped &&
     enabled &&
     active &&
-    !compactPaginated &&
+    !useCompactPaging &&
     options?.experimental_previewRows === true;
   const paging = useSidebarNavigationPaging({
-    enabled: !scoped && enabled && active && !compactPaginated,
+    enabled: !scoped && enabled && active && !useCompactPaging,
   });
   useEffect(() => {
     if (
       !scoped &&
       enabled &&
       active &&
-      !compactPaginated &&
+      !useCompactPaging &&
       !previewRows &&
       paging.hasNextPage &&
       !paging.isFetchingNextPage &&
@@ -261,7 +266,7 @@ export function useSidebarThreads(
     ) {
       void paging.fetchNextPage();
     }
-  }, [scoped, enabled, active, compactPaginated, paging, previewRows]);
+  }, [scoped, enabled, active, useCompactPaging, paging, previewRows]);
   const complete = query.isPlaceholderData ? undefined : bootstrap;
   const fullOrPreview = !enabled
     ? undefined
@@ -271,7 +276,7 @@ export function useSidebarThreads(
         (query.isPlaceholderData ? (preview ?? undefined) : undefined));
   const navigation = compactPaginated ? compactData : fullOrPreview;
   const overview =
-    !compactPaginated && complete === undefined ? preview?.overview : undefined;
+    !useCompactPaging && complete === undefined ? preview?.overview : undefined;
   const activePages = useMemo<
     PluginSidebarThreadsState["experimental_activePages"]
   >(

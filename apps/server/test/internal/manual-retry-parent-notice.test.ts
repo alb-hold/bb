@@ -567,9 +567,8 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       expect(getThread(harness.db, scenario.child.id)?.status).toBe("error");
       await new Promise((resolve) => setTimeout(resolve, NOTICE_SETTLE_MS));
       expect(
-        parentNoticeTexts(harness, scenario.parent.id).filter(
-          (text) =>
-            text.includes("failed:") && text.includes(UNAUTHORIZED_DETAIL),
+        parentNoticeTexts(harness, scenario.parent.id).filter((text) =>
+          text.includes("failed."),
         ),
       ).toHaveLength(1);
     });

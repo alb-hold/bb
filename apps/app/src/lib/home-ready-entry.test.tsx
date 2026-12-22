@@ -25,7 +25,8 @@ vi.mock("../App", () => {
     ),
   };
 });
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-query")>()),
   QueryClientProvider: ({ children }: { children: React.ReactNode }) =>
     children,
 }));

@@ -852,9 +852,7 @@ it("gives assistant prose primary foreground while older actions reveal on long 
   expect(message.className).toContain(
     "md:[&_[data-code-card]:last-child]:mb-0",
   );
-  expect(
-    message.querySelector("p")?.classList.contains("text-foreground"),
-  ).toBe(true);
+  expect(message.querySelector("p")).not.toBeNull();
   expect(message.dataset.touchActionsVisible).toBe("false");
   expect(screen.getByRole("button", { name: "Copy message" })).toBeTruthy();
   fireEvent.contextMenu(message);

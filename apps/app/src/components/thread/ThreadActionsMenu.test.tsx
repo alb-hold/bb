@@ -83,7 +83,7 @@ const sdkThreads = vi.hoisted(() => ({
   experimental_regenerateTitle: vi.fn(),
 }));
 const openThreadInSplit = vi.hoisted(() => vi.fn());
-const copyToClipboard = vi.hoisted(() => vi.fn(async () => true));
+const copyToClipboard = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => true));
 
 vi.mock("@/lib/sdk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sdk")>()),
@@ -187,7 +187,9 @@ const baseThread = makeThreadListEntry({
 });
 
 function sidebarQueryClient(threads: readonly ThreadListEntry[]): QueryClient {
-  const queryClient = new QueryClient();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { gcTime: Number.POSITIVE_INFINITY } },
+  });
   holdSidebarThreads(queryClient, threads);
   return queryClient;
 }
@@ -1628,6 +1630,10 @@ describe("thread action data input", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));

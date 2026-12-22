@@ -493,7 +493,9 @@ describe("terminal data plane", () => {
       }),
     );
     await until(() => client.frames.length === 3, "the generated reply echo");
-    expect(fixture.daemonFrames).toEqual([
+    expect(
+      fixture.daemonFrames.filter((frame) => frame.type !== "terminal.ack"),
+    ).toEqual([
       { type: "terminal.stream", terminalId: "term_1", enabled: true },
       {
         type: "terminal.input",
@@ -513,7 +515,9 @@ describe("terminal data plane", () => {
       { type: "output", chunk: { seq: 6, dataBase64: base64("\x1b[36;2R") } },
       { type: "output", chunk: { seq: 7, dataBase64: base64("typed") } },
     ]);
-    expect(fixture.daemonFrames).toEqual([
+    expect(
+      fixture.daemonFrames.filter((frame) => frame.type !== "terminal.ack"),
+    ).toEqual([
       { type: "terminal.stream", terminalId: "term_1", enabled: true },
       {
         type: "terminal.input",

@@ -422,7 +422,7 @@ it("centers the contained side-chat transcript and composer like the main chat",
 
   expect(mainTranscript).toEqual({
     centered: true,
-    width: "max-w-[760px]",
+    width: "max-w-[var(--bb-content-measure,760px)]",
     gutters: ["px-4"],
   });
   expect(mainComposer).toEqual(mainTranscript);
