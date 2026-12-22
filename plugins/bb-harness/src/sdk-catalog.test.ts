@@ -81,8 +81,10 @@ describe("the generated catalog of the bb SDK", () => {
       "binary projects.attachments.upload",
       "subscribe subscribe",
       "binary system.transcribeVoice",
+      "stream terminals.experimental_follow",
       "binary threads.experimental_export",
       "binary threads.experimental_import",
+      "binary writingAssistance.transcribeDictationSegment",
     ]);
     for (const entry of blocked) {
       expect(entry.blocked?.reason.length, entry.name).toBeGreaterThan(40);
@@ -327,7 +329,7 @@ describe("checking a call against the catalog", () => {
       }),
     ).toEqual([
       "args.input[0].text: expected a string, got 5",
-      'args.mode: expected one of "auto", "queue-if-active", "start", "steer", "steer-if-active", "steer-if-supported", got "soon"',
+      'args.mode: expected one of "auto", "inbox", "queue-if-active", "start", "steer", "steer-if-active", "steer-if-supported", got "soon"',
     ]);
     expect(
       problems("threads.spawn", {
