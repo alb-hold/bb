@@ -11,10 +11,10 @@ import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
 import type { ClaudePermissionMode } from "../interactive-contract.js";
 import type {
   ClaudeMutableFlagSettings,
-  ClaudeSandboxSettings,
   ClaudeSdkReasoningEffort,
   SdkSessionOptions,
 } from "./sdk-session.js";
+import type { SettingsCompatibleSandbox } from "./pinned-settings.js";
 
 export interface BuildSessionOptionsArgs {
   additionalWorkspaceWriteRoots?: readonly string[];
@@ -144,7 +144,7 @@ function isWorkspaceWriteSession(params: WorkspaceWriteSandboxArgs): boolean {
 
 export function buildWorkspaceWriteSandbox(
   params: WorkspaceWriteSandboxArgs,
-): ClaudeSandboxSettings | undefined {
+): SettingsCompatibleSandbox | undefined {
   if (!params.sandboxEnabled || !isWorkspaceWriteSession(params)) {
     return undefined;
   }

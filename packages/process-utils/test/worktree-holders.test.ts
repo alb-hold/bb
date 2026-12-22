@@ -15,6 +15,7 @@ import {
   mapLsofError,
   scanWorktreeHolders,
   useDoubtRecheckWaitForTests,
+  useScanClockForTests,
 } from "../src/worktree-holders.js";
 
 beforeEach(() => {
@@ -23,6 +24,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useDoubtRecheckWaitForTests(null);
+  useScanClockForTests(null);
 });
 
 const roots: string[] = [];
@@ -497,9 +499,8 @@ function busyProcReader(shape: {
     readdir: async (target) => {
       if (procReadIsSynchronous(target)) spin();
       if (target === "/proc") return [...pids.map(String), "self"];
-      const match = /^\/proc\/(\d+)(?:\/task\/\d+)?\/(task|fd|map_files)$/u.exec(
-        target,
-      );
+      const match =
+        /^\/proc\/(\d+)(?:\/task\/\d+)?\/(task|fd|map_files)$/u.exec(target);
       if (match === null || !pids.includes(Number(match[1]))) return gone();
       const pid = Number(match[1]);
       if (match[2] === "task")
@@ -511,8 +512,7 @@ function busyProcReader(shape: {
       if (procReadIsSynchronous(target)) spin();
       if (target.endsWith("/ns/mnt")) return "mnt:[1]";
       if (target.endsWith("/root")) return "/";
-      if (target.endsWith("/cwd") || target.endsWith("/exe"))
-        return "/usr/bin";
+      if (target.endsWith("/cwd") || target.endsWith("/exe")) return "/usr/bin";
       const descriptor = /\/fd\/(\d+)$/u.exec(target);
       if (descriptor === null) return gone();
       return Number(descriptor[1]) % 2 === 0
@@ -548,9 +548,7 @@ describe("event loop responsiveness during scans", () => {
     }, 2);
     try {
       const scans = await Promise.all(
-        Array.from({ length: 4 }, () =>
-          scanLinux("/work/tree", proc, 4242),
-        ),
+        Array.from({ length: 4 }, () => scanLinux("/work/tree", proc, 4242)),
       );
       longestGap = Math.max(longestGap, performance.now() - last);
       expect(scans.map((scan) => scan.status)).toEqual([
@@ -564,6 +562,47 @@ describe("event loop responsiveness during scans", () => {
     }
     expect(longestGap).toBeLessThan(150);
   }, 60_000);
+
+  it("re-yields resumed continuations to new event-loop turns once an 8ms slice expires", async () => {
+    let clock = 0;
+    useScanClockForTests(() => clock);
+    let turn = 0;
+    let bumpScheduled = false;
+    const observeTurn = (): number => {
+      if (!bumpScheduled) {
+        bumpScheduled = true;
+        setImmediate(() => {
+          turn += 1;
+          bumpScheduled = false;
+        });
+      }
+      return turn;
+    };
+    const base = busyProcReader({ processes: 3, threads: 1, descriptors: 2 });
+    const statTurns: number[] = [];
+    const proc: ProcReader = {
+      ...base,
+      readdir: async (target) => {
+        const entries = await base.readdir(target);
+        if (target === "/proc") {
+          clock += 8;
+        }
+        return entries;
+      },
+      readFile: async (target) => {
+        const currentTurn = observeTurn();
+        if (/^\/proc\/100[024]\/stat$/u.test(target)) {
+          statTurns.push(currentTurn);
+          clock += 8;
+        }
+        return base.readFile(target);
+      },
+    };
+    const scan = await scanLinux("/work/tree", proc, 4242);
+    expect(scan.status).toBe("clear");
+    expect(statTurns).toHaveLength(3);
+    expect(new Set(statTurns).size).toBe(3);
+  });
 });
 
 describe("scan scheduler", () => {
@@ -2343,10 +2382,7 @@ print(data, flush=True)`,
       expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
       expect(Number.isInteger(forged) && forged > 1).toBe(true);
       expect(Number.isInteger(fork1) && fork1 > 1).toBe(true);
-      skip(
-        !(await nonDumpable(forged)),
-        "the kernel lets this user read it",
-      );
+      skip(!(await nonDumpable(forged)), "the kernel lets this user read it");
       const status = await hostProc.readFile(`/proc/${forged}/status`);
       const ppidMatch = /^PPid:\s+(\d+)$/mu.exec(status);
       expect(ppidMatch).not.toBeNull();
@@ -2356,7 +2392,9 @@ print(data, flush=True)`,
       const only: ProcReader = {
         ...hostProc,
         readdir: async (target) =>
-          target === "/proc" ? ["self", String(forged)] : hostProc.readdir(target),
+          target === "/proc"
+            ? ["self", String(forged)]
+            : hostProc.readdir(target),
       };
       const scan = await scanLinux(directory, only);
       expect(scan.status).not.toBe("clear");
@@ -2373,8 +2411,7 @@ print(data, flush=True)`,
       if (Number.isInteger(forged) && forged > 1) {
         try {
           process.kill(forged, "SIGKILL");
-        } catch {
-        }
+        } catch {}
       }
     }
   });
@@ -2486,7 +2523,12 @@ describe("faked session processes (systemd, (sd-pam), ssh-agent)", () => {
     aliasCwd?: string;
   }
 
-  function fakeStat(pid: number, comm: string, ppid: number, startTicks: number): string {
+  function fakeStat(
+    pid: number,
+    comm: string,
+    ppid: number,
+    startTicks: number,
+  ): string {
     return `${pid} (${comm}) S ${ppid} ${pid} ${pid} 0 -1 4194624 0 0 0 0 0 0 0 0 20 0 1 0 ${startTicks} 0 0 0`;
   }
 

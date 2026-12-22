@@ -83,7 +83,9 @@ setInterval(() => {}, 60_000);
 
 const LEGACY_V2_WORKER_SOURCE = `
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [modulePath, pluginId, dataDir, socketPath, childScriptPath, childMode, controlDir] = process.argv.slice(2);
@@ -165,7 +167,9 @@ const server = createServer((socket) => {
   });
 });
 
-server.listen(socketPath);
+server.listen(socketPath, () => {
+  writeFileSync(join(controlDir, "listening"), "");
+});
 `;
 
 describe("idle reaping of adopted provider sessions", () => {
@@ -316,6 +320,7 @@ describe("idle reaping of adopted provider sessions", () => {
       label: "legacy worker socket listening",
       predicate: () =>
         existsSync(paths.socketPath) &&
+        existsSync(join(controlDir, "listening")) &&
         (childMode === "none" || existsSync(join(controlDir, "ready"))),
       timeoutMs: WORKER_EXIT_TIMEOUT_MS,
     });

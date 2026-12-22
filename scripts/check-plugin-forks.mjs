@@ -15,7 +15,11 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { SHIMMED_TYPE_PACKAGES } from "../packages/plugin-build/src/runtime-shims.mjs";
-import { affectedPluginForks } from "./lib/ci-plugin-forks.mjs";
+import {
+  affectedPluginForks,
+  InvalidForkablePluginError,
+  selectForkablePluginDirs,
+} from "./lib/ci-plugin-forks.mjs";
 import {
   forkPluginPackageJson,
   forkPluginTsconfig,
@@ -23,6 +27,10 @@ import {
   registryItemsForImports,
   registryPackages,
 } from "./lib/plugin-fork.mjs";
+import {
+  checkPluginForkAndReleaseNodeModules,
+  copyPluginForkEvidence,
+} from "./lib/plugin-fork-workspace.mjs";
 
 const run = promisify(execFile);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -85,29 +93,15 @@ const selectedPluginDirs =
     ? requested
     : affectedPluginForks(repoRoot, changedFrom, forkable);
 const shardArg = args.find((arg) => arg.startsWith("--shard="));
-let pluginDirs = selectedPluginDirs;
-if (shardArg !== undefined) {
-  const match = /^--shard=([1-9]\d*)\/([1-9]\d*)$/u.exec(shardArg);
-  const index = Number(match?.[1]);
-  const count = Number(match?.[2]);
-  if (
-    !Number.isSafeInteger(index) ||
-    !Number.isSafeInteger(count) ||
-    index > count
-  ) {
-    throw new Error("--shard requires an index/count with 1 <= index <= count");
-  }
-  pluginDirs = selectedPluginDirs.filter(
-    (_, position) => position % count === index - 1,
-  );
-}
-for (const pluginDir of selectedPluginDirs) {
-  if (!forkable.includes(pluginDir)) {
-    console.error(
-      `${pluginDir} is not listed in scripts/forkable-plugins.json\n\n${USAGE}`,
-    );
+let pluginDirs;
+try {
+  pluginDirs = selectForkablePluginDirs(selectedPluginDirs, forkable, shardArg);
+} catch (error) {
+  if (error instanceof InvalidForkablePluginError) {
+    console.error(`${error.message}\n\n${USAGE}`);
     process.exit(1);
   }
+  throw error;
 }
 
 if (args.includes("--list")) {
@@ -388,7 +382,12 @@ try {
         let stage = "success";
         console.log(`Checking ${pluginDir} …`);
         try {
-          await checkPlugin(pluginDir, workDir, sdkTarball, log);
+          await checkPluginForkAndReleaseNodeModules({
+            checkPlugin: () => checkPlugin(pluginDir, workDir, sdkTarball, log),
+            keep,
+            pluginDir,
+            workDir,
+          });
         } catch (error) {
           failures.push({ pluginDir, error });
           stage =
@@ -403,20 +402,12 @@ try {
   );
   if (evidenceDir !== null) {
     for (const result of results) {
-      const target = join(evidenceDir, basename(result.pluginDir));
-      await mkdir(target, { recursive: true });
-      for (const name of ["package.json", "package-lock.json"]) {
-        await cp(
-          join(workDir, basename(result.pluginDir), name),
-          join(target, name),
-        ).catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-      await writeFile(
-        join(target, "result.json"),
-        `${JSON.stringify(result, null, 2)}\n`,
-      );
+      await copyPluginForkEvidence({
+        evidenceDir,
+        pluginDir: result.pluginDir,
+        result,
+        workDir,
+      });
     }
   }
   if (failures.length > 0) {

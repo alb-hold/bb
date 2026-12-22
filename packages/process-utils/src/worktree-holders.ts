@@ -399,13 +399,19 @@ const GONE_CODES = new Set(["ENOENT", "ESRCH", "ENOTDIR"]);
 
 type Read<T> = { value: T } | { gone: true } | { failed: string };
 
-let sliceStartedAt = performance.now();
+let activeScanNow: () => number = () => performance.now();
+let sliceStartedAt = activeScanNow();
 let sliceYield: Promise<void> | null = null;
+
+export function useScanClockForTests(now: (() => number) | null): void {
+  activeScanNow = now ?? (() => performance.now());
+  sliceStartedAt = activeScanNow();
+}
 
 function yieldToEventLoop(): Promise<void> {
   sliceYield ??= new Promise<void>((resolve) => {
     setImmediate(() => {
-      sliceStartedAt = performance.now();
+      sliceStartedAt = activeScanNow();
       sliceYield = null;
       resolve();
     });
@@ -414,7 +420,10 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 async function readOptional<T>(read: () => Promise<T>): Promise<Read<T>> {
-  if (performance.now() - sliceStartedAt >= SCAN_SLICE_MS) {
+  while (
+    sliceYield !== null ||
+    activeScanNow() - sliceStartedAt >= SCAN_SLICE_MS
+  ) {
     await yieldToEventLoop();
   }
   try {
@@ -1869,7 +1878,8 @@ async function isSessionProcess(
   if (facts === null || !ownedBy(facts, self.uid)) return false;
   if (cause === "its capabilities exceed the daemon's")
     return isUserSystemd(facts, self.uid, ownCapabilities);
-  if (facts.comm === "sshd-session") return isSshdSession(proc, facts, self.uid);
+  if (facts.comm === "sshd-session")
+    return isSshdSession(proc, facts, self.uid);
   if (facts.comm === "(sd-pam)") {
     const parent = await sessionFacts(proc, facts.parent);
     return (
@@ -1992,7 +2002,7 @@ export async function scanLinux(
       offset < targets.length;
       offset += LINUX_SCAN_CONCURRENCY
     ) {
-      if (offset > 0) await new Promise((resolve) => setImmediate(resolve));
+      if (offset > 0) await yieldToEventLoop();
       const batch = targets.slice(offset, offset + LINUX_SCAN_CONCURRENCY);
       const results = await Promise.all(
         batch.map(async (pid) => {
