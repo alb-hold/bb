@@ -3689,6 +3689,10 @@ function awaitingTurnStartPastDeadline(deadline: number) {
     eq(threads.status, "active"),
     isNull(threads.deletedAt),
     lte(threads.statusChangedAt, deadline),
+    sql`NOT EXISTS (
+      SELECT 1 FROM ${forkNativeTerminalThreads}
+      WHERE ${forkNativeTerminalThreads.threadId} = ${threads.id}
+    )`,
     sql`COALESCE((
       SELECT latest.created_at
       FROM ${events} AS latest INDEXED BY events_thread_type_sequence_idx

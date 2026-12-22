@@ -428,7 +428,10 @@ export function listNativeTerminalThreadsNeedingStatusCheck(
        FROM fork_native_terminal_threads n
        JOIN threads th ON th.id = n.thread_id
        LEFT JOIN terminal_sessions t ON t.id = n.terminal_session_id
-       WHERE th.status IN ('active', 'idle')
+       WHERE (
+           th.status IN ('active', 'idle')
+           OR (th.status = 'error' AND COALESCE(t.status, '') IN ('starting', 'running'))
+         )
          AND th.provider_id = n.provider_id
          AND th.archived_at IS NULL
          AND th.deleted_at IS NULL

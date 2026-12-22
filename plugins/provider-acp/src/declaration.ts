@@ -56,7 +56,13 @@ const AGY_NATIVE_TERMINAL: NonNullable<
           present: ["tool_calls.0"],
         },
         {
-          equals: { type: "GENERIC", source: "MODEL", status: "RUNNING" },
+          equals: { source: "MODEL", status: "RUNNING" },
+        },
+        {
+          equals: { type: "SYSTEM_MESSAGE", source: "SYSTEM" },
+        },
+        {
+          equals: { type: "CHECKPOINT", source: "SYSTEM" },
         },
       ],
       idle: [
