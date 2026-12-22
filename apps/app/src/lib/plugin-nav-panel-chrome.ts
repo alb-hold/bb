@@ -1,10 +1,9 @@
 import { useEffect, useMemo } from "react";
 import { z } from "zod";
 import { createLastKnownCache } from "@/lib/last-known-cache";
+import { usePluginFrontendBootComplete } from "@/lib/plugin-frontend-boot-state";
 import {
-  usePluginFrontendBootComplete,
-} from "@/lib/plugin-frontend-boot-state";
-import {
+  useIsPluginFrontendLoadFinished,
   usePluginSlotKind,
   type PluginNavPanelSlot,
 } from "@/lib/plugin-slots";
@@ -59,16 +58,10 @@ export function writeLastKnownPluginNavPanelChrome(
   chromeCache.write(CHROME_CACHE_KEY, [...chrome]);
 }
 
-export function readRememberedPluginNavPanelChrome(
-  settled: boolean,
-): PluginNavPanelChrome[] {
-  return settled ? [] : readLastKnownPluginNavPanelChrome();
-}
-
 export function mergePluginNavPanelChrome(
   remembered: readonly PluginNavPanelChrome[],
   navPanels: readonly PluginNavPanelSlot[],
-  isPluginSettled: (pluginId: string) => boolean = () => false,
+  isPluginSettled: (pluginId: string) => boolean,
 ): PluginNavPanelChromeEntry[] {
   const live = navPanels.map((panel) => ({
     chrome: pluginNavPanelChromeOf(panel),
@@ -108,14 +101,19 @@ export function rememberPluginNavPanelChrome(
 
 export function usePluginNavPanelChrome(): PluginNavPanelChromeEntry[] {
   const bootComplete = usePluginFrontendBootComplete();
+  const isLoadFinished = useIsPluginFrontendLoadFinished();
   const navPanels = usePluginSlotKind("navPanels");
   return useMemo(() => {
     const remembered = readLastKnownPluginNavPanelChrome();
-    const entries = mergePluginNavPanelChrome(remembered, navPanels);
+    const entries = mergePluginNavPanelChrome(
+      remembered,
+      navPanels,
+      isLoadFinished,
+    );
     return bootComplete
       ? entries.filter((entry) => entry.panel !== null)
       : entries;
-  }, [navPanels, bootComplete]);
+  }, [navPanels, bootComplete, isLoadFinished]);
 }
 
 export function useRememberPluginNavPanelChrome(): void {

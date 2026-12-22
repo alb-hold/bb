@@ -727,17 +727,26 @@ function getLoadingPluginIds(): ReadonlySet<string> | null {
   return loadingPluginIds;
 }
 
-export function useIsPluginFrontendSettled(): (pluginId: string) => boolean {
-  const allSettled = usePluginFrontendsSettled();
+export function useIsPluginFrontendLoadFinished(): (
+  pluginId: string,
+) => boolean {
   const loading = useSyncExternalStore(
     subscribePluginSlots,
     getLoadingPluginIds,
     getLoadingPluginIds,
   );
   return useMemo(
-    () => (pluginId: string) =>
-      allSettled || (loading !== null && !loading.has(pluginId)),
-    [allSettled, loading],
+    () => (pluginId: string) => loading !== null && !loading.has(pluginId),
+    [loading],
+  );
+}
+
+export function useIsPluginFrontendSettled(): (pluginId: string) => boolean {
+  const allSettled = usePluginFrontendsSettled();
+  const isLoadFinished = useIsPluginFrontendLoadFinished();
+  return useMemo(
+    () => (pluginId: string) => allSettled || isLoadFinished(pluginId),
+    [allSettled, isLoadFinished],
   );
 }
 

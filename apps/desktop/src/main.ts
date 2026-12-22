@@ -194,7 +194,10 @@ import {
   type ConnectSessionRenewal,
 } from "./connect-session-renewal.js";
 import { registerDesktopShutdownSignalHandlers } from "./desktop-shutdown.js";
-import { queryQuitActivity } from "./quit-guard.js";
+import {
+  queryQuitActivity,
+  readDesktopQuitActivityStatus,
+} from "./quit-guard.js";
 import { stopOwnedRuntimeProcess } from "./owned-runtime-shutdown.js";
 import {
   createDesktopWindowFactory,
@@ -2487,29 +2490,28 @@ const quitController = createDesktopQuitController({
     if (runtime === null || runtime.ownership !== "spawned") {
       return { confirmDesktopQuit: false, runningAgentCount: 0 };
     }
-    const response = await localServerFetch(
-      new URL("/api/v1/system/quit-status", runtime.serverUrl),
-      {
-        signal: AbortSignal.timeout(3000),
-      },
-    );
-    if (!response.ok)
-      throw new Error(`Quit status request failed: ${response.status}`);
-    const status = desktopQuitStatusSchema.parse(await response.json());
-    try {
-      const activity = await queryQuitActivity({
-        serverUrl: runtime.serverUrl,
-        signal: AbortSignal.timeout(1000),
-        fetchImpl: localServerFetch,
+    const { nativeTerminalCount, ...status } =
+      await readDesktopQuitActivityStatus({
+        async readServerStatus() {
+          const response = await localServerFetch(
+            new URL("/api/v1/system/quit-status", runtime.serverUrl),
+            {
+              signal: AbortSignal.timeout(3000),
+            },
+          );
+          if (!response.ok)
+            throw new Error(`Quit status request failed: ${response.status}`);
+          return desktopQuitStatusSchema.parse(await response.json());
+        },
+        readActivity: () =>
+          queryQuitActivity({
+            serverUrl: runtime.serverUrl,
+            signal: AbortSignal.timeout(1000),
+            fetchImpl: localServerFetch,
+          }),
       });
-      lastQuitNativeTerminalCount = activity.nativeTerminals;
-    } catch {
-      lastQuitNativeTerminalCount = 0;
-    }
-    return {
-      confirmDesktopQuit: status.confirmDesktopQuit,
-      runningAgentCount: status.runningAgentCount + lastQuitNativeTerminalCount,
-    };
+    lastQuitNativeTerminalCount = nativeTerminalCount;
+    return status;
   },
   async confirm(count) {
     const localServerLabel =
