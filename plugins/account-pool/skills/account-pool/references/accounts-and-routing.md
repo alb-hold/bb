@@ -1,8 +1,4 @@
-Use the model menu's Subscription selector or
-`bb pool select <thread-id> <claude|codex> [<account-id>|automatic]` to read or
-choose an account for one conversation. Automatic is the default. Explicit choices never silently fail over and do not reorder the pool. Existing-thread changes require an idle or failed conversation with no queued messages. The read/write RPCs are `routing.selection.get` and `routing.selection.set`; their inputs are `{threadId, provider}` and `{threadId, provider, accountId}`, where `accountId: null` restores Automatic. For new threads, use the
-`experimental_pluginCreateData: {"account-pool": {provider: "claude", accountId: "<uuid>"}}`
-field with `threads.spawn`, or pass that JSON to `bb thread spawn --plugin-create-data`. This persists the pin before Fleet's initial admission check. The same draft data works for ordinary Enter/button sends and programmatic composer submissions. No entry means Automatic. Choices require a local pool; choose Automatic when proxying a parent pool. For native terminals, the hub resolves the conversation's current account choice at the start of each request. A retained bridge credential keeps the account chosen when it was issued; a new bridge turn's credential uses the current selection. A request already in flight keeps its choice. Native Codex launches use the same environment-backed provider configuration as chat turns; no token is passed in command arguments. Native launch credentials live only in the server process. Existing scoped credential files are converted to SHA-256 digests at startup; bridge credentials remain reusable for authentication across restarts through these digests. Older builds discard digest-only records and reissue a token on the next chat turn or thread start. Reopen a native terminal after downgrading. Reopen the terminal after a server restart to obtain a new credential. Machine token rotation also revokes derived conversation credentials after the existing ten-minute grace period; reopen the terminal after that grace expires.
+Use the model menu's Subscription selector or `bb pool select <thread-id> <claude|codex> [<account-id>|automatic]` to read or choose an account for one conversation. Automatic is the default. Explicit choices never silently fail over and do not reorder the pool. Existing-thread changes require an idle or failed conversation with no queued messages. The read/write RPCs are `routing.selection.get` and `routing.selection.set`; their inputs are `{threadId, provider}` and `{threadId, provider, accountId}`, where `accountId: null` restores Automatic. For new threads, use the `experimental_pluginCreateData: {"account-pool": {provider: "claude", accountId: "<uuid>"}}` field with `threads.spawn`, or pass that JSON to `bb thread spawn --plugin-create-data`. This persists the pin before Fleet's initial admission check. The same draft data works for ordinary Enter/button sends and programmatic composer submissions. No entry means Automatic. Choices require a local pool; choose Automatic when proxying a parent pool. For native terminals, the hub resolves the conversation's current account choice at the start of each request. A retained bridge credential keeps the account chosen when it was issued; a new bridge turn's credential uses the current selection. A request already in flight keeps its choice. Native Codex launches use the same environment-backed provider configuration as chat turns; no token is passed in command arguments. Native launch credentials live only in the server process. Existing scoped credential files are converted to SHA-256 digests at startup; bridge credentials remain reusable for authentication across restarts through these digests. Older builds discard digest-only records and reissue a token on the next chat turn or thread start. Reopen a native terminal after downgrading. Reopen the terminal after a server restart to obtain a new credential. Machine token rotation also revokes derived conversation credentials after the existing ten-minute grace period; reopen the terminal after that grace expires.
 
 The builtin Account Pooler plugin is disabled by default. Enable it, add Claude or Codex credentials, and inspect its proxy routes and account quota with:
 
@@ -35,11 +31,9 @@ bb pool bypass <thread-id> [--off]
 bb pool bypass get <thread-id>
 ```
 
-`bb pool bypass get <thread-id>` reads whether that thread currently bypasses
-Account Pooler routing. It is read-only; `bb pool bypass <thread-id> [--off]` continues to enable or disable the bypass.
+`bb pool bypass get <thread-id>` reads whether that thread currently bypasses Account Pooler routing. It is read-only; `bb pool bypass <thread-id> [--off]` continues to enable or disable the bypass.
 
-Every command accepts `--json` and `--help`. `bb pool --help` lists the commands; `bb pool <command> --help` prints that command's arguments, options, and rules, including which flags cannot be combined. Unknown commands, unknown flags, and stray arguments are rejected with the nearest suggestion rather than ignored, and a failing invocation that carries `--json` also prints
-`{"ok":false,"error":{"code","message","hint"}}` on stdout.
+Every command accepts `--json` and `--help`. `bb pool --help` lists the commands; `bb pool <command> --help` prints that command's arguments, options, and rules, including which flags cannot be combined. Unknown commands, unknown flags, and stray arguments are rejected with the nearest suggestion rather than ignored, and a failing invocation that carries `--json` also prints `{"ok":false,"error":{"code","message","hint"}}` on stdout.
 
 ### One-time cleanup after upgrading
 
@@ -67,359 +61,63 @@ Every command accepts `--json` and `--help`. `bb pool --help` lists the commands
 
 Pooled Codex native terminals and chat bridges exclude pool variables from model-run shell environments and their shell snapshots. Codex itself retains the credential in memory to authenticate pool requests.
 
-The host reads `CODEX_HOME/config.toml` (default `~/.codex/config.toml`) without changing it. Existing `shell_environment_policy.exclude`, `include_only`, and canonical filters keep their restrictions. Invalid or conflicting policy shapes, legacy top-level `profile`, or `set` entries that restore pool variables refuse a pooled launch. Move a policy from `/etc/codex/config.toml`,
-`/etc/codex/managed_config.toml`, or an ancestor `.codex/config.toml` to the user
-file before using pooled launches. A present macOS managed-preference plist for
-`com.openai.codex` also refuses pooled launches without reading its contents;
-remove the managed source through its administrator. Errors name the file and
-setting. Windows pooled launches are unsupported. Unpooled launches are unchanged.
+The host reads `CODEX_HOME/config.toml` (default `~/.codex/config.toml`) without changing it. Existing `shell_environment_policy.exclude`, `include_only`, and canonical filters keep their restrictions. Invalid or conflicting policy shapes, legacy top-level `profile`, or `set` entries that restore pool variables refuse a pooled launch. Move a policy from `/etc/codex/config.toml`, `/etc/codex/managed_config.toml`, or an ancestor `.codex/config.toml` to the user file before using pooled launches. A present macOS managed-preference plist for `com.openai.codex` also refuses pooled launches without reading its contents; remove the managed source through its administrator. Errors name the file and setting. Windows pooled launches are unsupported. Unpooled launches are unchanged.
 
-The desktop app's Sign in buttons open the same URLs in a clean in-app window with an empty,
-non-persistent session, so the browser's own claude.ai or ChatGPT account is never reused, and
-finish the Claude login from the redirect; the CLI has no window, so it prints the URL.
+The desktop app's Sign in buttons open the same URLs in a clean in-app window with an empty, non-persistent session, so the browser's own claude.ai or ChatGPT account is never reused, and finish the Claude login from the redirect; the CLI has no window, so it prints the URL.
 
-Claude `--login` starts a PKCE session, prints a browser URL and session ID,
-then exits. Pipe the manual callback code to `account login-complete` with that
-session ID within ten minutes. Its command hint uses the absolute path of the
-running bb executable. Codex `--login` prints a device verification
-URL, one-time code, session ID, and an `account login-poll` command that waits
-for authorization. OAuth codes and API keys must be piped through stdin, and either
-browser may be on a different machine from the bb server. New accounts join the
-end of the provider's priority order by default; rename them with
-`bb pool account rename <id> <label>`. The plugin settings page offers the same
-flows through **Add subscription**. Newly added or enabled accounts are
-available without a plugin reload. With an
-enabled account whose secret file remains readable and valid, matching Claude
-Code or Codex sessions receive the pool route and a secret token scoped to
-their thread. The machine token itself is never handed to an agent. Claude Code
-also receives `ENABLE_TOOL_SEARCH=true`, so tool search stays on through the
-pool, and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so Opus keeps its 1M
-context window instead of the 200k fallback for custom base URLs. Its token is
-also sent as `x-bb-account-pool-token` through `ANTHROPIC_CUSTOM_HEADERS`,
-because a remote machine's bb proxy replaces `Authorization` with the machine's
-host key.
-Claude Code skips its served model catalog behind the pool and lists only the
-models it cached under a personal login, so the pool also contributes
-`BB_CLAUDE_MODELS_URL`. The Claude Code model picker then lists the models
-that pooled accounts can use from that hub route, newest first after Claude
-Code's default, including newly released ones.
-Codex receives `CODEX_OPENAI_BASE_URL` and the secret
-`CODEX_POOL_AUTH_TOKEN`; bb applies them as in-memory app-server and native CLI config.
-Codex image generation and editing use the same authenticated pool route.
-Tokens are never printed. `status` prunes tokens for unenrolled machines and
-shows token timestamps plus recently routed threads whose machines need a
-local Claude login before the pool can be disabled safely. Rotation keeps the
-prior token valid for ten minutes. Agents should pipe API keys to
-`--api-key-stdin`; the CLI rejects inline secret values. Prefer `--import` for
-an existing Claude Code login. The CLI Codex import path reads
-`~/.codex/auth.json` on the bb server host. `bb pool account add --provider gemini --import [--home <dir>]` pools an Antigravity sign-in. It loads Code Assist from the daily endpoint first and falls back to prod, then onboarding, only when daily has no project. When onboarding would otherwise go to standard-tier on prod with no project and no `GOOGLE_CLOUD_PROJECT`, bb onboards on daily to the default tier daily offers and takes the Google-managed project instead. An account Google serves on prod also loads prod and keeps prod's project when prod has one. Every Code Assist call sends the Antigravity runtime User-Agent, `antigravity/acp/<version> (aidev_client; os_type=<os>; arch=<arch>)`, with the version read from the installed `antigravity-acp` agent's ACP `initialize` reply; the import fails with a clear message when that version cannot be read. A usage refresh keeps using the last version it read when a later read fails; if no version was ever read, the account's usage status shows a `runtime_version` error and no Code Assist call is made. Add `--dry-run` to run the same checks without adding or onboarding anything: it prints whether the sign-in came from a token file or the keychain, the last 6 characters of the OAuth client id and where that client came from, the stored and refreshed token expiry times, the request User-Agent, each endpoint's tier ids with ineligibility reason codes and whether it has a project, the endpoint the import would use, and how many usage windows `retrieveUserQuotaSummary` returned, never an email, token, client secret, full client id, project id, file path or keychain account. The RPC is `account.probeImport` with `{provider: "gemini", home?}`. OAuth quota refreshes on add,
-enable, or re-login of an enabled account and every five minutes while an account
-is idle. Usage checks for accounts of the same provider run one at a time, and a
-failed or rate-limited check backs off from 30 seconds up to five minutes
-(longer when the provider's `Retry-After` asks for it). When a request finds no
-eligible account, the pool first refreshes the OAuth accounts it considers
-exhausted, at most once every 30 seconds per account, so a plan upgrade or an
-early reset takes effect on the next turn. Use
-`bb pool account refresh <id>` to request an immediate refresh for one account.
-For an OAuth account in error, `refresh` also forces a new token with the stored
-refresh token and clears the error when that succeeds, so a spurious error does
-not require logging in again.
-When the token endpoint rejects an OAuth refresh token (HTTP 400 or 401), the
-pool stores a SHA-256 fingerprint of that token, never sends it again on its
-own, even after a restart, and keeps serving the stored access token. The
-account enters error once that access token expires or upstream rejects it; an
-API key enters error when it is rejected. `bb pool account login <id>` replaces
-the login and clears both the error and the stored fingerprint.
-A rejected refresh
-token sets `signInExpired` in account JSON and `expired` in the `account list`
-Sign-in column, even while the account is disabled. Repair it with
-`bb pool account sign-in-again <id>` (aliases `login`, `relogin`, `reauth`, `reauthorize`): it starts
-the same Claude or Codex login as `add --login`, and the matching
-`login-complete` or `login-poll` replaces that account's credential in place,
-keeping its ID, label, priority, enabled state, and conversation choices. bb
-refuses the sign-in, and leaves the account unchanged, when it belongs to a
-different Claude account (account UUID, else email) or ChatGPT account, or when
-neither login carries an identity it can compare. It also refuses a Claude
-sign-in from a different organization when both organizations are known. bb
-learns a Claude subscription's organization from its profile when it signs in
-and when usage refreshes, and from `~/.claude.json` when `add --import` pools
-this Mac's login. Account JSON reports it as `organizationUuid` (`null` until
-known). API key
-accounts cannot sign in again. The RPCs are `login.start` and
-`codexLogin.start` with `{accountId}` instead of `null`.
-`bb pool account local` (RPC `local.logins`) lists the bb server host's own
-provider logins that are not in the pool, and which ones `add --import` can
-pool. A Codex login's plan (such as ChatGPT Pro) comes from the
-`chatgpt_plan_type` claim of the host's Codex tokens when their email matches
-that login. A 401 or 403 on a
-freshly refreshed OAuth token is treated as an upstream failure instead: the
-request gets HTTP 503, and that token is held out of routing for one minute.
-Account tables add columns for observed model-family buckets; JSON status
-exposes their utilization, reset, status, observation time, and source under
-`familyWeekly`. Selection routes a request away from an account whose requested
-family is at or above the switch threshold while retaining it for other
-families. A present `metadata.user_id` account
-UUID is aligned with the selected OAuth account. Use `bb pool config` to
-inspect the full routing configuration and
-`bb pool config set <key> <value>` to update one value. The upstream URL keys
-are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
+Claude `--login` starts a PKCE session, prints a browser URL and session ID, then exits. Pipe the manual callback code to `account login-complete` with that session ID within ten minutes. Its command hint uses the absolute path of the running bb executable. Codex `--login` prints a device verification URL, one-time code, session ID, and an `account login-poll` command that waits for authorization. OAuth codes and API keys must be piped through stdin, and either browser may be on a different machine from the bb server. New accounts join the end of the provider's priority order by default; rename them with `bb pool account rename <id> <label>`. The plugin settings page offers the same flows through **Add subscription**. Newly added or enabled accounts are available without a plugin reload. With an enabled account whose secret file remains readable and valid, matching Claude Code or Codex sessions receive the pool route and a secret token scoped to their thread. The machine token itself is never handed to an agent. Claude Code also receives `ENABLE_TOOL_SEARCH=true`, so tool search stays on through the pool, and `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1`, so Opus keeps its 1M context window instead of the 200k fallback for custom base URLs. Its token is also sent as `x-bb-account-pool-token` through `ANTHROPIC_CUSTOM_HEADERS`, because a remote machine's bb proxy replaces `Authorization` with the machine's host key. Claude Code skips its served model catalog behind the pool and lists only the models it cached under a personal login, so the pool also contributes `BB_CLAUDE_MODELS_URL`. The Claude Code model picker then lists the models that pooled accounts can use from that hub route, newest first after Claude Code's default, including newly released ones. Codex receives `CODEX_OPENAI_BASE_URL` and the secret `CODEX_POOL_AUTH_TOKEN`; bb applies them as in-memory app-server and native CLI config. Codex image generation and editing use the same authenticated pool route. Tokens are never printed. `status` prunes tokens for unenrolled machines and shows token timestamps plus recently routed threads whose machines need a local Claude login before the pool can be disabled safely. Rotation keeps the prior token valid for ten minutes. Agents should pipe API keys to `--api-key-stdin`; the CLI rejects inline secret values. Prefer `--import` for an existing Claude Code login. The CLI Codex import path reads `~/.codex/auth.json` on the bb server host. `bb pool account add --provider gemini --import [--home <dir>]` pools an Antigravity sign-in. It loads Code Assist from the daily endpoint first and falls back to prod, then onboarding, only when daily has no project. When onboarding would otherwise go to standard-tier on prod with no project and no `GOOGLE_CLOUD_PROJECT`, bb onboards on daily to the default tier daily offers and takes the Google-managed project instead. An account Google serves on prod also loads prod and keeps prod's project when prod has one. Every Code Assist call sends the Antigravity runtime User-Agent, `antigravity/acp/<version> (aidev_client; os_type=<os>; arch=<arch>)`, with the version read from the installed `antigravity-acp` agent's ACP `initialize` reply; the import fails with a clear message when that version cannot be read. A usage refresh keeps using the last version it read when a later read fails; if no version was ever read, the account's usage status shows a `runtime_version` error and no Code Assist call is made. Add `--dry-run` to run the same checks without adding or onboarding anything: it prints whether the sign-in came from a token file or the keychain, the last 6 characters of the OAuth client id and where that client came from, the stored and refreshed token expiry times, the request User-Agent, each endpoint's tier ids with ineligibility reason codes and whether it has a project, the endpoint the import would use, and how many usage windows `retrieveUserQuotaSummary` returned, never an email, token, client secret, full client id, project id, file path or keychain account. The RPC is `account.probeImport` with `{provider: "gemini", home?}`. OAuth quota refreshes on add, enable, or re-login of an enabled account and every five minutes while an account is idle. Usage checks for accounts of the same provider run one at a time, and a failed or rate-limited check backs off from 30 seconds up to five minutes (longer when the provider's `Retry-After` asks for it). When a request finds no eligible account, the pool first refreshes the OAuth accounts it considers exhausted, at most once every 30 seconds per account, so a plan upgrade or an early reset takes effect on the next turn. Use `bb pool account refresh <id>` to request an immediate refresh for one account. For an OAuth account in error, `refresh` also forces a new token with the stored refresh token and clears the error when that succeeds, so a spurious error does not require logging in again. When the token endpoint rejects an OAuth refresh token (HTTP 400 or 401), the pool stores a SHA-256 fingerprint of that token, never sends it again on its own, even after a restart, and keeps serving the stored access token. The account enters error once that access token expires or upstream rejects it; an API key enters error when it is rejected. `bb pool account login <id>` replaces the login and clears both the error and the stored fingerprint. A rejected refresh token sets `signInExpired` in account JSON and `expired` in the `account list` Sign-in column, even while the account is disabled. Repair it with `bb pool account sign-in-again <id>` (aliases `login`, `relogin`, `reauth`, `reauthorize`): it starts the same Claude or Codex login as `add --login`, and the matching `login-complete` or `login-poll` replaces that account's credential in place, keeping its ID, label, priority, enabled state, and conversation choices. bb refuses the sign-in, and leaves the account unchanged, when it belongs to a different Claude account (account UUID, else email) or ChatGPT account, or when neither login carries an identity it can compare. It also refuses a Claude sign-in from a different organization when both organizations are known. bb learns a Claude subscription's organization from its profile when it signs in and when usage refreshes, and from `~/.claude.json` when `add --import` pools this Mac's login. Account JSON reports it as `organizationUuid` (`null` until known). API key accounts cannot sign in again. The RPCs are `login.start` and `codexLogin.start` with `{accountId}` instead of `null`. `bb pool account local` (RPC `local.logins`) lists the bb server host's own provider logins that are not in the pool, and which ones `add --import` can pool. A Codex login's plan (such as ChatGPT Pro) comes from the `chatgpt_plan_type` claim of the host's Codex tokens when their email matches that login. A 401 or 403 on a freshly refreshed OAuth token is treated as an upstream failure instead: the request gets HTTP 503, and that token is held out of routing for one minute. Account tables add columns for observed model-family buckets; JSON status exposes their utilization, reset, status, observation time, and source under `familyWeekly`. Selection routes a request away from an account whose requested family is at or above the switch threshold while retaining it for other families. A present `metadata.user_id` account UUID is aligned with the selected OAuth account. Use `bb pool config` to inspect the full routing configuration and `bb pool config set <key> <value>` to update one value. The upstream URL keys are QA-only overrides; `switchThreshold` must be greater than 0 and at most 1.
 
-Automatic routing chooses the eligible account with the most headroom: the
-minimum remaining quota across known five-hour, weekly, and applicable
-model-family windows. Equal headroom prefers the account whose limiting quota
-recovers more used quota per hour until reset, then the lower priority number.
-The active account stays preferred while another account leads by less than 10
-headroom points. Existing conversations keep their affinity until that account
-becomes ineligible. Short temporary rate limits wait on the same account once;
-longer holds return Retry-After for pinned conversations while new conversations
-can use another eligible account. A model-family limit detours only requests for
-that family without moving the session's main pin. Session pins survive hub
-restarts, expire after 30 idle minutes, and the pool retains the 4,096 most
-recently used pins.
+Automatic routing chooses the eligible account with the most headroom: the minimum remaining quota across known five-hour, weekly, and applicable model-family windows. Equal headroom prefers the account whose limiting quota recovers more used quota per hour until reset, then the lower priority number. The active account stays preferred while another account leads by less than 10 headroom points. Existing conversations keep their affinity until that account becomes ineligible. Short temporary rate limits wait on the same account once; longer holds return Retry-After for pinned conversations while new conversations can use another eligible account. A model-family limit detours only requests for that family without moving the session's main pin. Session pins survive hub restarts, expire after 30 idle minutes, and the pool retains the 4,096 most recently used pins.
 
-`accountSelection` (default `stay`; settings: **Account selection**)
-can replace that rotation for new conversations and failovers:
+`accountSelection` (default `stay`; settings: **Account selection**) can replace that rotation for new conversations and failovers:
 
-- `first` picks the first eligible account in priority order, so new
-  conversations return to an earlier account as soon as it is back below the
-  switch threshold.
-- `spread` picks the eligible account with the fewest conversations used in
-  the last hour, then the most weekly quota left relative to the time until
-  that window resets (an account with no weekly reading counts as on pace).
-- `expiring-first` picks the eligible account whose longest limit window (the
-  weekly window for Claude and Codex) resets soonest, so quota about to expire
-  is spent first. Accounts with no known or an already passed reset sort last.
+- `first` picks the first eligible account in priority order, so new conversations return to an earlier account as soon as it is back below the switch threshold.
+- `spread` picks the eligible account with the fewest conversations used in the last hour, then the most weekly quota left relative to the time until that window resets (an account with no weekly reading counts as on pace).
+- `expiring-first` picks the eligible account whose longest limit window (the weekly window for Claude and Codex) resets soonest, so quota about to expire is spent first. Accounts with no known or an already passed reset sort last.
 
-Ties keep the priority order. The switch threshold, pins, family detours and
-retries work as above. When a request leaves an account after an HTTP 408, 500,
-502, 503, 504 or 529 response or a connection failure, these options sort that
-account last for one minute, so `first` does not try a failing account on
-every new conversation. A successful response on the account ends the minute
-early.
+Ties keep the priority order. The switch threshold, pins, family detours and retries work as above. When a request leaves an account after an HTTP 408, 500, 502, 503, 504 or 529 response or a connection failure, these options sort that account last for one minute, so `first` does not try a failing account on every new conversation. A successful response on the account ends the minute early.
 
-Accounts new conversations start on are `active: true` in
-`bb pool status --json` and `bb pool account list --json`, the Active column of
-`bb pool account list`, and an Active badge in settings:
+Accounts new conversations start on are `active: true` in `bb pool status --json` and `bb pool account list --json`, the Active column of `bb pool account list`, and an Active badge in settings:
 
-- With `stay`, the current account per provider is active. No account is
-  active until the provider's first routed request succeeds.
-- With `first` and `expiring-first`, the account the next new conversation
-  would start on is active.
-- With `spread`, every account new conversations are spread across is active:
-  the eligible accounts that are not held by a rate limit or sorted last after
-  a failure.
+- With `stay`, the current account per provider is active. No account is active until the provider's first routed request succeeds.
+- With `first` and `expiring-first`, the account the next new conversation would start on is active.
+- With `spread`, every account new conversations are spread across is active: the eligible accounts that are not held by a rate limit or sorted last after a failure.
 
-An HTTP 408, 500, 502, 503, 504 or 529 response, or a connection failure,
-before the response starts, retries a pinned conversation on its own account
-first: up to twice, after 1 and then 2 seconds, or after the response's
-`Retry-After` when that is at most 20 seconds. Prompt caches stay with the
-account, so a move would rewrite the whole cached context. When the retries
-fail, or the wait is longer, the request fails over to the next account, and
-the session's pin moves to the account that served it, where its context is now
-cached. Conversations without a pin fail over at once. The cursor
-and session pins survive hub restarts. Session pins expire after 30 idle minutes,
-and the pool retains the 4,096 most recently used pins.
+An HTTP 408, 500, 502, 503, 504 or 529 response, or a connection failure, before the response starts, retries a pinned conversation on its own account first: up to twice, after 1 and then 2 seconds, or after the response's `Retry-After` when that is at most 20 seconds. Prompt caches stay with the account, so a move would rewrite the whole cached context. When the retries fail, or the wait is longer, the request fails over to the next account, and the session's pin moves to the account that served it, where its context is now cached. Conversations without a pin fail over at once. The cursor and session pins survive hub restarts. Session pins expire after 30 idle minutes, and the pool retains the 4,096 most recently used pins.
 
-The switch threshold is a preference, not a cutoff. New conversations go to
-accounts below it first, and existing conversations keep their account past it.
-When no account below it is available, accounts at or above it keep serving
-until the provider refuses them; refused accounts with extra usage or Codex
-credits come after those.
-Where the provider reports a window status, `rejected` decides whether it
-refused the window; a window without a status counts as refused from 100
-percent utilization. The pool answers with its own HTTP 429 only when no
-account can serve. Its `Retry-After`, the time in its message, and
-`provider-retry.v1.availability` count only refused windows, and `account list`
-and `status` report `exhausted` only for an account the provider refused.
+The switch threshold is a preference, not a cutoff. New conversations go to accounts below it first, and existing conversations keep their account past it. When no account below it is available, accounts at or above it keep serving until the provider refuses them; refused accounts with extra usage or Codex credits come after those. Where the provider reports a window status, `rejected` decides whether it refused the window; a window without a status counts as refused from 100 percent utilization. The pool answers with its own HTTP 429 only when no account can serve. Its `Retry-After`, the time in its message, and `provider-retry.v1.availability` count only refused windows, and `account list` and `status` report `exhausted` only for an account the provider refused.
 
-Claude accounts with an exhausted subscription window remain eligible as a
-fallback when Anthropic reports extra usage enabled with remaining allowance,
-or an allowed overage response header. Accounts the provider still accepts are
-preferred, including for conversations pinned to an extra-usage fallback; those
-conversations return to subscription quota when it recovers. Before using
-extra usage, the pool rechecks OAuth accounts at or above the switch threshold (at
-most every 30 seconds).
-Disabled, spent, or unobserved extra usage does not override subscription limits.
-This does not enable extra usage or change spending limits on Claude.
-`account list` and `status` show an Extra usage column; JSON and the corresponding
-plugin RPCs expose `extraUsage` with status, observation time, and source.
-This state survives hub restarts. Model entitlement differences between plans
-are not inferred from missing quota buckets.
+Claude accounts with an exhausted subscription window remain eligible as a fallback when Anthropic reports extra usage enabled with remaining allowance, or an allowed overage response header. Accounts the provider still accepts are preferred, including for conversations pinned to an extra-usage fallback; those conversations return to subscription quota when it recovers. Before using extra usage, the pool rechecks OAuth accounts at or above the switch threshold (at most every 30 seconds). Disabled, spent, or unobserved extra usage does not override subscription limits. This does not enable extra usage or change spending limits on Claude. `account list` and `status` show an Extra usage column; JSON and the corresponding plugin RPCs expose `extraUsage` with status, observation time, and source. This state survives hub restarts. Model entitlement differences between plans are not inferred from missing quota buckets.
 
-Codex credits use the same fallback policy and availability pill. The pool reads
-`credits.has_credits` and `credits.unlimited` from usage responses and the
-corresponding `x-codex-credits-*` headers. Credit-only updates are accepted;
-omitted fields preserve prior observations. Workspace hard stops (the
-`workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types) block routing even below the subscription switch
-threshold and survive restarts. A reached spend control blocks credit fallback. Included requests can still route when a current plan window shows capacity and no applicable window is exhausted. Other limit types, including unknown ones, do
-not restrict the account. A refreshed allowance or spending-control observation can
-clear the matching restriction. JSON account/status responses expose
-`usageRestriction` (reason and optional reset time); the pool does not change
-workspace spending controls or purchase credits. Availability is not current
-billing activity.
+Codex credits use the same fallback policy and availability pill. The pool reads `credits.has_credits` and `credits.unlimited` from usage responses and the corresponding `x-codex-credits-*` headers. Credit-only updates are accepted; omitted fields preserve prior observations. Workspace hard stops (the `workspace_{owner,member}_{credits_depleted,usage_limit_reached}` limit types) block routing even below the subscription switch threshold and survive restarts. A reached spend control blocks credit fallback. Included requests can still route when a current plan window shows capacity and no applicable window is exhausted. Other limit types, including unknown ones, do not restrict the account. A refreshed allowance or spending-control observation can clear the matching restriction. JSON account/status responses expose `usageRestriction` (reason and optional reset time); the pool does not change workspace spending controls or purchase credits. Availability is not current billing activity.
 
-Drag an account’s handle in Account Pooler settings (or focus the handle and use
-Space, arrow keys, and Space again), or
-`bb pool account reorder <claude|codex> <id>...`, to set the complete order for
-one provider. Include disabled accounts too. For Claude, priority breaks ties
-after headroom and reset recovery; for Codex, the order controls sequential
-failover. Reordering does not move an existing conversation.
+Drag an account’s handle in Account Pooler settings (or focus the handle and use Space, arrow keys, and Space again), or `bb pool account reorder <claude|codex> <id>...`, to set the complete order for one provider. Include disabled accounts too. For Claude, priority breaks ties after headroom and reset recovery; for Codex, the order controls sequential failover. Reordering does not move an existing conversation.
 
-Account Pooler settings show one Subscriptions card. Each row has an on/off
-switch (`enable`/`disable`), a name you rename in place (Enter saves, Escape
-cancels), a plan badge from the stored tier, and a state word. A row whose
-sign-in expired shows Sign in again instead of the switch. Its menu holds Usage
-details, Refresh usage, Set priority, Sign in again, and Remove, which asks for
-confirmation first. Below the pool, On this Mac lists `account local`.
-A provider with no record in the pool has no section; its Route threads switch
-(`bb pool routing <claude|codex> [--off]`) moves under Advanced.
-Records that share a login fold into one subscription: Claude records with the
-same email and organization (a record without an email joins the login with its
-account UUID), and Codex records with the same email and ChatGPT account. A plan change never
-splits a subscription. A Claude record whose organization is not known yet,
-such as one whose sign-in expired, joins its login's subscription; when that
-login has several known organizations, it joins the one with its plan. The
-healthiest record (then the active one, then the most recently used) represents the subscription in settings, in
-the provider usage sources, and in the Subscription selector. The selector
-still shows a folded record while a conversation is set to it. The other records
-stay in the pool and still appear in `account list`, `status`, and
-`account reorder`. Dragging a row keeps folded records in their places.
-A subscription's switch turns its representative on or off. When another record
-of that subscription is still on and can send (its sign-in has not expired),
-switching it off first asks, naming every enabled record,
-and Turn off all disables every enabled record in one write so none of them
-routes; Cancel changes nothing. Records already off are never touched, and
-turning a subscription on enables only its representative.
-`bb pool account disable <id> --subscription` (RPC
-`account.disableSubscription`) does the same from the CLI and SDK; without
-`--subscription`, `account disable` and `account enable` act on one record.
-The RPC's optional `expectedIds` names the records the caller confirmed. The
-check and the write happen in one step against the stored records, so when the
-subscription's enabled records differ by then, it refuses and turns nothing off.
-Which records share a subscription does not depend on list order or priority. Settings pass the names shown in the dialog, then show the
-refusal and the updated list.
-`bb pool account priority <id> <n>`
-sets an individual priority; the same operations are available through the
-`account.reorder` and `account.setPriority` plugin RPCs.
+Account Pooler settings show one Subscriptions card. Each row has an on/off switch (`enable`/`disable`), a name you rename in place (Enter saves, Escape cancels), a plan badge from the stored tier, and a state word. A row whose sign-in expired shows Sign in again instead of the switch. Its menu holds Usage details, Refresh usage, Set priority, Sign in again, and Remove, which asks for confirmation first. Below the pool, On this Mac lists `account local`. A provider with no record in the pool has no section; its Route threads switch (`bb pool routing <claude|codex> [--off]`) moves under Advanced. Records that share a login fold into one subscription: Claude records with the same email and organization (a record without an email joins the login with its account UUID), and Codex records with the same email and ChatGPT account. A plan change never splits a subscription. A Claude record whose organization is not known yet, such as one whose sign-in expired, joins its login's subscription; when that login has several known organizations, it joins the one with its plan. The healthiest record (then the active one, then the most recently used) represents the subscription in settings, in the provider usage sources, and in the Subscription selector. The selector still shows a folded record while a conversation is set to it. The other records stay in the pool and still appear in `account list`, `status`, and `account reorder`. Dragging a row keeps folded records in their places. A subscription's switch turns its representative on or off. When another record of that subscription is still on and can send (its sign-in has not expired), switching it off first asks, naming every enabled record, and Turn off all disables every enabled record in one write so none of them routes; Cancel changes nothing. Records already off are never touched, and turning a subscription on enables only its representative. `bb pool account disable <id> --subscription` (RPC `account.disableSubscription`) does the same from the CLI and SDK; without `--subscription`, `account disable` and `account enable` act on one record. The RPC's optional `expectedIds` names the records the caller confirmed. The check and the write happen in one step against the stored records, so when the subscription's enabled records differ by then, it refuses and turns nothing off. Which records share a subscription does not depend on list order or priority. Settings pass the names shown in the dialog, then show the refusal and the updated list. `bb pool account priority <id> <n>` sets an individual priority; the same operations are available through the `account.reorder` and `account.setPriority` plugin RPCs.
 
-`bb pool status` and `bb pool account list` show each account's binding window,
-headroom, reset recovery per hour, and the reason it was last selected
-automatically. JSON includes these as `balance` and `lastAutomaticChoice`; the
-same fields are returned by the SDK `status.get` method. New accounts are added
-at the end of the provider's priority order unless an explicit priority is set.
+`bb pool status` and `bb pool account list` show each account's binding window, headroom, reset recovery per hour, and the reason it was last selected automatically. JSON includes these as `balance` and `lastAutomaticChoice`; the same fields are returned by the SDK `status.get` method. New accounts are added at the end of the provider's priority order unless an explicit priority is set.
 
-The Fleet binding RPCs are read-only. `routing.binding.get` takes
-`{threadId, provider: "claude"}` and returns `boundAccountId`, `nextAccountId`,
-`reason`, and per-account `headroom` entries with the binding window, headroom,
-reset recovery, contributing windows, and an `eligible` boolean. The list covers
-every enabled Claude account, including accounts at the quota threshold.
-`routing.binding.next` takes
-`{provider: "claude"}` and returns only `nextAccountId` and `reason`. Inputs
-reject extra fields and invalid thread IDs. Older cores return `unknown_method`
-for these methods.
+The Fleet binding RPCs are read-only. `routing.binding.get` takes `{threadId, provider: "claude"}` and returns `boundAccountId`, `nextAccountId`, `reason`, and per-account `headroom` entries with the binding window, headroom, reset recovery, contributing windows, and an `eligible` boolean. The list covers every enabled Claude account, including accounts at the quota threshold. `routing.binding.next` takes `{provider: "claude"}` and returns only `nextAccountId` and `reason`. Inputs reject extra fields and invalid thread IDs. Older cores return `unknown_method` for these methods.
 
-The Fleet preview currently evaluates model-neutral quota windows. A request
-family is not part of these RPC inputs, so a family-specific quota may change
-the account selected for an actual request.
+The Fleet preview currently evaluates model-neutral quota windows. A request family is not part of these RPC inputs, so a family-specific quota may change the account selected for an actual request.
 
 ## Plugins in the bb server
 
-A plugin that calls a model API from inside the bb server, such as bb harness,
-asks for a route with the discoverable `account-pool.v1.route` RPC, naming the
-model API it speaks: `{ api: "anthropic-messages" }` for the pool's Claude
-accounts, served at `<baseUrl>/v1/messages`, or
-`{ api: "openai-codex-responses" }` for its Codex accounts, served at
-`<baseUrl>/responses` over HTTP (no WebSocket), with the ChatGPT account id
-added by the hub. It answers `routed` with the base URL and a bearer token that
-belongs to the calling plugin, or `unavailable` while that routing is off or no
-account can serve. Only plugins may call it; the app and
-the CLI are refused. `bb pool status` lists the token as `plugin-<plugin id>`
-beside the machines. The token survives the machine pruning and is removed when
-its plugin is no longer installed.
+A plugin that calls a model API from inside the bb server, such as bb harness, asks for a route with the discoverable `account-pool.v1.route` RPC, naming the model API it speaks: `{ api: "anthropic-messages" }` for the pool's Claude accounts, served at `<baseUrl>/v1/messages`, or `{ api: "openai-codex-responses" }` for its Codex accounts, served at `<baseUrl>/responses` over HTTP (no WebSocket), with the ChatGPT account id added by the hub. It answers `routed` with the base URL and a bearer token that belongs to the calling plugin, or `unavailable` while that routing is off or no account can serve. Only plugins may call it; the app and the CLI are refused. `bb pool status` lists the token as `plugin-<plugin id>` beside the machines. The token survives the machine pruning and is removed when its plugin is no longer installed.
 
 ## Nested bb servers
 
-A bb server started from inside another bb server's thread inherits that parent's
-pooler routing through its environment. The parent contributes
-`BB_ACCOUNT_POOL_PARENT_URL` and `BB_ACCOUNT_POOL_PARENT_TOKEN` alongside the
-provider routing variables, and the nested server enables the pooler on first run
-when it sees them. The token is scoped to the launching thread, is accepted only
-for pooled provider requests and `/availability`. It is suspended while that
-thread is archived and works again, unchanged, once the thread is unarchived;
-it ends for good when the thread is deleted, or ten minutes after the machine
-token is rotated. Archiving never deletes a thread's credentials: the plugin
-keeps their digests on disk behind an archive marker, so a crash at any point
-of an archive or unarchive cannot cost a running session its token. If no
-archive marker can be written, the thread's credential files are renamed to
-`suspended-<name>`, keeping their content, and renamed back on unarchive. Only
-deleting the thread removes its credentials; a credential otherwise ends only
-by its own expiry or a machine-token rotation. Deletion is final: the plugin
-records it in a `deleted-thread-<digest>.json` marker and in the thread's
-archive marker and its fallback. If the marker cannot be written atomically,
-it is created in place, and failing that the plugin creates a
-`deleted-thread-<digest>.d` directory, which records the deletion by its
-existence alone. If none of those lands, each credential file is renamed to
-`deleted-pending-<digest>-<name>`; that rename is itself a record. A
-filesystem record counts only once its content write, the file sync and the
-sync of the store directory all succeed; any failure on the way moves on to the
-next path. At start, a deletion marker found on disk counts only if its content
-is complete and syncing it and the directory succeeds; a partial, empty or
-unreadable `deleted-thread-<digest>.json` keeps the thread deleted, blocking
-restore and mint, but removes nothing and the record is written again. Then,
-every time, the plugin also writes a `deleted-thread:<digest>` row to bb's own
-database through plugin kv, the database that already holds the thread's
-committed `deletedAt`. Every filesystem path is tried before the kv write, so
-a refused kv write followed by a crash never leaves a filesystem record
-untried. The plugin never restores or mints credentials for that thread
-again, even if bb later reports it live, in which case it logs a warning.
-Credentials are never removed before a deletion record is durable, and the kv
-row lands before the first credential removal whenever kv accepts it. A
-pending file is removed only once a record of another kind exists. Where the
-rename also fails the file stays untouched. Either way the thread stays
-deleted in the running process, and the record, then the removal, is retried
-on the next delete event, sweep and start. The kv rows are loaded once at
-start; while that load fails, every thread token is rejected and nothing is
-minted, and the load is retried on each sweep. Authentication never reads kv.
-There is no residual: bb commits a thread's deletion before the plugin hears of
-it, so after a committed delete bb answers gone, and every mint, env export and
-authentication asks bb, even when none of the plugin's own records survived.
-bb's thread state is the authority, asked each time a thread's token is
-presented and before every credential is minted or exported (concurrent
-requests for one thread share one lookup): live accepts, archived rejects and
-suspends, deleted rejects and revokes. A mint or export while bb cannot answer
-is refused, like a token. A missed archive or unarchive event therefore
-takes effect on the next request. If bb's lookup fails or times out (one retry
-on failure, none on timeout), the token is rejected with 401 and nothing is
-deleted or suspended; the same token works again once bb answers live. The
-plugin logs a warning naming the thread, at most once a minute per thread. It
-also checks every thread holding
-credentials at startup and every 15 minutes. A nested server
-started before this scoping existed holds the machine token, which the hub no
-longer accepts; relaunch it so it receives a scoped token.
+A bb server started from inside another bb server's thread inherits that parent's pooler routing through its environment. The parent contributes `BB_ACCOUNT_POOL_PARENT_URL` and `BB_ACCOUNT_POOL_PARENT_TOKEN` alongside the provider routing variables, and the nested server enables the pooler on first run when it sees them. The token is scoped to the launching thread, is accepted only for pooled provider requests and `/availability`. It is suspended while that thread is archived and works again, unchanged, once the thread is unarchived; it ends for good when the thread is deleted, or ten minutes after the machine token is rotated. Archiving never deletes a thread's credentials: the plugin keeps their digests on disk behind an archive marker, so a crash at any point of an archive or unarchive cannot cost a running session its token. If no archive marker can be written, the thread's credential files are renamed to `suspended-<name>`, keeping their content, and renamed back on unarchive. Only deleting the thread removes its credentials; a credential otherwise ends only by its own expiry or a machine-token rotation. Deletion is final: the plugin records it in a `deleted-thread-<digest>.json` marker and in the thread's archive marker and its fallback. If the marker cannot be written atomically, it is created in place, and failing that the plugin creates a `deleted-thread-<digest>.d` directory, which records the deletion by its existence alone. If none of those lands, each credential file is renamed to `deleted-pending-<digest>-<name>`; that rename is itself a record. A filesystem record counts only once its content write, the file sync and the sync of the store directory all succeed; any failure on the way moves on to the next path. At start, a deletion marker found on disk counts only if its content is complete and syncing it and the directory succeeds; a partial, empty or unreadable `deleted-thread-<digest>.json` keeps the thread deleted, blocking restore and mint, but removes nothing and the record is written again. Then, every time, the plugin also writes a `deleted-thread:<digest>` row to bb's own database through plugin kv, the database that already holds the thread's committed `deletedAt`. Every filesystem path is tried before the kv write, so a refused kv write followed by a crash never leaves a filesystem record untried. The plugin never restores or mints credentials for that thread again, even if bb later reports it live, in which case it logs a warning. Credentials are never removed before a deletion record is durable, and the kv row lands before the first credential removal whenever kv accepts it. A pending file is removed only once a record of another kind exists. Where the rename also fails the file stays untouched. Either way the thread stays deleted in the running process, and the record, then the removal, is retried on the next delete event, sweep and start. The kv rows are loaded once at start; while that load fails, every thread token is rejected and nothing is minted, and the load is retried on each sweep. Authentication never reads kv. There is no residual: bb commits a thread's deletion before the plugin hears of it, so after a committed delete bb answers gone, and every mint, env export and authentication asks bb, even when none of the plugin's own records survived. bb's thread state is the authority, asked each time a thread's token is presented and before every credential is minted or exported (concurrent requests for one thread share one lookup): live accepts, archived rejects and suspends, deleted rejects and revokes. A mint or export while bb cannot answer is refused, like a token. A missed archive or unarchive event therefore takes effect on the next request. If bb's lookup fails or times out (one retry on failure, none on timeout), the token is rejected with 401 and nothing is deleted or suspended; the same token works again once bb answers live. The plugin logs a warning naming the thread, at most once a minute per thread. It also checks every thread holding credentials at startup and every 15 minutes. A nested server started before this scoping existed holds the machine token, which the hub no longer accepts; relaunch it so it receives a scoped token.
 
-The nested token is scoped to the thread, not to a provider or an account. It
-reaches both providers' pooled routes, ignores the thread's pinned account and
-bypass setting, and stays in the environment a nested server's threads inherit
-even when that server isolates or cannot route.
+The nested token is scoped to the thread, not to a provider or an account. It reaches both providers' pooled routes, ignores the thread's pinned account and bypass setting, and stays in the environment a nested server's threads inherit even when that server isolates or cannot route.
 
-`bb pool parent` reports the detected parent, the current mode, and which
-providers the parent can serve. `bb pool parent proxy` and `bb pool parent
-isolate` set the mode; `bb pool config` shows it as `parentMode`.
+`bb pool parent` reports the detected parent, the current mode, and which providers the parent can serve. `bb pool parent proxy` and `bb pool parent isolate` set the mode; `bb pool config` shows it as `parentMode`.
 
-In `proxy` mode the nested server runs its own hub and mints its own machine
-tokens, forwarding pooled traffic upstream with the parent's token, so the
-parent's token is never handed to the nested server's agents. It reads the
-parent's `/availability` endpoint and contributes routing only for providers the
-parent can actually serve; if the parent is unreachable it contributes nothing
-and neutralises the inherited values rather than pointing agents at a dead hub.
+In `proxy` mode the nested server runs its own hub and mints its own machine tokens, forwarding pooled traffic upstream with the parent's token, so the parent's token is never handed to the nested server's agents. It reads the parent's `/availability` endpoint and contributes routing only for providers the parent can actually serve; if the parent is unreachable it contributes nothing and neutralises the inherited values rather than pointing agents at a dead hub.
 
-In `isolate` mode the nested server contributes empty routing variables, which
-overrides the inherited values so threads fall back to that instance's own
-accounts or to each provider's own credentials.
+In `isolate` mode the nested server contributes empty routing variables, which overrides the inherited values so threads fall back to that instance's own accounts or to each provider's own credentials.
 
-Proxied traffic authenticates with the nested token of the launching thread and
-is attributed to that thread's machine, so `bb pool status` on the parent
-attributes it to the parent host rather than to the nested instance.
+Proxied traffic authenticates with the nested token of the launching thread and is attributed to that thread's machine, so `bb pool status` on the parent attributes it to the parent host rather than to the nested instance.
 
 ## Claude Artifacts
 
@@ -443,31 +141,13 @@ The retry plugin remains responsible for queueing, maximum waits, and attempt li
 
 ## Plan and model labels
 
-Claude plan badges and the CLI Plan column prefer Anthropic's
-`organization.plan_display_name` (for example Ultra) over legacy Max flags and
-rate-limit tier identifiers. Missing names are backfilled in the background at startup and on display reads.
-Refreshes are single-flight per account, use the profile request timeout, and
-retry after at least five minutes on failure. Account names remain unchanged.
-Without a provider display name, legacy Max records show Claude subscription.
-Max multipliers appear only when the stored provider name says Max.
-The additive `display.get` RPC returns display names in `plans`, keyed by account
-ID. Legacy account records and `status.get` retain their existing shape.
+Claude plan badges and the CLI Plan column prefer Anthropic's `organization.plan_display_name` (for example Ultra) over legacy Max flags and rate-limit tier identifiers. Missing names are backfilled in the background at startup and on display reads. Refreshes are single-flight per account, use the profile request timeout, and retry after at least five minutes on failure. Account names remain unchanged. Without a provider display name, legacy Max records show Claude subscription. Max multipliers appear only when the stored provider name says Max. The additive `display.get` RPC returns display names in `plans`, keyed by account ID. Legacy account records and `status.get` retain their existing shape.
 
-The `weekly` map in `display.get` preserves each API-reported model display name
-and weekly quota, keyed by account ID and model name. Usage details, the usage
-card and CLI show one weekly row per reported name, including future models.
-Servers without this method fall back to the legacy family rows. Model display
-quotas use an additive SQLite table; existing routing-family quotas and stored
-account records remain readable. An empty model map means the latest usage
-response reported no scoped limits; an absent map uses legacy observations.
+The `weekly` map in `display.get` preserves each API-reported model display name and weekly quota, keyed by account ID and model name. Usage details, the usage card and CLI show one weekly row per reported name, including future models. Servers without this method fall back to the legacy family rows. Model display quotas use an additive SQLite table; existing routing-family quotas and stored account records remain readable. An empty model map means the latest usage response reported no scoped limits; an absent map uses legacy observations.
 
 ## Actor routes for external launchers
 
-An external launcher (a terminal, an IDE) that runs its own `claude` process can
-route it through the pool with a per-actor token bound to one live thread. The
-token is not a machine token: it works only for its thread, host, provider and
-actor, follows the thread's subscription choice, bypass and routing switches
-(checked on every request), and keeps its own conversation affinity per actor.
+An external launcher (a terminal, an IDE) that runs its own `claude` process can route it through the pool with a per-actor token bound to one live thread. The token is not a machine token: it works only for its thread, host, provider and actor, follows the thread's subscription choice, bypass and routing switches (checked on every request), and keeps its own conversation affinity per actor.
 
 ```sh
 bb pool route issue --thread <thread-id> --actor <actor-id> --proof-stdin [--provider claude|codex] [--rotate] [--json]
@@ -476,77 +156,18 @@ bb pool route list [--json]
 plugins/account-pool/scripts/pool-actor-launch.sh --thread <thread-id> [--actor <actor-id>] [--rotate] [--proof-env <VAR>] [--bb <bb-cli>] -- claude [args]
 ```
 
-Issuing and revoking require proof that the caller acts for the thread. The
-caller pipes that thread's own live Account Pooler token, the one bb contributes
-to the thread's provider processes (`ANTHROPIC_AUTH_TOKEN` inside a bb thread),
-to `--proof-stdin`. The option is stdin-only, so the proof never reaches process
-arguments. The server accepts a thread or nested route token bound to that same
-thread. It refuses with one message any other thread's token, an actor route
-(actors cannot mint further actors), or a missing or unknown token. A revoke
-without `--thread` covers only the proven thread.
+Issuing and revoking require proof that the caller acts for the thread. The caller pipes that thread's own live Account Pooler token, the one bb contributes to the thread's provider processes (`ANTHROPIC_AUTH_TOKEN` inside a bb thread), to `--proof-stdin`. The option is stdin-only, so the proof never reaches process arguments. The server accepts a thread or nested route token bound to that same thread. It refuses with one message any other thread's token, an actor route (actors cannot mint further actors), or a missing or unknown token. A revoke without `--thread` covers only the proven thread.
 
-The plugin CLI context's `threadId` is the caller-supplied `BB_THREAD_ID` value
-(apps/cli/src/context-env.ts:48, copied to the context at
-apps/server/src/routes/plugins.ts:560). It is unauthenticated metadata and never
-authorizes issuing; only the proof does. A caller that already holds a thread's
-pool token could use the pool directly, so issuing grants nothing beyond what
-that token already allows. The launcher reads the proof from
-`ANTHROPIC_AUTH_TOKEN` by default (`--proof-env` names another variable), pipes
-it to the CLI, and never exports it to the child or to the bb CLI environment. The issued route token is different: the launcher passes it to the child as `ANTHROPIC_AUTH_TOKEN`, since that is how the child routes.
+The plugin CLI context's `threadId` is the caller-supplied `BB_THREAD_ID` value (apps/cli/src/context-env.ts:48, copied to the context at apps/server/src/routes/plugins.ts:560). It is unauthenticated metadata and never authorizes issuing; only the proof does. A caller that already holds a thread's pool token could use the pool directly, so issuing grants nothing beyond what that token already allows. The launcher reads the proof from `ANTHROPIC_AUTH_TOKEN` by default (`--proof-env` names another variable), pipes it to the CLI, and never exports it to the child or to the bb CLI environment. The issued route token is different: the launcher passes it to the child as `ANTHROPIC_AUTH_TOKEN`, since that is how the child routes.
 
-`issue` prints the token as the only stdout line. With `--json` it returns
-`token`, `generation`, `hubUrl`, route metadata and `launchEnv`. `generation` is
-a 16-hex-character, non-secret fingerprint derived on the server; it changes
-whenever the token is rotated. `launchEnv` is a list of `{name, value}` pairs
-without the token: the same non-secret variables the canonical Claude Code env
-contributor gives a thread (tool search, first-party assumption, and the 1-hour
-prompt cache only while a subscription account can serve Claude). Both come
-from one shared function, so they cannot drift. Capture the output with
-command substitution; never put the token in argv, a log, a file or a
-transcript. Issuing is exclusive by default: it is refused when the actor id
-already has a live route on the thread, and `--rotate` replaces that route
-(the old token stops working). Only a digest of the token is stored, so it is returned once, at issue. It is also refused for an unknown, archived or
-deleted thread, a thread without an enrolled machine, a bypassed thread, or a
-provider that is disabled or has no usable account. After minting, the thread
-is read again; if its machine changed, it was archived, bypassed, or the
-provider stopped being servable, the minted route is revoked and the issue
-fails. `list` never prints tokens and shows each route's generation.
+`issue` prints the token as the only stdout line. With `--json` it returns `token`, `generation`, `hubUrl`, route metadata and `launchEnv`. `generation` is a 16-hex-character, non-secret fingerprint derived on the server; it changes whenever the token is rotated. `launchEnv` is a list of `{name, value}` pairs without the token: the same non-secret variables the canonical Claude Code env contributor gives a thread (tool search, first-party assumption, and the 1-hour prompt cache only while a subscription account can serve Claude). Both come from one shared function, so they cannot drift. Capture the output with command substitution; never put the token in argv, a log, a file or a transcript. Issuing is exclusive by default: it is refused when the actor id already has a live route on the thread, and `--rotate` replaces that route (the old token stops working). Only a digest of the token is stored, so it is returned once, at issue. It is also refused for an unknown, archived or deleted thread, a thread without an enrolled machine, a bypassed thread, or a provider that is disabled or has no usable account. After minting, the thread is read again; if its machine changed, it was archived, bypassed, or the provider stopped being servable, the minted route is revoked and the issue fails. `list` never prints tokens and shows each route's generation.
 
-`revoke --generation <g>` revokes only a route whose generation matches, so
-cleanup after one launch never removes a route another launch rotated in.
-Without `--generation` it revokes every matching route for the actor.
+`revoke --generation <g>` revokes only a route whose generation matches, so cleanup after one launch never removes a route another launch rotated in. Without `--generation` it revokes every matching route for the actor.
 
-Tokens stop working when the thread is archived or deleted (including the
-periodic sweep), on `revoke`, on `--rotate`, and ten minutes after the machine
-token rotates.
+Tokens stop working when the thread is archived or deleted (including the periodic sweep), on `revoke`, on `--rotate`, and ten minutes after the machine token rotates.
 
-The launcher runs the command as a child (no `exec`). It requires `node` to read
-the issuer response. It accepts the issuer's hub URL only when it is
-`http://127.0.0.1`, `http://localhost` or `http://[::1]` with a port and the
-plugin hub path; anything else (including any https URL) is refused before the
-command starts, the token is never exported, and the route it obtained is
-revoked. The child's environment is its inherited environment minus
-`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`,
-`ANTHROPIC_BASE_URL` and the three launch-policy variables, plus exactly the
-issuer's `launchEnv`, the hub URL and the token. The default actor id is unique
-per launch (`launch:<random>`), so a live actor id is never reused; pass
-`--actor` with `--rotate` to take one over. TERM and HUP (and INT when stdin is
-not a terminal) are forwarded to the child's exact process id; nothing matches
-processes by name. On child exit, failure to launch, or a signal, the launcher
-revokes only the generation it obtained, so a newer route for the same actor
-stays valid, and returns the child's exit status. A failed revoke is reported on
-stderr and makes the launcher exit 1 even if the child succeeded. Issuance
-failure starts nothing and never falls back to direct credentials. Run plain
-`claude` for a direct route. An account choice is snapshotted at issue time;
-re-run `issue --rotate` to refresh it.
+The launcher runs the command as a child (no `exec`). It requires `node` to read the issuer response. It accepts the issuer's hub URL only when it is `http://127.0.0.1`, `http://localhost` or `http://[::1]` with a port and the plugin hub path; anything else (including any https URL) is refused before the command starts, the token is never exported, and the route it obtained is revoked. The child's environment is its inherited environment minus `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and the three launch-policy variables, plus exactly the issuer's `launchEnv`, the hub URL and the token. The default actor id is unique per launch (`launch:<random>`), so a live actor id is never reused; pass `--actor` with `--rotate` to take one over. TERM and HUP (and INT when stdin is not a terminal) are forwarded to the child's exact process id; nothing matches processes by name. On child exit, failure to launch, or a signal, the launcher revokes only the generation it obtained, so a newer route for the same actor stays valid, and returns the child's exit status. A failed revoke is reported on stderr and makes the launcher exit 1 even if the child succeeded. Issuance failure starts nothing and never falls back to direct credentials. Run plain `claude` for a direct route. An account choice is snapshotted at issue time; re-run `issue --rotate` to refresh it.
 
-The machine (`hostId`) is never caller input. `issue` takes only thread, actor,
-provider and `--rotate`. The host comes from bb's own thread record
-(`threads.get` with `include: "environment"`, field `environment.hostId`) and
-must appear in `hosts.list()`.
+The machine (`hostId`) is never caller input. `issue` takes only thread, actor, provider and `--rotate`. The host comes from bb's own thread record (`threads.get` with `include: "environment"`, field `environment.hostId`) and must appear in `hosts.list()`.
 
-Attribution is incomplete. The pool's usage and quota stores are keyed by
-account, not by actor, so per-actor usage is not recorded. The only per-actor
-record is last-routed evidence: the last time an actor route served a request,
-stored under `actor-routed:<thread>:<actor>:<provider>` (at most one write a
-minute) and shown by `route list`. Do not use it to bill or cap an actor.
+Attribution is incomplete. The pool's usage and quota stores are keyed by account, not by actor, so per-actor usage is not recorded. The only per-actor record is last-routed evidence: the last time an actor route served a request, stored under `actor-routed:<thread>:<actor>:<provider>` (at most one write a minute) and shown by `route list`. Do not use it to bill or cap an actor.

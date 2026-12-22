@@ -2345,8 +2345,6 @@ function buildConversationOutlineCheckpointKey(
     CONVERSATION_OUTLINE_PROJECTION_VERSION,
     thread.providerId,
     options.providerDisplayName ?? null,
-    thread.title,
-    thread.titleFallback,
     options.completedTurnDisplay,
     options.includeClearedContextHistory,
   ]);

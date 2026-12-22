@@ -28,7 +28,7 @@ import {
 } from "@/lib/split-layout";
 import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { notifyPaneLimit } from "@/lib/split-layout/notifyPaneLimit";
-import { openThread } from "@/lib/split-layout/openThread";
+import { openThreadInSplit } from "@/lib/split-layout/openThreadInSplit";
 import { useRouteNavigate } from "@/components/ui/app-route-anchor";
 import {
   nativeTerminalModeItem,
@@ -112,15 +112,13 @@ function useSplitAvailability(): SplitAvailability {
       layout,
       openInSplit: (thread: PluginThreadActionTarget, side: SplitSide) =>
         notifyPaneLimit(
-          openThread({
+          openThreadInSplit({
+            store,
             navigate: routeNavigate,
             projectId: thread.projectId,
             threadId: thread.id,
-            split: {
-              zone: side,
-              store,
-              isCompact,
-            },
+            isCompact,
+            side,
           }),
         ),
     }),
@@ -246,7 +244,7 @@ const moveToProjectAction = coreThreadActionSlot({
   icon: "FolderOpen",
   useData: useProjectMoveData,
   item: ({ thread, data, sdk }) => {
-    if (data.projects.length < 2) return null;
+    if (thread.isHidden || data.projects.length < 2) return null;
     return {
       label: "Move to project",
       icon: "FolderOpen",

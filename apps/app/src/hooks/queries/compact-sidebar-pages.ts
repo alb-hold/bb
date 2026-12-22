@@ -22,12 +22,13 @@ type SidebarExtraPages = InfiniteData<SidebarExtraPage>;
 function readCompactSidebarBootstrap(
   queryClient: QueryClient,
   limit = DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+  includePersistedBootstrap = true,
 ) {
   return (
     queryClient.getQueryData<SidebarBootstrapResponse>(
       compactSidebarNavigationQueryKey(limit),
     ) ??
-    (limit === DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT
+    (includePersistedBootstrap && limit === DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT
       ? readCachedCompactSidebarBootstrap()
       : null) ??
     undefined
@@ -111,8 +112,13 @@ export function mergeSidebarThreadPages(
 
 export function readCompactSidebarNavigation(
   queryClient: QueryClient,
+  includePersistedBootstrap = true,
 ): SidebarBootstrapResponse | undefined {
-  const navigation = readCompactSidebarBootstrap(queryClient);
+  const navigation = readCompactSidebarBootstrap(
+    queryClient,
+    DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+    includePersistedBootstrap,
+  );
   if (navigation === undefined) return undefined;
   const cursor = navigation.page?.nextCursor;
   return cursor == null

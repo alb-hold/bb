@@ -1053,11 +1053,6 @@ export async function createWorktree(
     }
     createdBy = await readCreatedBy(args);
     await finishWorktreeSetup(args, createdBy);
-    if (ownsBranch && branchName !== null)
-      await markKeptOwnedBranch(branchName, {
-        cwd: args.sourcePath,
-        ...signalOptions(args.signal),
-      });
     return { path: args.targetPath, ownsBranch };
   } catch (error) {
     if (!worktreeCreated && pinned !== null && branchName !== null) {
@@ -1259,10 +1254,6 @@ export async function nameWorktreeBranch(args: {
     },
     signalOptions(args.signal),
   );
-  await markKeptOwnedBranch(args.branchName, {
-    cwd: args.sourcePath,
-    ...signalOptions(args.signal),
-  });
   emitStep({
     onProgress: args.onProgress,
     key: "git-branch-completed",

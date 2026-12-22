@@ -253,7 +253,7 @@ export function ModelReasoningPicker(
       return true;
     },
     50,
-    commandShortcutsEnabled,
+    !realized && commandShortcutsEnabled,
   );
   const ownsCycle = (target: EventTarget | null) =>
     !realized &&
@@ -286,7 +286,7 @@ export function ModelReasoningPicker(
       return true;
     },
     50,
-    commandShortcutsEnabled,
+    !realized && commandShortcutsEnabled,
   );
   useIndexedAppCommandHandlers(
     ["modelPicker.cycleProvider", "modelPicker.cycleProviderBackward"],
@@ -320,7 +320,7 @@ export function ModelReasoningPicker(
       return true;
     },
     50,
-    commandShortcutsEnabled,
+    !realized && commandShortcutsEnabled,
   );
   useIndexedAppCommandHandlers(
     ["modelPicker.cycleReasoning", "modelPicker.cycleReasoningBackward"],
@@ -344,7 +344,7 @@ export function ModelReasoningPicker(
       return true;
     },
     50,
-    commandShortcutsEnabled,
+    !realized && commandShortcutsEnabled,
   );
   const handleReasoningArrowKeyDown: KeyboardEventHandler<HTMLElement> = (
     event,

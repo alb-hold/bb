@@ -110,7 +110,10 @@ function mergeSelectedEntries(active: ThreadEntries, rows: ThreadListResponse): 
   return result;
 }
 
-function readSidebarThreadEntries(queryClient: QueryClient): ThreadEntries {
+function readSidebarThreadEntries(
+  queryClient: QueryClient,
+  includePersistedBootstrap = true,
+): ThreadEntries {
   const navigation =
     queryClient.getQueryData<SidebarBootstrapResponse>(
       sidebarNavigationQueryKey(),
@@ -118,8 +121,8 @@ function readSidebarThreadEntries(queryClient: QueryClient): ThreadEntries {
     queryClient.getQueryData<SidebarBootstrapResponse | null>(
       sidebarNavigationPreviewQueryKey(),
     ) ??
-    readCompactSidebarNavigation(queryClient) ??
-    readCachedSidebarBootstrap() ??
+    readCompactSidebarNavigation(queryClient, includePersistedBootstrap) ??
+    (includePersistedBootstrap ? readCachedSidebarBootstrap() : null) ??
     undefined;
   let active = threadEntryMapFor(navigation);
   const selectedTargets = queryClient.getQueriesData<ThreadListResponse>({
@@ -244,6 +247,13 @@ function hasSameSidebarNavigation(
       left !== undefined &&
       replaceEqualDeep(left, right) === left)
   );
+}
+
+export function readCachedSidebarThreadEntry(
+  queryClient: QueryClient,
+  threadId: string,
+): ThreadListEntry | null {
+  return readSidebarThreadEntries(queryClient, false).get(threadId) ?? null;
 }
 
 export function sidebarThreadEntriesStoreFor(

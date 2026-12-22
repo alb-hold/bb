@@ -4,6 +4,7 @@ import { selectRootComposeProject } from "@/lib/root-compose-selection";
 import type { InitialPromptSeed } from "@/components/promptbox/mentions/initial-prompt-draft";
 import type { ThreadCreationPlacement } from "@/lib/thread-creation-placement";
 import { splitLayoutAtom } from "./atoms";
+import { notifyPaneLimit } from "./notifyPaneLimit";
 import { placePaneContentInSplit } from "./openPaneContentInSplit";
 
 export interface NewThreadOptions {
@@ -57,14 +58,19 @@ export function openNewThread({
   isCompact,
   ...options
 }: OpenNewThreadArgs): void {
-  if (options.projectId !== undefined) {
-    selectRootComposeProject(store, options.projectId);
-  }
   let alreadyOpen = false;
   const layout =
     options.split === true && !isCompact ? store.get(splitLayoutAtom) : null;
-  if (layout !== null) {
-    const placed = placePaneContentInSplit(layout, NEW_THREAD_CONTENT);
+  const placed =
+    layout !== null ? placePaneContentInSplit(layout, NEW_THREAD_CONTENT) : null;
+  if (placed?.result === "at-pane-limit") {
+    notifyPaneLimit(placed.result);
+    return;
+  }
+  if (options.projectId !== undefined) {
+    selectRootComposeProject(store, options.projectId);
+  }
+  if (placed !== null) {
     if (placed.layout !== layout) store.set(splitLayoutAtom, placed.layout);
     alreadyOpen = placed.alreadyOpen;
   }

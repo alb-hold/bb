@@ -1119,7 +1119,7 @@ interface ThreadTitleProps extends Omit<
 export function ThreadTitle({
   title,
   inline = false,
-  inlineText = false,
+  inlineText = inline,
   tooltip = false,
   highlightRanges,
   className,

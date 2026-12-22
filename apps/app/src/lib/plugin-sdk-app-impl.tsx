@@ -3,7 +3,6 @@ import {
   CollapsibleStackCard,
   PluginBranchPicker,
   PluginNewThreadComposer,
-  ImageLightbox,
   PluginProviderModelPicker,
   PluginPermissionModePicker,
   PluginSdkVoiceInputButton,
@@ -59,7 +58,10 @@ import {
   useThreadTitleDisplayText,
 } from "@/components/thread/ThreadTitleMentions";
 import { LazyPluginThreadChat } from "@/components/plugin/LazyPluginThreadChat";
-import { LazyPluginFollowUpComposer } from "@/components/plugin/lazy-sdk-components";
+import {
+  LazyImageLightbox,
+  LazyPluginFollowUpComposer,
+} from "@/components/plugin/lazy-sdk-components";
 import { PluginThreadTitle } from "@/components/plugin/PluginThreadTitle";
 import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { PluginUrlLink } from "@/components/plugin/PluginUrlLink";
@@ -221,7 +223,7 @@ export const pluginSdkAppImplementation = {
   experimental_matchesShortcutKey: matchesAppShortcutKey,
   experimental_sliceUtf16Head: sliceUtf16Head,
   experimental_searchPickerOptions: searchPickerOptions,
-  experimental_ImageLightbox: ImageLightbox,
+  experimental_ImageLightbox: LazyImageLightbox,
   experimental_PromptMentionIcon: ComposerMentionIcon,
   experimental_describePromptMention: describePromptMention,
   experimental_promptMentionClipboardAttributes:

@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Thread } from "@bb/domain";
 import { sdk } from "@/lib/sdk";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
-import { sidebarThreadEntriesStoreFor } from "./sidebar-thread-entries";
+import { readCachedSidebarThreadEntry } from "./sidebar-thread-entries";
 
 export function lookupCachedThread(
   queryClient: QueryClient,
@@ -10,7 +10,7 @@ export function lookupCachedThread(
 ): Thread | null {
   const detail = queryClient.getQueryData<Thread>(threadQueryKey(threadId));
   if (detail !== undefined) return detail;
-  return sidebarThreadEntriesStoreFor(queryClient).get(threadId);
+  return readCachedSidebarThreadEntry(queryClient, threadId);
 }
 
 export async function resolveThread(

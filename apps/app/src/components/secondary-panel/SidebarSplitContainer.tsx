@@ -493,6 +493,8 @@ export function SidebarSplitContainer({
 
   useEffect(() => {
     if (
+      !isTabListReady ||
+      isRestorePending ||
       terminalLayoutRequest === null ||
       handledTerminalLayoutRequestId.current === terminalLayoutRequest.requestId
     ) return;
@@ -569,6 +571,8 @@ export function SidebarSplitContainer({
   }, [
     availableTabIds,
     commitState,
+    isRestorePending,
+    isTabListReady,
     onEnsureTerminalTabs,
     onTerminalLayoutRequestHandled,
     terminalLayoutRequest,

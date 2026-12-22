@@ -158,6 +158,25 @@ function withoutGitConfigEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   );
 }
 
+function effectiveInheritedGitConfigEnv(
+  inherited: NodeJS.ProcessEnv,
+  requested: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  if (
+    Object.hasOwn(requested, "GIT_CONFIG_COUNT") &&
+    requested.GIT_CONFIG_COUNT === undefined
+  ) {
+    return {};
+  }
+  const filtered: NodeJS.ProcessEnv = { ...inherited };
+  for (const [key, value] of Object.entries(requested)) {
+    if (value === undefined && GIT_CONFIG_ENV_KEY.test(key)) {
+      delete filtered[key];
+    }
+  }
+  return filtered;
+}
+
 export function resolveGitProcessEnv(
   args: ResolveGitProcessEnvArgs,
 ): NodeJS.ProcessEnv {
@@ -167,7 +186,7 @@ export function resolveGitProcessEnv(
   });
   const requested = args.env ?? {};
   const config = [
-    ...readGitConfigEnv(inherited),
+    ...readGitConfigEnv(effectiveInheritedGitConfigEnv(inherited, requested)),
     ...MACHINE_READ_GIT_CONFIG,
     ...readGitConfigEnv(requested),
   ];

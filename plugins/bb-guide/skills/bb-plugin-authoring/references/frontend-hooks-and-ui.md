@@ -496,6 +496,4 @@ command and agent tool. When core already reports the change, invalidate from
 that event instead, as the Git plugin does for git status on
 `environment:changed`; invalidating in both places refreshes twice.
 
-Contract `invalidates(input, output)` is retired. It fired only when the write
-came through that RPC method. Existing plugins keep working, and
-`bb plugin build` warns with this replacement.
+Contract `invalidates(input, output)` is retired. It fired only when the write came through that RPC method. Existing plugins keep working, and `bb plugin build` warns with this replacement.

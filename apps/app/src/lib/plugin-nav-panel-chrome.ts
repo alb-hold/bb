@@ -5,6 +5,7 @@ import {
   usePluginFrontendBootComplete,
 } from "@/lib/plugin-frontend-boot-state";
 import {
+  useIsPluginFrontendSettled,
   usePluginSlotKind,
   type PluginNavPanelSlot,
 } from "@/lib/plugin-slots";
@@ -109,13 +110,18 @@ export function rememberPluginNavPanelChrome(
 export function usePluginNavPanelChrome(): PluginNavPanelChromeEntry[] {
   const bootComplete = usePluginFrontendBootComplete();
   const navPanels = usePluginSlotKind("navPanels");
+  const isPluginSettled = useIsPluginFrontendSettled();
   return useMemo(() => {
     const remembered = readLastKnownPluginNavPanelChrome();
-    const entries = mergePluginNavPanelChrome(remembered, navPanels);
+    const entries = mergePluginNavPanelChrome(
+      remembered,
+      navPanels,
+      isPluginSettled,
+    );
     return bootComplete
       ? entries.filter((entry) => entry.panel !== null)
       : entries;
-  }, [navPanels, bootComplete]);
+  }, [navPanels, bootComplete, isPluginSettled]);
 }
 
 export function useRememberPluginNavPanelChrome(): void {
