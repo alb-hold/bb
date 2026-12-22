@@ -1059,8 +1059,6 @@ function ThreadScreenPanelShell({
   const { layout, measure, tone } = presentation;
   const surfaceClassName = tone === "sidebar" ? "bg-sidebar" : "bg-background";
   const pageWidthClassName = CONTENT_MEASURE_MAX_WIDTH_CLASS;
-  const maxWidthClassName =
-    measure === "page" ? pageWidthClassName : "max-w-none";
   const footer = (
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={tone} />
@@ -1107,12 +1105,8 @@ function ThreadScreenPanelShell({
           surfaceClassName,
           "scroll-pt-4 max-md:pointer-coarse:scroll-pt-7",
         )}
-        contentClassName={
-          measure === "page"
-            ? "!pb-3 !pt-4 max-md:pointer-coarse:!pt-7"
-            : "!px-2 !pb-3 !pt-4 max-md:pointer-coarse:!pt-7"
-        }
-        maxWidthClassName={maxWidthClassName}
+        contentClassName="!pb-3 !pt-4 max-md:pointer-coarse:!pt-7"
+        maxWidthClassName={pageWidthClassName}
         footer={footer}
         scrollAnchorThreadId={threadId}
       >

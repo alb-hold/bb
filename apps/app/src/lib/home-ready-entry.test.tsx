@@ -54,6 +54,9 @@ vi.mock("./query-client", () => ({
   installAppQueryClientBrowserEvents: vi.fn(),
 }));
 vi.mock("./app-query-client", () => ({ appQueryClient: {} }));
+vi.mock("./plugin-shell-access", () => ({
+  evictPluginShellOnAccessLoss: vi.fn(),
+}));
 vi.mock("./bb-desktop", () => ({
   applyAppFrameGeometry: vi.fn(),
   getBbDesktopInfo: vi.fn(),

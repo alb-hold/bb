@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
@@ -200,9 +200,10 @@ export function SidebarThreadListHarness({
   children: ReactNode;
   sidebarOpen?: boolean;
 }) {
+  const [store] = useState(createStore);
   return (
     <TooltipProvider>
-      <JotaiProvider store={createStore()}>
+      <JotaiProvider store={store}>
         <QueryClientProvider client={queryClient}>
           <MemoryRouter>
             <QuickCreateProjectProvider>

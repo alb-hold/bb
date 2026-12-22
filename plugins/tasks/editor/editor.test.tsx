@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactElement } from "react";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, waitFor } from "@testing-library/react";
 import { renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
@@ -504,7 +504,7 @@ describe("TasksEditor component", () => {
     const onAttachFiles = vi.fn();
     const onUploadImage = vi.fn();
     let editor: Editor | null = null;
-    renderEditor(
+    const screen = renderEditor(
       <TasksEditor
         value=""
         onChange={() => undefined}
@@ -513,28 +513,23 @@ describe("TasksEditor component", () => {
         onEditorReady={(ready) => (editor = ready)}
       />,
     );
-    const { handlePaste, handleDrop } = editor!.options.editorProps;
+    const { handleDrop } = editor!.options.editorProps;
+    const surface = getEditorSurface(screen.container);
     const file = new File(["png"], "shot.png", { type: "image/png" });
 
-    const invokeHandlePaste = (event: ClipboardEvent) =>
-      handlePaste!.apply(
-        editor!.view,
-        [editor!.view, event, null as never, false] as unknown as Parameters<
-          NonNullable<typeof handlePaste>
-        >,
-      );
-
-    const pasteEvent = {
-      clipboardData: { files: [file] },
-    } as unknown as ClipboardEvent;
-    expect(invokeHandlePaste(pasteEvent)).toBe(true);
+    const pasteEvent = createEvent.paste(surface, {
+      clipboardData: { files: [file], getData: () => "" },
+    });
+    fireEvent(surface, pasteEvent);
+    expect(pasteEvent.defaultPrevented).toBe(true);
     expect(onAttachFiles).toHaveBeenCalledWith([file]);
     expect(onUploadImage).not.toHaveBeenCalled();
 
-    const textPaste = {
-      clipboardData: { files: [] },
-    } as unknown as ClipboardEvent;
-    expect(invokeHandlePaste(textPaste)).toBe(false);
+    const textPaste = createEvent.paste(surface, {
+      clipboardData: { files: [], getData: () => "" },
+    });
+    fireEvent(surface, textPaste);
+    expect(onAttachFiles).toHaveBeenCalledTimes(1);
 
     const preventDefault = vi.fn();
     const dropEvent = {

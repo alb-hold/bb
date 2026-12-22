@@ -1053,6 +1053,11 @@ export async function createWorktree(
     }
     createdBy = await readCreatedBy(args);
     await finishWorktreeSetup(args, createdBy);
+    if (ownsBranch && branchName !== null)
+      await markKeptOwnedBranch(branchName, {
+        cwd: args.sourcePath,
+        ...signalOptions(args.signal),
+      });
     return { path: args.targetPath, ownsBranch };
   } catch (error) {
     if (!worktreeCreated && pinned !== null && branchName !== null) {

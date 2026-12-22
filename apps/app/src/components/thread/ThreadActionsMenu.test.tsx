@@ -1640,6 +1640,7 @@ describe("thread action data input", () => {
   const settle = () => advance(150);
 
   it("coalesces row subscription timers while preserving quiet and maximum wait deadlines", async () => {
+    vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       const { seen, Surface } = renderRecorder();

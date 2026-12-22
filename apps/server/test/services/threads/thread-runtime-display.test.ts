@@ -95,17 +95,17 @@ function countNativeActivityLookupStatements(
     nativeActivityLookupCounters.set(db, counter);
     const originalPrepare = db.$client.prepare.bind(db.$client);
     const activeCounter = counter;
-    db.$client.prepare = ((...args: Parameters<typeof db.$client.prepare>) => {
-      const statement = originalPrepare(...args);
-      if (String(args[0]).includes("last_evidence_at AS lastEvidenceAt")) {
+    vi.spyOn(db.$client, "prepare").mockImplementation((source) => {
+      const statement = originalPrepare(source);
+      if (source.includes("last_evidence_at AS lastEvidenceAt")) {
         const originalAll = statement.all.bind(statement);
-        statement.all = ((...allArgs: Parameters<typeof statement.all>) => {
+        vi.spyOn(statement, "all").mockImplementation((...allArgs) => {
           activeCounter.count += 1;
           return originalAll(...allArgs);
-        }) as typeof statement.all;
+        });
       }
       return statement;
-    }) as typeof db.$client.prepare;
+    });
   }
   const before = counter.count;
   work();
