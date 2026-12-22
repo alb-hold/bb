@@ -5,6 +5,12 @@ import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
 
 export const CLAUDE_SETTINGS_ENV_PIN = "BB_CLAUDE_SETTINGS_ENV_PIN";
 
+export type SettingsCompatibleSandbox = NonNullable<Options["sandbox"]> &
+  NonNullable<Settings["sandbox"]>;
+export type SettingsCompatibleOptions = Omit<Options, "sandbox"> & {
+  sandbox?: SettingsCompatibleSandbox;
+};
+
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const PIN_DIRECTORY_PREFIX = "bb-claude-flag-settings-";
 const liveDirectories = new Set<string>();
@@ -43,14 +49,16 @@ function registerExitCleanup(): void {
 }
 
 function withDefaultFailIfUnavailable(
-  sandbox: NonNullable<Options["sandbox"]>,
-): NonNullable<Options["sandbox"]> {
+  sandbox: SettingsCompatibleSandbox,
+): SettingsCompatibleSandbox {
   return sandbox.enabled === true && sandbox.failIfUnavailable === undefined
     ? { ...sandbox, failIfUnavailable: true }
     : sandbox;
 }
 
-export function applyPinnedSettings(options: Options): PinnedLaunchOptions {
+export function applyPinnedSettings(
+  options: SettingsCompatibleOptions,
+): PinnedLaunchOptions {
   const pins = selectPinnedSettingsEnv(options.env ?? process.env);
   if (pins === null) return { options, release: () => {} };
   const { sandbox, ...rest } = options;
