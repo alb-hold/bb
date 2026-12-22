@@ -112,6 +112,7 @@ describe("the gateway plugin", () => {
     expect(refusedInline.stderr).toContain(
       "--bearer accepts input only through --bearer-stdin",
     );
+    expect(refusedInline.stdout).not.toContain("s3cret");
     expect(refusedInline.stderr).not.toContain("s3cret");
 
     const added = await cliWithStdin(
@@ -119,6 +120,8 @@ describe("the gateway plugin", () => {
       { bearer: "s3cret" },
     );
     expect(added.exitCode).toBe(0);
+    expect(added.stdout).not.toContain("s3cret");
+    expect(added.stderr).not.toContain("s3cret");
     expect(added.stdout).toContain('Added "Docs" as docs.');
     expect(added.stdout).toContain("protocol 2025-11-25, 5 tools");
 

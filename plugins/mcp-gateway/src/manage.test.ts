@@ -1133,6 +1133,7 @@ describe("the CLI from inside a thread", () => {
     expect(refusedInline.stderr).toContain(
       "--bearer accepts input only through --bearer-stdin",
     );
+    expect(refusedInline.stdout).not.toContain(KEY);
     expect(refusedInline.stderr).not.toContain(KEY);
     expect(await list(host)).toEqual([]);
 
@@ -1143,6 +1144,7 @@ describe("the CLI from inside a thread", () => {
     );
     expect(refused.exitCode).not.toBe(0);
     expect(refused.stderr).toContain("typed by the person");
+    expect(refused.stdout).not.toContain(KEY);
     expect(refused.stderr).not.toContain(KEY);
     expect(await list(host)).toEqual([]);
 
