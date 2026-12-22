@@ -29,7 +29,7 @@ import {
   markThreadDeleted,
   listThreadDeletionTree,
   listPluginThreadMetadata,
-  listConflictingQueuedMessageIdsForChildModel,
+  listConflictingQueuedMessagesForChildModel,
   listThreadAncestors,
   listThreadDescendants,
   searchThreadsWithPendingInteractionState,
@@ -946,12 +946,15 @@ export function registerThreadBaseRoutes(
             );
           }
           if (afterPolicy !== null && afterPolicy !== beforePolicy) {
-            const conflictingQueuedMessageIds =
-              listConflictingQueuedMessageIdsForChildModel(tx, {
+            const conflictingQueuedRows =
+              listConflictingQueuedMessagesForChildModel(tx, {
                 threadId: current.id,
                 policyModel: afterPolicy,
                 exemptModel: existing.modelOverride,
               });
+            const conflictingQueuedMessageIds = conflictingQueuedRows.map(
+              (row) => row.id,
+            );
             if (conflictingQueuedMessageIds.length > 0) {
               throw new ApiError(
                 400,

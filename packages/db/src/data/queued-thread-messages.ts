@@ -2261,16 +2261,19 @@ export function listQueuedThreadMessageCountsByScope(
     .all();
 }
 
-export function listConflictingQueuedMessageIdsForChildModel(
+export function listConflictingQueuedMessagesForChildModel(
   db: DbQueryConnection,
   args: {
     threadId: string;
     policyModel: string;
     exemptModel: string | null;
   },
-): string[] {
+): Array<{ id: string; model: string }> {
   return db
-    .select({ id: queuedThreadMessages.id })
+    .select({
+      id: queuedThreadMessages.id,
+      model: queuedThreadMessages.model,
+    })
     .from(queuedThreadMessages)
     .where(
       and(
@@ -2281,8 +2284,7 @@ export function listConflictingQueuedMessageIdsForChildModel(
           : ne(queuedThreadMessages.model, args.exemptModel),
       ),
     )
-    .all()
-    .map((row) => row.id);
+    .all();
 }
 
 function waitHolderFor(
