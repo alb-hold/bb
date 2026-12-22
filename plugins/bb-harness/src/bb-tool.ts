@@ -235,6 +235,13 @@ async function filledIn(
   own: OwnThread,
 ): Promise<unknown[]> {
   const first = args[0];
+  if (
+    first === undefined &&
+    method.name === "threads.list" &&
+    method.params[0]?.optional === true
+  ) {
+    return [{ limit: LIST_LIMIT }];
+  }
   if (!isRecord(first)) {
     return args;
   }

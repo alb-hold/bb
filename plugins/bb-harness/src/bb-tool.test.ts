@@ -179,10 +179,22 @@ describe("what the bb tool fills in for a thread it starts or writes to", () => 
 
   it("asks for a page of 100 from a list that must be told its length, and keeps a length that was given", async () => {
     const { call, calls } = world();
+    const omitted = await call("threads.list");
+    expect(omitted.isError).toBe(false);
+    const empty = await call("threads.list", {});
+    expect(empty.isError).toBe(false);
     await call("threads.list", { parentThreadId: OWN_THREAD });
     await call("threads.list", { threadIds: ["thr_a", "thr_b"], limit: 2 });
     await call("environments.list", { projectId: OWN_PROJECT });
     expect(calls).toEqual([
+      {
+        method: "threads.list",
+        args: { limit: 100 },
+      },
+      {
+        method: "threads.list",
+        args: { limit: 100 },
+      },
       {
         method: "threads.list",
         args: { parentThreadId: OWN_THREAD, limit: 100 },
@@ -199,7 +211,7 @@ describe("what the bb tool fills in for a thread it starts or writes to", () => 
     expect(String((await call("help", "environments.list")).value)).toContain(
       "\n\nLeft out, `limit` is 100: a list that long may go on, from `offset: 100`.",
     );
-    const none = await call("threads.list");
+    const none = await call("environments.list");
     expect(none.isError).toBe(true);
     expect(none.text).toContain("args: missing");
   });
@@ -299,7 +311,7 @@ describe("asking the bb tool for help", () => {
     const areas = await call("help");
     expect(areas.isError).toBe(false);
     expect(String(areas.value)).toMatch(
-      /The areas, with how many methods each has: environments \(\d+\), .*threads \(\d+\)/u,
+      /The areas, with how many methods each has: device \(\d+\), environments \(\d+\), .*threads \(\d+\)/u,
     );
   });
 
