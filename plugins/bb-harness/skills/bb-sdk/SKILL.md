@@ -29,11 +29,18 @@ This page lists the names only. Before calling a method whose arguments you do n
 
 ## What a script cannot call
 
-9 of the 285 methods cannot work from a script. Calling one fails with the reason and what to use instead.
+11 of the 323 methods cannot work from a script. Calling one fails with the reason and what to use instead.
 
+- They return a live stream: `terminals.experimental_follow`.
 - They subscribe to live events: `experimental_desktopBrowsers.subscribe`, `subscribe`.
 - They need a function as an argument: `experimental_access.pairDevice`.
-- They take or return file bytes: `experimental_server.export`, `projects.attachments.read`, `projects.attachments.upload`, `system.transcribeVoice`, `threads.experimental_export`, `threads.experimental_import`.
+- They take or return file bytes: `experimental_server.export`, `projects.attachments.read`, `projects.attachments.upload`, `system.transcribeVoice`, `threads.experimental_export`, `threads.experimental_import`, `writingAssistance.transcribeDictationSegment`.
+
+## device
+
+device.
+
+Detail in `references/device.md`: `request`
 
 ## environments
 
@@ -83,6 +90,12 @@ machines: list them, read their directories, manage them.
 
 Detail in `references/hosts.md`: `cloneDefaultPath`, `createJoinCode`, `delete`, `directory`, `experimental_create`, `experimental_deleteOldServerCopy`, `experimental_discoverRepos`, `experimental_getEnrollmentCommand`, `experimental_listProviders`, `experimental_providerCliInstallJobs.get`, `experimental_providerCliInstallJobs.list`, `experimental_providerCliInstallJobs.wait`, `experimental_reconcile`, `experimental_reconnect`, `experimental_resume`, `experimental_retryCleanup`, `experimental_startProviderCliInstall`, `experimental_suspend`, `get`, `installProviderCli`, `list`, `pathsExist`, `pickFolder`, `providerCliStatus`, `retryUpdate`, `update`
 
+## nativeTerminals
+
+nativeTerminals.
+
+Detail in `references/nativeTerminals.md`: `agentTools`, `callAgentTool`, `get`, `launch`, `open`, `recordSession`, `reportActivity`, `switchMode`, `updateIdleReap`
+
 ## plugins
 
 installed plugins, their settings and commands.
@@ -113,6 +126,12 @@ skills: list, read, install and change them.
 
 Detail in `references/skills.md`: `getContent`, `list`, `listFiles`, `registry.detail`, `registry.entries`, `registry.get`, `registry.install`, `registry.repositoryStars`, `registry.search`, `remove`, `update`
 
+## spend
+
+spend.
+
+Detail in `references/spend.md`: `analysisPayload`, `assessments`, `backfill`, `recordAssessment`, `rollup`
+
 ## status
 
 status items shown in the app.
@@ -129,7 +148,7 @@ Detail in `references/system.md`: `acknowledgeAppUpdate`, `aiServices`, `applyAp
 
 terminal sessions, driven by create, input (base64) and output; for one command the bash tool is simpler.
 
-Detail in `references/terminals.md`: `close`, `create`, `get`, `input`, `list`, `output`, `rename`, `resize`, `restart`
+Detail in `references/terminals.md`: `close`, `create`, `experimental_attention.clear`, `experimental_attention.list`, `experimental_attention.next`, `experimental_focus`, ~~`experimental_follow`~~, `experimental_layout.move`, `experimental_layout.split`, `experimental_openBrowser`, `experimental_screen`, `experimental_setDefaultColors`, `experimental_surfaces.list`, `get`, `input`, `list`, `notify`, `output`, `rename`, `resize`, `restart`
 
 ## theme
 
@@ -147,7 +166,7 @@ Detail in `references/threadSections.md`: `create`, `delete`, `list`, `update`
 
 threads: read, start, send to, stop, organise.
 
-Detail in `references/threads.md`: `archive`, `archiveAll`, `cancelPlan`, `childSummary`, `clearContext`, `clearGoal`, `compact`, `context`, `conversationOutline`, `count`, `defaultExecutionOptions`, `delete`, `editMessage`, ~~`experimental_export`~~, `experimental_headState`, ~~`experimental_import`~~, `experimental_listAncestors`, `experimental_listCascade`, `experimental_listDescendants`, `experimental_listPluginMetadata`, `experimental_regenerateTitle`, `fork`, `get`, `getPluginMetadata`, `list`, `listRunning`, `markRead`, `markUnread`, `message`, `open`, `output`, `paneAction`, `pin`, `promptHistory`, `reorderPinned`, `resolveMentions`, `restoreEnvironment`, `retry`, `search`, `send`, `sidebarPage`, `spawn`, `stop`, `storageFiles`, `storageLocation`, `storagePaths`, `timeline`, `timelineTurnSummaryDetails`, `unarchive`, `unpin`, `update`, `updatePluginMetadata`, `wait`
+Detail in `references/threads.md`: `archive`, `archiveAll`, `cancelPlan`, `childSummary`, `clearContext`, `clearGoal`, `compact`, `context`, `conversationOutline`, `count`, `defaultExecutionOptions`, `delete`, `editMessage`, `executionProfile`, ~~`experimental_export`~~, `experimental_headState`, ~~`experimental_import`~~, `experimental_listAncestors`, `experimental_listCascade`, `experimental_listDescendants`, `experimental_listPluginMetadata`, `experimental_listSummaries`, `experimental_regenerateTitle`, `experimental_rowState`, `experimental_searchPromptHistory`, `experimental_updateRowState`, `fork`, `get`, `getPluginMetadata`, `list`, `listRunning`, `markRead`, `markUnread`, `message`, `open`, `output`, `paneAction`, `pin`, `promptHistory`, `reorderPinned`, `resolveMentions`, `restoreEnvironment`, `retry`, `search`, `send`, `sidebarPage`, `spawn`, `spendSummary`, `stop`, `storageFiles`, `storageLocation`, `storagePaths`, `timeline`, `timelineTurnSummaryDetails`, `unarchive`, `unpin`, `update`, `updatePluginMetadata`, `wait`
 
 Detail in `references/threads.events.md`: `events.list`, `events.wait`
 
@@ -162,3 +181,9 @@ Detail in `references/threads.queue.md`: `queue.list`
 Detail in `references/threads.queuedMessages.md`: `queuedMessages.create`, `queuedMessages.delete`, `queuedMessages.experimental_holdForEdit`, `queuedMessages.experimental_releaseEditHold`, `queuedMessages.list`, `queuedMessages.reorder`, `queuedMessages.send`, `queuedMessages.setGroupBoundary`, `queuedMessages.update`
 
 Detail in `references/threads.tabs.md`: `tabs.get`, `tabs.update`
+
+## writingAssistance
+
+writingAssistance.
+
+Detail in `references/writingAssistance.md`: `correct`, `editVocabulary`, ~~`transcribeDictationSegment`~~, `updateSettings`, `view`

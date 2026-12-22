@@ -57,6 +57,7 @@ The whole shape of its arguments.
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginCreateData?: { [key: string]: unknown };
   input: ({
     mentions: {
       end: number;
@@ -125,10 +126,11 @@ The whole shape of its arguments.
   })[];
   lifecycleOwnerThreadId?: string;
   model?: string;
+  nativeTerminal?: boolean;
   origin?: "app" | "cli" | "plugin" | "sdk";
   originKind?: "fork" | null;
   originPluginId?: string;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
   pinned?: boolean;
@@ -147,6 +149,7 @@ The whole shape of its arguments.
   sessionOptions?: { [key: string]: unknown };
   sourceSeqEnd?: number;
   sourceThreadId?: string;
+  spawnedByThreadId?: string;
   startedOnBehalfOf?: {
     initiator: "agent" | "system";
     senderThreadId: string;
@@ -203,12 +206,14 @@ The whole shape of its arguments.
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginCreateData?: { [key: string]: unknown };
   lifecycleOwnerThreadId?: string;
   model?: string;
+  nativeTerminal?: boolean;
   origin?: "app" | "cli" | "plugin" | "sdk";
   originKind?: "fork" | null;
   originPluginId?: string;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
   pinned?: boolean;
@@ -228,6 +233,7 @@ The whole shape of its arguments.
   sessionOptions?: { [key: string]: unknown };
   sourceSeqEnd?: number;
   sourceThreadId?: string;
+  spawnedByThreadId?: string;
   startedOnBehalfOf?: {
     initiator: "agent" | "system";
     senderThreadId: string;

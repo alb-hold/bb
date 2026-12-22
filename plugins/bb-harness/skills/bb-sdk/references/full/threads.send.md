@@ -7,6 +7,7 @@ The whole shape of its arguments.
 ```ts
 {
   compactFirst?: true;
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -79,7 +80,7 @@ The whole shape of its arguments.
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
+  mode: "auto" | "inbox" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -88,6 +89,7 @@ The whole shape of its arguments.
     pluginId: string;
   };
   reasoningLevel?: string;
+  retryOfClientRequestId?: string;
   sendAt?: number;
   senderThreadId?: string;
   serviceTier?: string;
@@ -102,6 +104,7 @@ The whole shape of its arguments.
 ```ts
 {
   compactFirst?: true;
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -174,7 +177,7 @@ The whole shape of its arguments.
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
+  mode: "auto" | "inbox" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -183,6 +186,7 @@ The whole shape of its arguments.
     pluginId: string;
   };
   reasoningLevel?: string;
+  retryOfClientRequestId?: string;
   sendAt?: number;
   senderThreadId?: string;
   serviceTier?: string;
@@ -190,4 +194,4 @@ The whole shape of its arguments.
 }
 ```
 
-Returns: `{ ok: true; delivery: "sent"; messageSequence: number | null; } | { ok: true; delivery: "queued"; queuedMessage: { id: string; origin: "plugin" | "app" | "cli" | "sdk" | null; originPluginId: string | null; initiator: "user" | "agent" | "system"; senderThreadId: string | null; threadId: string; con…`
+Returns: `{ ok: true; delivery: "sent"; messageSequence?: number | undefined; refusal?: { code: string; message: string; } | undefined; } | { ok: true; delivery: "queued"; queuedMessage: { id: string; origin: "plugin" | "cli" | "app" | "sdk" | null; originPluginId: string | null; initiator: "user" | "agent" …`

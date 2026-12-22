@@ -1,5 +1,15 @@
 # bb SDK: types named in the pages of threads
 
+### ExperimentalPromptHistorySearchArgs
+
+```ts
+{
+  limit?: string;
+  projectId?: string;
+  query?: string;
+}
+```
+
 ### PluginThreadMetadataListArgs
 
 ```ts
@@ -101,6 +111,7 @@
 
 ```ts
 {
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -173,7 +184,7 @@
   limit?: string | number;
   order?: "asc" | "desc";
   threadId: string;
-  types?: ("client/thread/start" | "client/turn/rejected" | "client/turn/requested" | "client/turn/start" | "item/agentMessage/delta" | "item/backgroundTask/completed" | "item/backgroundTask/progress" | "item/commandExecution/outputDelta" | "item/completed" | "item/delegation/completed" | "item/delegation/progress" | "item/fileChange/outputDelta" | "item/mcpToolCall/progress" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" | "item/started" | "item/toolCall/progress" | "provider.env-resolved" | "provider/error" | "provider/modelFallback" | "provider/rateLimits/updated" | "provider/unhandled" | "provider/warning" | "system/error" | "system/interaction/lifecycle" | "system/manager/user_message" | "system/operation" | "system/permissionGrant/lifecycle" | "system/provider-turn-watchdog" | "system/thread-provisioning" | "system/thread/interrupted" | "system/userQuestion/lifecycle" | "thread/compacted" | "thread/context/cleared" | "thread/contextWindowUsage/updated" | "thread/extensionState/updated" | "thread/goal/cleared" | "thread/goal/updated" | "thread/identity" | "thread/name/updated" | "thread/started" | "thread/tokenUsage/updated" | "turn/completed" | "turn/diff/updated" | "turn/input/accepted" | "turn/mainRun/updated" | "turn/plan/updated" | "turn/started")[];
+  types?: ("client/thread/start" | "client/turn/rejected" | "client/turn/requested" | "client/turn/start" | "item/agentMessage/delta" | "item/backgroundTask/completed" | "item/backgroundTask/progress" | "item/commandExecution/outputDelta" | "item/completed" | "item/delegation/completed" | "item/delegation/progress" | "item/fileChange/outputDelta" | "item/mcpToolCall/progress" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" | "item/started" | "item/toolCall/progress" | "provider.env-resolved" | "provider/error" | "provider/modelFallback" | "provider/rateLimits/updated" | "provider/unhandled" | "provider/warning" | "system/error" | "system/interaction/lifecycle" | "system/manager/user_message" | "system/operation" | "system/permissionGrant/lifecycle" | "system/provider-turn-watchdog" | "system/thread-provisioning" | "system/thread/interrupted" | "system/userQuestion/lifecycle" | "thread/compacted" | "thread/context/cleared" | "thread/contextWindowUsage/updated" | "thread/execution/reported" | "thread/extensionState/updated" | "thread/goal/cleared" | "thread/goal/updated" | "thread/identity" | "thread/name/updated" | "thread/started" | "thread/tokenUsage/updated" | "turn/completed" | "turn/diff/updated" | "turn/input/accepted" | "turn/mainRun/updated" | "turn/plan/updated" | "turn/started")[];
 }
 ```
 
@@ -343,11 +354,12 @@
 ```ts
 {
   archived?: boolean;
+  cursor?: string;
   environmentId?: string;
   hasParent?: boolean;
   hostId?: string;
   includeHidden?: boolean;
-  limit: number;
+  limit?: number;
   offset?: number;
   originKind?: "fork";
   originPluginId?: string;
@@ -375,6 +387,8 @@
 
 ```ts
 {
+  all?: boolean;
+  callerThreadId?: string;
   file: {
     lineNumber: number | null;
     path: string;
@@ -616,6 +630,7 @@
 ```ts
 {
   compactFirst?: true;
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -647,7 +662,7 @@
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
+  mode: "auto" | "inbox" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -656,6 +671,7 @@
     pluginId: string;
   };
   reasoningLevel?: string;
+  retryOfClientRequestId?: string;
   sendAt?: number;
   senderThreadId?: string;
   serviceTier?: string;
@@ -808,8 +824,9 @@
 ```ts
 {
   model?: string | null;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string | null;
+  projectId?: string;
   reasoningLevel?: string | null;
   sectionId?: string | null;
   sessionOptions?: { [key: string]: unknown };

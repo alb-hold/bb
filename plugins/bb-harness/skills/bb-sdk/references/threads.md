@@ -1,6 +1,6 @@
 # bb SDK: threads
 
-53 methods of `threads`: threads: read, start, send to, stop, organise.
+59 methods of `threads`: threads: read, start, send to, stop, organise.
 Call one from a script with `await tools.bb({ method, args })`. Never pass `signal`.
 Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edit.
 
@@ -50,7 +50,7 @@ Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 }
 ```
 
-Returns: `{ nonDeletedChildCount: number; unarchivedDescendantCount: number; }`
+Returns: `{ nonDeletedChildCount: number; unarchivedDescendantCount: number; working?: number | undefined; waiting?: number | undefined; idle?: number | undefined; failed?: number | undefined; totalTokens?: number | null | undefined; children?: { id: string; title: string | null; status: "error" | "pending" …`
 
 ## threads.clearContext
 
@@ -165,6 +165,7 @@ Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 
 ```ts
 {
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -211,6 +212,18 @@ Returns: `{ ok: true; progress: "complete" | "in-progress"; }`
 Deeper fields are named only. The whole shape: `references/full/threads.editMessage.md`.
 
 Returns: `{ ok: true; operationId: string; requestSequence: number; }`
+
+## threads.executionProfile
+
+`args`:
+
+```ts
+{
+  threadId: string;
+}
+```
+
+Returns: `{ lastRequested: { model: string; serviceTier: string; reasoningLevel: string; source: "client/thread/start" | "client/turn/requested" | "client/turn/start"; permissionMode: "readonly" | "accept-edits" | "auto" | "full" | "workspace-write"; seq?: number | undefined; } | null; overrides: { model: st…`
 
 ## threads.experimental_export
 
@@ -318,6 +331,33 @@ Returns: `{ threads: { threadId: string; descendantIds: string[]; }[]; }`
 
 Returns: `{ threads: { threadId: string; metadata: JsonObject; }[]; }`
 
+## threads.experimental_listSummaries
+
+`args` (optional):
+
+```ts
+{
+  archived?: boolean;
+  cursor?: string;
+  environmentId?: string;
+  hasParent?: boolean;
+  hostId?: string;
+  includeHidden?: boolean;
+  limit?: number;
+  offset?: number;
+  originKind?: "fork";
+  originPluginId?: string;
+  parentThreadId?: string;
+  projectId?: string;
+  sectionId?: string;
+  sourceThreadId?: string;
+  threadIds?: string[];
+  unsectioned?: boolean;
+}
+```
+
+Returns: `ThreadListSummary[]`
+
 ## threads.experimental_regenerateTitle
 
 Generate a new title from the thread's first task message, its latest user messages, and the agent's latest replies, in the task's language. The current title is kept when it still fits, when no title service is available, or when generation fails, and the call rejects with the reason on failure. Experimental: see docs/api_to_audit.md.
@@ -331,6 +371,74 @@ Generate a new title from the thread's first task message, its latest user messa
 ```
 
 Returns: `{ id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadId: string |…`
+
+## threads.experimental_rowState
+
+`args`:
+
+```ts
+{
+  threadId: string;
+}
+```
+
+Returns: `{ statuses: Record<string, { value: string; icon?: string | undefined; color?: string | undefined; priority?: number | undefined; }>; progress: { value: number; label?: string | undefined; } | null; }`
+
+## threads.experimental_searchPromptHistory
+
+`args` (optional):
+
+```ts
+{
+  limit?: string;
+  projectId?: string;
+  query?: string;
+}
+```
+
+Returns: `{ id: string; input: ({ type: "text"; text: string; mentions: { start: number; end: number; resource: { kind: "thread"; threadId: string; label: string; projectId?: string | undefined; } | { kind: "project"; projectId: string; label: string; } | { kind: "section"; sectionId: string; label: string; …`
+
+## threads.experimental_updateRowState
+
+`args`:
+
+```ts
+{
+  action: "status-set";
+  key: string;
+  status: {
+    color?: string;
+    icon?: string;
+    priority?: number;
+    value: string;
+  };
+  threadId: string;
+} | {
+  action: "status-clear";
+  key?: string;
+  threadId: string;
+} | {
+  action: "progress-set";
+  outputSeq?: number;
+  progress: {
+    label?: string;
+    value: number;
+  };
+  terminalId?: string;
+  threadId: string;
+} | {
+  action: "progress-clear";
+  force?: boolean;
+  outputSeq?: number;
+  terminalId?: string;
+  threadId: string;
+} | {
+  action: "clear";
+  threadId: string;
+}
+```
+
+Returns: `{ statuses: Record<string, { value: string; icon?: string | undefined; color?: string | undefined; priority?: number | undefined; }>; progress: { value: number; label?: string | undefined; } | null; }`
 
 ## threads.fork
 
@@ -447,18 +555,19 @@ Returns: `JsonObject`
 
 ## threads.list
 
-A page of the threads that match every filter given; `limit`, the page size, is required. `threadIds` reads up to 200 threads by ID in one call, which is how to read the status of many threads at once.
+Threads that match every filter given. Pass `limit` for a single page, or omit it to follow continuation cursors across all pages. `threadIds` reads up to 200 threads by ID in one call, which is how to read the status of many threads at once.
 
-`args`:
+`args` (optional):
 
 ```ts
 {
   archived?: boolean;
+  cursor?: string;
   environmentId?: string;
   hasParent?: boolean;
   hostId?: string;
   includeHidden?: boolean;
-  limit: number;
+  limit?: number;
   offset?: number;
   originKind?: "fork";
   originPluginId?: string;
@@ -529,6 +638,8 @@ Returns: `{ message: { id: string; threadId: string; turnId: string | null; sour
 
 ```ts
 {
+  all?: boolean;
+  callerThreadId?: string;
   file: {
     lineNumber: number | null;
     path: string;
@@ -539,7 +650,7 @@ Returns: `{ message: { id: string; threadId: string; turnId: string | null; sour
 }
 ```
 
-Returns: `{ delivered: number; }`
+Returns: `{ deliveredClients: number; skipReason: "no_caller_thread" | "no_client_viewing_caller_thread" | null; }`
 
 ## threads.output
 
@@ -646,7 +757,7 @@ Re-submit a failed turn. The retry is an ordinary dispatch attempt, so a `sendAt
 }
 ```
 
-Returns: `{ ok: true; delivery: "sent"; turnRequestId: string; attempt: number; } | { ok: true; delivery: "queued"; turnRequestId: string; attempt: number; queuedMessageId: string; waitingOn: { kind: "time"; } | { kind: "thread-busy"; } | { kind: "stopping"; } | { kind: "turn-starting"; } | { kind: "provisio…`
+Returns: `{ ok: true; delivery: "sent"; turnRequestId: string; attempt: number; refusal?: { code: string; message: string; } | undefined; } | { ok: true; delivery: "queued"; turnRequestId: string; attempt: number; queuedMessageId: string; waitingOn: { kind: "time"; inbox?: true | undefined; } | { kind: "thre…`
 
 ## threads.search
 
@@ -668,6 +779,7 @@ Returns: `{ active: { total: number; totalCapped: boolean; results: { thread: { 
 ```ts
 {
   compactFirst?: true;
+  deliverBy?: number;
   executionInputSources?: {
     model?: "client-preference" | "explicit";
     permissionMode?: "client-preference" | "explicit";
@@ -699,7 +811,7 @@ Returns: `{ active: { total: number; totalCapped: boolean; results: { thread: { 
     type: "localFile";
     visibility?: "agent-only";
   })[];
-  mode: "auto" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
+  mode: "auto" | "inbox" | "queue-if-active" | "start" | "steer" | "steer-if-active" | "steer-if-supported";
   model?: string;
   originPluginId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
@@ -708,6 +820,7 @@ Returns: `{ active: { total: number; totalCapped: boolean; results: { thread: { 
     pluginId: string;
   };
   reasoningLevel?: string;
+  retryOfClientRequestId?: string;
   sendAt?: number;
   senderThreadId?: string;
   serviceTier?: string;
@@ -717,7 +830,7 @@ Returns: `{ active: { total: number; totalCapped: boolean; results: { thread: { 
 
 Deeper fields are named only. The whole shape: `references/full/threads.send.md`.
 
-Returns: `{ ok: true; delivery: "sent"; messageSequence: number | null; } | { ok: true; delivery: "queued"; queuedMessage: { id: string; origin: "plugin" | "app" | "cli" | "sdk" | null; originPluginId: string | null; initiator: "user" | "agent" | "system"; senderThreadId: string | null; threadId: string; con…`
+Returns: `{ ok: true; delivery: "sent"; messageSequence?: number | undefined; refusal?: { code: string; message: string; } | undefined; } | { ok: true; delivery: "queued"; queuedMessage: { id: string; origin: "plugin" | "cli" | "app" | "sdk" | null; originPluginId: string | null; initiator: "user" | "agent" …`
 
 ## threads.sidebarPage
 
@@ -764,6 +877,7 @@ Start a thread with its first message. `environment` says where it works. A prov
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginCreateData?: { [key: string]: unknown };
   input: ({
     mentions: { end, resource, start }[];
     text: string;
@@ -791,10 +905,11 @@ Start a thread with its first message. `environment` says where it works. A prov
   })[];
   lifecycleOwnerThreadId?: string;
   model?: string;
+  nativeTerminal?: boolean;
   origin?: "app" | "cli" | "plugin" | "sdk";
   originKind?: "fork" | null;
   originPluginId?: string;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
   pinned?: boolean;
@@ -813,6 +928,7 @@ Start a thread with its first message. `environment` says where it works. A prov
   sessionOptions?: { [key: string]: unknown };
   sourceSeqEnd?: number;
   sourceThreadId?: string;
+  spawnedByThreadId?: string;
   startedOnBehalfOf?: {
     initiator: "agent" | "system";
     senderThreadId: string;
@@ -842,12 +958,14 @@ Start a thread with its first message. `environment` says where it works. A prov
     reasoningLevel?: "client-preference" | "explicit";
     serviceTier?: "client-preference" | "explicit";
   };
+  experimental_pluginCreateData?: { [key: string]: unknown };
   lifecycleOwnerThreadId?: string;
   model?: string;
+  nativeTerminal?: boolean;
   origin?: "app" | "cli" | "plugin" | "sdk";
   originKind?: "fork" | null;
   originPluginId?: string;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string;
   permissionMode?: "accept-edits" | "auto" | "full";
   pinned?: boolean;
@@ -867,6 +985,7 @@ Start a thread with its first message. `environment` says where it works. A prov
   sessionOptions?: { [key: string]: unknown };
   sourceSeqEnd?: number;
   sourceThreadId?: string;
+  spawnedByThreadId?: string;
   startedOnBehalfOf?: {
     initiator: "agent" | "system";
     senderThreadId: string;
@@ -879,6 +998,18 @@ Start a thread with its first message. `environment` says where it works. A prov
 Deeper fields are named only. The whole shape: `references/full/threads.spawn.md`.
 
 Returns: `{ id: string; projectId: string; environmentId: string | null; providerId: string; title: string | null; titleFallback: string | null; sectionId: string | null; status: "error" | "pending" | "active" | "idle" | "starting" | "stopping"; parentThreadId: string | null; lifecycleOwnerThreadId: string |…`
+
+## threads.spendSummary
+
+`args`:
+
+```ts
+{
+  threadId: string;
+}
+```
+
+Returns: `{ historyComplete: boolean; providerId: string; total: { inputTokens: number | null; cachedInputTokens: number | null; outputTokens: number | null; reasoningOutputTokens: number | null; totalTokens: number | null; }; turns: { inputTokens: number | null; cachedInputTokens: number | null; outputToken…`
 
 ## threads.stop
 
@@ -1005,8 +1136,9 @@ Returns: `{ id: string; projectId: string; environmentId: string | null; provide
 ```ts
 {
   model?: string | null;
-  parentNotifications?: "auto" | "off" | "stuck";
+  parentNotifications?: "auto" | "inbox" | "off" | "stuck";
   parentThreadId?: string | null;
+  projectId?: string;
   reasoningLevel?: string | null;
   sectionId?: string | null;
   sessionOptions?: { [key: string]: unknown };

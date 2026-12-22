@@ -109,6 +109,7 @@ Returns: `{ path: string; content: string; contentEncoding: "base64" | "utf8"; s
   path: string;
   recursive?: boolean;
   rootPath?: string;
+  temporary?: boolean;
 }
 ```
 
@@ -199,6 +200,7 @@ Returns: `{ outcome: "written"; sha256: string; sizeBytes: number; } | { outcome
   path: string;
   recursive?: boolean;
   rootPath?: string;
+  temporary?: boolean;
 }
 ```
 

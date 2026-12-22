@@ -116,6 +116,7 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 ```ts
 {
   projectId: string;
+  providerId?: string;
 }
 ```
 
@@ -544,6 +545,7 @@ Returns: `{ id: string; kind: "personal" | "standard"; name: string; gitRemoteUr
 ```ts
 {
   projectId: string;
+  providerId?: string;
 }
 ```
 
