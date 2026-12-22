@@ -274,11 +274,24 @@ describe("pull request lookup for differently named upstream branches", () => {
       });
 
       const calls = await gh.readCalls();
-      expect(calls.map((call) => call[0])).toEqual(["api", "api", "pr"]);
-      expect((await gh.readQueries())[0]).toContain(
-        `headRefName: "${localBranch}"`,
+      expect(calls.map((call) => call[0])).toEqual([
+        "api",
+        "api",
+        "api",
+        "api",
+        "pr",
+      ]);
+      const queries = await gh.readQueries();
+      expect(queries).toHaveLength(4);
+      expect(queries[0]).toContain(`headRefName: "${localBranch}"`);
+      expect(queries[1]).toContain(
+        'resource(url: "https://github.com/acme/bb/pull/1236")',
       );
-      expect(calls[2]).toEqual([
+      expect(queries[2]).toContain(`headRefName: "${localBranch}"`);
+      expect(queries[3]).toContain(
+        'resource(url: "https://github.com/acme/bb/pull/1236")',
+      );
+      expect(calls[4]).toEqual([
         "pr",
         "ready",
         ...baseRepository,
