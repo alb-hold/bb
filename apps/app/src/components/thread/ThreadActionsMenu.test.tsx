@@ -1632,10 +1632,6 @@ describe("thread action data input", () => {
     vi.useFakeTimers();
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
   const settle = () => advance(150);
 
