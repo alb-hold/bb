@@ -124,7 +124,7 @@ it.each(["valid", "rejected"])(
           "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');",
           "      tailTimer = setTimeout(() => {",
           "        process.stdout.write(delta(tail) + '\\n' + delta(extra) + '\\n');",
-          "      }, 260);"
+          "      }, 260);",
           "    }",
           "  }",
           "});",
