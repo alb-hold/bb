@@ -41,6 +41,10 @@ vi.mock("@/hooks/useRealtimeSubscription", () => ({
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
+  useThreads: () => ({
+    data: undefined,
+    isError: false,
+  }),
   useArchivedThreads: () => ({
     data: undefined,
     isLoadingError: false,
@@ -340,6 +344,7 @@ describe("sidebar row status across the complete-query reset", () => {
             status: "active",
             runtime: {
               displayStatus: "active",
+              failure: null,
               nativeActivity: {
                 lastEvidenceAt: now,
                 freshForMs: 90_000,
@@ -349,6 +354,7 @@ describe("sidebar row status across the complete-query reset", () => {
             },
             activity: page1.projects[0]!.threads[0]!.activity,
             latestAttentionAt: 1_000,
+            statusChangedAt: 3_000,
             updatedAt: 3_000,
           },
         },
