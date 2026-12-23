@@ -61,7 +61,10 @@ import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 
 import { CORE_THREAD_ACTIONS } from "@/lib/thread-actions/core-thread-actions";
 
-import { ThreadActionCollectors } from "@/lib/thread-actions/thread-action-registry";
+import {
+  resetThreadActionRegistryForTest,
+  ThreadActionCollectors,
+} from "@/lib/thread-actions/thread-action-registry";
 import { holdSidebarThreads } from "@/test/fixtures/related-threads";
 
 
@@ -87,7 +90,10 @@ const sdkThreads = vi.hoisted(() => ({
 }));
 
 
-vi.mock("@/lib/sdk", () => ({ sdk: { threads: sdkThreads } }));
+vi.mock("@/lib/sdk", async () => ({
+  BbHttpError: (await import("@bb/sdk/browser")).BbHttpError,
+  sdk: { threads: sdkThreads },
+}));
 
 const personalProvider: SystemEnvironmentProvider = {
   machineProviderId: null,
@@ -210,6 +216,7 @@ function makeIdleThread(
 
 afterEach(() => {
   cleanup();
+  resetThreadActionRegistryForTest();
   window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();

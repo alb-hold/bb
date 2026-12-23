@@ -38,7 +38,8 @@ const dictationHook = vi.hoisted(() => ({
   cancel: vi.fn(),
 }));
 
-vi.mock("@/lib/sdk", () => ({
+vi.mock("@/lib/sdk", async () => ({
+  BbHttpError: (await import("@bb/sdk/browser")).BbHttpError,
   sdk: {
     threads: { send },
     projects: { attachments: { upload } },
