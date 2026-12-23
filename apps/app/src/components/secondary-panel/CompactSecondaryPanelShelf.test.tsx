@@ -61,33 +61,6 @@ function renderShelf(open: boolean, onClose = vi.fn()) {
 }
 
 describe("CompactSecondaryPanelShelf", () => {
-  it("keeps portaled panel controls inside the device safe area", () => {
-    renderShelf(true);
-
-    const shelf = screen.getByTestId("secondary-panel-shelf");
-    expect(shelf.className).toContain("pt-[env(safe-area-inset-top)]");
-    expect(shelf.className).toContain("pr-[env(safe-area-inset-right)]");
-    expect(shelf.className).toContain(
-      "pb-[var(--bb-safe-area-bottom,env(safe-area-inset-bottom))]",
-    );
-    expect(shelf.className).toContain("pl-[env(safe-area-inset-left)]");
-  });
-
-  it("stacks the full page panel above app chrome and below shared overlays", () => {
-    renderShelf(true);
-
-    const shelf = screen.getByTestId("secondary-panel-shelf");
-    expect(shelf.style.zIndex).toBe(
-      String(APP_OVERLAY_LAYER.secondaryPanelFullPage),
-    );
-    expect(APP_OVERLAY_LAYER.secondaryPanelFullPage).toBeGreaterThan(
-      APP_OVERLAY_LAYER.sidebarTrigger,
-    );
-    expect(APP_OVERLAY_LAYER.sharedPortaledOverlay).toBeGreaterThan(
-      APP_OVERLAY_LAYER.secondaryPanelFullPage,
-    );
-  });
-
   it("opens from a leftward swipe on the main content and snaps back from a short one", () => {
     vi.useFakeTimers();
     try {

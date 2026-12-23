@@ -519,6 +519,7 @@ it("normalizes and sends a voice result while transcription is finishing before 
     delivery: "send",
     isSupported: true,
     microphoneWarning: null,
+    levels: null,
     stream: null,
     failedRecordings: [],
     start() {},

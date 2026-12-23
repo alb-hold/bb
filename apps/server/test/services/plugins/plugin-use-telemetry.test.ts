@@ -27,7 +27,6 @@ function arrange(enabled = true) {
       rootDir: `/plugins/${id}`,
       version: "1.0.0",
       enabled: true,
-      enabledFollowsDefault: false,
     });
   install("workflows", {
     kind: "catalog",
@@ -38,8 +37,11 @@ function arrange(enabled = true) {
   const capture = vi.fn<TelemetryService["capture"]>();
   const telemetry: TelemetryService = {
     capture,
+    count: () => {},
     isEnabled: () => enabled,
     setEnabled: () => {},
+    flush: async () => {},
+    stop: async () => {},
   };
   return { deps: { db, telemetry }, capture };
 }

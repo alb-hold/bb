@@ -5,6 +5,7 @@ import {
   type CanUseTool,
   type McpServerConfig,
   type McpServerStatus,
+  type OnElicitation,
   type Options,
   type Query,
   type Settings,
@@ -45,7 +46,7 @@ export interface SdkSessionOptions {
   allowedTools?: string[];
   disallowedTools?: string[];
   canUseTool?: CanUseTool;
-  onElicitation?: Options["onElicitation"];
+  onElicitation?: OnElicitation;
   env?: NodeJS.ProcessEnv;
   pathToClaudeCodeExecutable?: Options["pathToClaudeCodeExecutable"];
   plugins?: Options["plugins"];
@@ -155,7 +156,6 @@ function spawnRecordedClaudeProcess(args: {
     env: args.spawnOptions.env,
     signal: args.spawnOptions.signal,
     stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
   });
   child.stderr?.setEncoding("utf8").on("data", (data: string) => {
     args.onStderr(data);
@@ -224,6 +224,20 @@ export class SdkSession {
     return !this.inputDone;
   }
 
+  async waitForInitialization(): Promise<void> {
+    const query = this.query;
+    if (!query) {
+      throw new Error("Claude SDK input stream is closed");
+    }
+    try {
+      await query.initializationResult();
+    } catch (error) {
+      throw new Error(
+        buildSdkDoneErrorMessage({ error, stderrTail: this.stderrTail }),
+      );
+    }
+  }
+
   async setPermissionMode(mode: ClaudePermissionMode): Promise<void> {
     await this.query?.setPermissionMode(mode);
     this.options.permissionMode = mode;
@@ -237,6 +251,17 @@ export class SdkSession {
 
   async supportedCommands(): Promise<SlashCommand[]> {
     return this.query ? this.query.supportedCommands() : [];
+  }
+
+  async mcpServerStatus(): Promise<McpServerStatus[]> {
+    return this.query ? this.query.mcpServerStatus() : [];
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.query) {
+      throw new Error("Claude SDK session is not running");
+    }
+    await this.query.stopTask(taskId);
   }
 
   async setModel(model: string | undefined): Promise<void> {

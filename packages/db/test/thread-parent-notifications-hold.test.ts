@@ -9,6 +9,7 @@ import {
 import {
   createConnection,
   createThread,
+  getOwnerUserId,
   getThread,
   migrate,
   noopNotifier,
@@ -37,6 +38,7 @@ function seedThread(
   parentNotifications: ThreadParentNotifications,
 ) {
   return createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: PERSONAL_PROJECT_ID,
     providerId: "test-provider",
     status: "idle",

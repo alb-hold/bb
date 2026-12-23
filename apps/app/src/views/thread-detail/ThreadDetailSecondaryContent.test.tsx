@@ -5,10 +5,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
-import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { createBrowserBbSdk } from "@bb/sdk/browser";
 import { threadResponseSchema } from "@bb/server-contract";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import {
   usePluginComposerHost,
@@ -20,6 +18,7 @@ import {
   getPromptDraftAccessor,
   usePromptDraftStorage,
 } from "@/hooks/usePromptDraftStorage";
+import type { ThreadSecondaryPanelProps } from "@/components/secondary-panel/ThreadSecondaryPanel";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
 import {
   DefaultPaneContextProvider,
@@ -33,7 +32,6 @@ type ThreadDetailSecondaryContentProps = ComponentProps<
 >;
 
 const secondaryPanelMockState = vi.hoisted(() => ({
-  renderActualPanel: false,
   renderBrowserDeck: undefined as
     | ((
         activeBrowserTabId: string,
@@ -60,88 +58,53 @@ vi.mock("@/components/ui/sidebar.js", () => ({
   useIsSidebarFramed: () => false,
 }));
 
-const { useThreadsMock } = vi.hoisted(() => ({
-  useThreadsMock: vi.fn((..._args: unknown[]) => ({ data: [] })),
+vi.mock("jotai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("jotai")>()),
+  useAtomValue: () => 50,
 }));
-
-vi.mock("@/hooks/queries/thread-queries", () => ({
-  useThreads: useThreadsMock,
-}));
-
-vi.mock("jotai", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("jotai")>();
-  return {
-    ...actual,
-    useAtomValue: (atom: Parameters<typeof actual.useAtomValue>[0]) =>
-      secondaryPanelMockState.renderActualPanel
-        ? actual.useAtomValue(atom)
-        : 50,
-  };
-});
 
 vi.mock(
   "react-resizable-panels",
   () => import("@/test/react-resizable-panels-stub"),
 );
 
-vi.mock(
-  "@/components/secondary-panel/ThreadMetadataContent",
-  async (importOriginal) => {
-    const React = await import("react");
-    const actual =
-      await importOriginal<
-        typeof import("@/components/secondary-panel/ThreadMetadataContent")
-      >();
-
-    return {
-      ...actual,
-      ThreadMetadataCard: ({
-        children,
-      }: ComponentProps<typeof actual.ThreadMetadataCard>) =>
-        React.createElement(
-          "div",
-          { "data-testid": "metadata-card" },
-          children,
-        ),
-      ThreadMetadataContent: (
-        _props: ComponentProps<typeof actual.ThreadMetadataContent>,
-      ) => React.createElement("div", { "data-testid": "metadata-content" }),
-      hasAnyThreadMetadata: () => false,
-    };
-  },
-);
-
-vi.mock(
-  "@/components/secondary-panel/ThreadSecondaryPanel",
-  async (importOriginal) => {
-    const React = await import("react");
-    const actual =
-      await importOriginal<
-        typeof import("@/components/secondary-panel/ThreadSecondaryPanel")
-      >();
-
-    const ThreadSecondaryPanel = (
-      props: ComponentProps<typeof actual.ThreadSecondaryPanel>,
-    ) => {
-      const { renderBrowserDeck, metadataContent, renderAsDrawer } = props;
-      if (secondaryPanelMockState.renderActualPanel) {
-        return React.createElement(actual.ThreadSecondaryPanel, props);
-      }
+vi.mock("@/components/secondary-panel/ThreadSecondaryPanel", async () => {
+  const React = await import("react");
+  return {
+    ThreadSecondaryPanel: ({
+      renderBrowserDeck,
+      renderAsDrawer,
+    }: ThreadSecondaryPanelProps) => {
       secondaryPanelMockState.renderBrowserDeck = renderBrowserDeck;
-      return React.createElement(
-        "section",
-        {
-          "data-testid": renderAsDrawer
-            ? "drawer-secondary-panel"
-            : "inline-secondary-panel",
-        },
-        metadataContent,
-      );
-    };
+      return React.createElement("section", {
+        "data-testid": renderAsDrawer
+          ? "drawer-secondary-panel"
+          : "inline-secondary-panel",
+      });
+    },
+  };
+});
 
-    return { ...actual, ThreadSecondaryPanel };
-  },
-);
+vi.mock("@/components/secondary-panel/BrowserTabDeck", () => ({
+  BrowserTabDeck: () => null,
+}));
+vi.mock("@/components/secondary-panel/FilePreview", () => ({
+  FilePreview: () => null,
+}));
+vi.mock("@/components/secondary-panel/NewTabPage", () => ({
+  NewTabPage: () => null,
+}));
+vi.mock("@/components/secondary-panel/ThreadSecondaryPanelTabContent", () => ({
+  AttachmentFilePreviewTabContent: () => null,
+  HostFilePreviewTabContent: () => null,
+  HostScopedFilePreviewTabContent: () => null,
+  ProjectFilePreviewTabContent: () => null,
+  ThreadStorageFilePreviewTabContent: () => null,
+  WorkspaceFilePreviewTabContent: () => null,
+}));
+vi.mock("@/components/thread/terminal/ThreadTerminalPanel", () => ({
+  ThreadTerminalPanel: () => null,
+}));
 
 const { timelinePaneRenders } = vi.hoisted(() => ({
   timelinePaneRenders: vi.fn(),
@@ -181,7 +144,12 @@ function FooterComposerHostPublisher({ threadId }: { threadId: string }) {
   });
   const host = useMemo<PluginComposerHost>(
     () => ({
-      scope: { kind: "thread", threadId },
+      scope: {
+        kind: "thread",
+        threadId,
+        projectId: "proj_test",
+        environmentId: null,
+      },
       textEffectKey: promptDraft.storageKey,
       getCurrent: promptDraft.getCurrent,
       subscribeDraft: promptDraft.subscribe,
@@ -205,36 +173,7 @@ function FooterComposerDraftProbe() {
   return <div data-testid="footer-composer-draft">{draft?.text ?? ""}</div>;
 }
 
-function makeThread(): ThreadDetailSecondaryContentProps["metadata"]["thread"] {
-  return {
-    archivedAt: null,
-    createdAt: 0,
-    deletedAt: null,
-    environmentId: null,
-    id: "thread-1",
-    lastReadAt: null,
-    latestAttentionAt: 0,
-    parentThreadId: null,
-    pinnedAt: null,
-    projectId: "proj-test",
-    providerId: "codex",
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    originKind: null,
-    originPluginId: null,
-    visibility: "visible",
-    parentNotifications: "auto",
-    status: "idle",
-    stopRequestedAt: null,
-    title: null,
-    titleFallback: "Test thread",
-    sectionId: null,
-    updatedAt: 0,
-  } as ThreadDetailSecondaryContentProps["metadata"]["thread"];
-}
-
 function createProps(
-  isMetadataLoading = false,
   isConversationCollapsed = false,
 ): ThreadDetailSecondaryContentProps {
   return {
@@ -244,7 +183,6 @@ function createProps(
     nativeTerminalThreadQueryIsPending: false,
     isBoundedPane: false,
     isConversationCollapsed,
-    isMetadataLoading,
     isSecondaryPanelOpen: true,
     main: (
       <TimelinePaneProbe
@@ -252,33 +190,8 @@ function createProps(
         threadId="thread-1"
       />
     ),
-    metadata: {
-      canAssignToParent: false,
-      canTakeOverThread: false,
-      environment: null,
-      environmentProvisioningFailure: false,
-      threadEnvironmentState: null,
-      environmentDisplayHost: { locality: "local", identity: null },
-      isLoadingMergeBaseBranchOptions: false,
-      mergeBaseBranchOptions: undefined,
-      onAssignParent: noop,
-      onParentSelectorOpenChange: noop,
-      onRetryParentThreads: noop,
-      onMergeBaseBranchChange: noop,
-      parentThreadProjectId: null,
-      parentThreadDisplayName: null,
-      parentThreads: [],
-      isLoadingParentThreads: false,
-      isParentThreadsError: false,
-      projectId: "proj-test",
-      threadEnvironmentId: null,
-      selectedMergeBaseBranch: undefined,
-      thread: makeThread(),
-      threadSchedules: [],
-      updateThreadPending: false,
-      workspaceStatus: undefined,
-      workspaceStatusError: null,
-    } as ThreadDetailSecondaryContentProps["metadata"],
+    threadId: "thread-1",
+    environment: null,
     onToggleConversationCollapse: noop,
     onToggleSecondaryPanel: noop,
     renderHostedPanel: (panel) => panel,
@@ -299,7 +212,6 @@ function createProps(
 
 function renderThreadDetail(
   hosted: boolean,
-  isMetadataLoading = false,
   isConversationCollapsed = false,
   nativeTerminalMain: ReactNode | null = null,
   nativeTerminalThreadQueryIsPending = false,
@@ -312,7 +224,7 @@ function renderThreadDetail(
   const content = (
     <CompactViewportOverrideProvider isCompactViewport={false}>
       <ThreadDetailSecondaryContent
-        {...createProps(isMetadataLoading, isConversationCollapsed)}
+        {...createProps(isConversationCollapsed)}
         nativeTerminalMain={nativeTerminalMain}
         nativeTerminal={nativeTerminalValue}
         nativeTerminalThreadQueryIsPending={nativeTerminalThreadQueryIsPending}
@@ -355,16 +267,14 @@ function renderThreadDetail(
 afterEach(() => {
   cleanup();
   publishedHostedPanel = null;
-  secondaryPanelMockState.renderActualPanel = false;
   secondaryPanelMockState.renderBrowserDeck = undefined;
   timelinePaneRenders.mockClear();
-  useThreadsMock.mockClear();
   window.localStorage.clear();
 });
 
 describe("ThreadDetailSecondaryContent", () => {
   it("publishes the hosted panel and keeps the header interactive while the main pane is collapsed", () => {
-    renderThreadDetail(true, false, true);
+    renderThreadDetail(true, true);
 
     expect(screen.getByTestId("header").closest("[inert]")).toBeNull();
     expect(
@@ -379,49 +289,8 @@ describe("ThreadDetailSecondaryContent", () => {
     });
   });
 
-  it("keeps the panel's own hide control for the inline thread panel", async () => {
-    secondaryPanelMockState.renderActualPanel = true;
-    const { wrapper: QueryWrapper } = createQueryClientTestHarness();
-    render(
-      <QueryWrapper>
-        <TooltipProvider>
-          <MemoryRouter>
-            <DefaultPaneContextProvider
-              paneId="main"
-              onRequestClose={null}
-              navigateInPane={noop}
-            >
-              <CompactViewportOverrideProvider isCompactViewport={false}>
-                <ThreadDetailSecondaryContent {...createProps()} />
-              </CompactViewportOverrideProvider>
-            </DefaultPaneContextProvider>
-          </MemoryRouter>
-        </TooltipProvider>
-      </QueryWrapper>,
-    );
-
-    expect(
-      await screen.findByRole("button", { name: "Hide right panel" }),
-    ).not.toBeNull();
-  });
-
-  it("keeps the thread header inside the timeline column beside the panel", async () => {
-    renderThreadDetail(false);
-
-    const sidePanel = await screen.findByTestId("inline-secondary-panel");
-    const timelinePanel = screen.getByTestId("panel");
-    const panelGroup = screen.getByTestId("panel-group");
-    expect(timelinePanel.contains(screen.getByTestId("header"))).toBe(true);
-    expect(timelinePanel.contains(sidePanel)).toBe(false);
-    expect(panelGroup.contains(timelinePanel)).toBe(true);
-    expect(panelGroup.contains(sidePanel)).toBe(true);
-    expect(timelinePanel.contains(screen.getByTestId("footer"))).toBe(true);
-    expect(sidePanel.textContent).toContain("No thread details available.");
-  });
-
   it("replaces the timeline and composer with a native terminal thread's terminal", async () => {
     renderThreadDetail(
-      false,
       false,
       false,
       <div data-testid="native-terminal-main" />,
@@ -441,7 +310,7 @@ describe("ThreadDetailSecondaryContent", () => {
   });
 
   it("shows a neutral loading pane while a native terminal thread is pending", async () => {
-    renderThreadDetail(false, false, false, null, true, {
+    renderThreadDetail(false, false, null, true, {
       nativeTerminal: true,
     });
 
@@ -470,7 +339,7 @@ describe("ThreadDetailSecondaryContent", () => {
     expect(threadResponseSchema.parse(oldServerResponse).nativeTerminal).toBe(
       undefined,
     );
-    renderThreadDetail(false, false, false, null, true, {
+    renderThreadDetail(false, false, null, true, {
       nativeTerminal: thread.nativeTerminal ?? null,
     });
 
@@ -479,16 +348,6 @@ describe("ThreadDetailSecondaryContent", () => {
     );
     expect(screen.queryByTestId("thread-timeline-pane")).toBeNull();
     expect(screen.queryByTestId("footer")).toBeNull();
-  });
-
-  it("keeps the thread metadata loading presentation in the panel", async () => {
-    renderThreadDetail(false, true);
-
-    expect(
-      (await screen.findByTestId("inline-secondary-panel")).contains(
-        screen.getByTestId("metadata-card"),
-      ),
-    ).toBe(true);
   });
 
   it("pins a split browser pane to its tab and gates native commands by pane focus", async () => {
@@ -567,10 +426,7 @@ describe("ThreadDetailSecondaryContent", () => {
         threadId="thread-2"
       />
     );
-    nextProps.metadata = {
-      ...nextProps.metadata,
-      thread: { ...nextProps.metadata.thread, id: "thread-2" },
-    };
+    nextProps.threadId = "thread-2";
     rerender(
       <MemoryRouter>
         <DefaultPaneContextProvider
@@ -590,54 +446,6 @@ describe("ThreadDetailSecondaryContent", () => {
     expect(
       screen.getByTestId("thread-timeline-pane").getAttribute("data-thread-id"),
     ).toBe("thread-2");
-  });
-
-  it("only requests the forks list while the secondary panel is open", () => {
-    const props = createProps();
-    const { rerender } = render(
-      <MemoryRouter>
-        <DefaultPaneContextProvider
-          paneId="main"
-          onRequestClose={null}
-          navigateInPane={noop}
-        >
-          <CompactViewportOverrideProvider isCompactViewport={false}>
-            <ThreadDetailSecondaryContent
-              {...props}
-              isSecondaryPanelOpen={false}
-            />
-          </CompactViewportOverrideProvider>
-        </DefaultPaneContextProvider>
-      </MemoryRouter>,
-    );
-
-    expect(useThreadsMock).toHaveBeenLastCalledWith(
-      {
-        projectId: "proj-test",
-        sourceThreadId: "thread-1",
-        originKind: "fork",
-        archived: false,
-      },
-      { enabled: false },
-    );
-
-    rerender(
-      <MemoryRouter>
-        <DefaultPaneContextProvider
-          paneId="main"
-          onRequestClose={null}
-          navigateInPane={noop}
-        >
-          <CompactViewportOverrideProvider isCompactViewport={false}>
-            <ThreadDetailSecondaryContent {...props} isSecondaryPanelOpen />
-          </CompactViewportOverrideProvider>
-        </DefaultPaneContextProvider>
-      </MemoryRouter>,
-    );
-
-    expect(useThreadsMock).toHaveBeenLastCalledWith(expect.anything(), {
-      enabled: true,
-    });
   });
 
   it("does not re-render the timeline pane while the composer draft changes", async () => {

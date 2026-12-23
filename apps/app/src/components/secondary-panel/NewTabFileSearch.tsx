@@ -9,12 +9,14 @@ import {
   type ReactNode,
 } from "react";
 import { directoryFromPath } from "@bb/thread-view";
+import { joinHostPath, normalizeHostPath } from "@bb/domain";
 import {
   COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
   COARSE_POINTER_ICON_SIZE_CLASS,
   COARSE_POINTER_TEXT_SM_CLASS,
 } from "@bb/shared-ui/coarse-pointer-sizing";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { EmptyStatePanel } from "@bb/shared-ui/empty-state";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
@@ -34,11 +36,12 @@ import {
 import {
   getFileNameFromPath,
   resolveRightPanelFileIconName,
-} from "./rightPanelFileVisuals";
+} from "@bb/shared-ui/right-panel-file-visuals";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { formatRelativeTime } from "@/lib/relative-time";
+import { useHostDirectory } from "@/hooks/queries/host-browse-queries";
 import {
   LAUNCHER_ROW_BASE_CLASS,
   LAUNCHER_ROW_ICON_CLASS,
@@ -50,11 +53,13 @@ import {
   NewTabActions,
   type NewTabAction,
 } from "./NewTabActions";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 export interface NewTabFileSearchProps {
   projectId: string | undefined;
   environmentId: string | null;
   hostId?: string | null;
+  hostPathHostId?: string | null;
   currentThreadId: string;
   autoFocus: boolean;
   actions: readonly NewTabAction[];
@@ -71,6 +76,14 @@ interface FileResultRowProps {
   isActive: boolean;
   onActivate: () => void;
   onSelect: (suggestion: FilePathSearchSuggestion) => void;
+}
+
+interface HostPathResultRowProps {
+  id: string;
+  path: string;
+  isActive: boolean;
+  onActivate: () => void;
+  onSelect: (path: string) => void;
 }
 
 interface ActionResultRowProps {
@@ -90,12 +103,13 @@ interface RecentResultRowProps {
 
 interface FileSearchMessageProps {
   iconName: "AlertCircle" | "File" | "FileQuestion" | "Spinner";
-  iconClassName?: string;
+  spinning?: boolean;
   message: string;
 }
 
 type FileSearchSectionEntry =
   | { kind: "action"; action: NewTabAction }
+  | { kind: "host-path"; path: string }
   | { kind: "suggestion"; suggestion: FilePathSearchSuggestion }
   | { kind: "recent"; item: ThreadRecentItem };
 
@@ -115,6 +129,7 @@ type FileSearchSectionKind = "actions" | "files" | "recent";
 
 interface GroupFileSearchSectionsArgs {
   actions: readonly NewTabAction[];
+  hostPath: string | null;
   suggestions: readonly FilePathSearchSuggestion[];
   recentEntries: readonly FileSearchSectionEntry[];
 }
@@ -149,7 +164,7 @@ const FILE_SEARCH_SECTION_LABELS = {
 } satisfies Record<FileSearchSectionKind, string>;
 
 const FILE_SEARCH_SOURCE_LABELS = {
-  workspace: "Workspace",
+  workspace: "Folder",
   "thread-storage": "Thread storage",
 } satisfies Record<FileSearchSource, string>;
 
@@ -165,6 +180,9 @@ function getFileSearchEntryId(entry: FileSearchSectionEntry): string {
   if (entry.kind === "action") {
     return entry.action.id;
   }
+  if (entry.kind === "host-path") {
+    return `file-search-result-host-${encodeURIComponent(entry.path)}`;
+  }
   if (entry.kind === "recent") {
     return `${RECENT_ENTRY_ID_PREFIX}-${entry.item.source}-${encodeURIComponent(
       entry.item.path,
@@ -179,12 +197,28 @@ function getFileSearchResultTitle(
   return `${FILE_SEARCH_SOURCE_LABELS[suggestion.source]}: ${suggestion.path}`;
 }
 
+const HOME_PATH_PREFIX = "~/";
+
+function parseTypedHostPath(
+  query: string,
+  homeDirectory: string | null,
+): string | null {
+  if (query.startsWith(HOME_PATH_PREFIX)) {
+    const relativePath = query.slice(HOME_PATH_PREFIX.length);
+    return homeDirectory === null || relativePath.length === 0
+      ? null
+      : joinHostPath({ rootPath: homeDirectory, relativePath });
+  }
+  return normalizeHostPath(query);
+}
+
 function isNavigableEntry(entry: FileSearchSectionEntry): boolean {
   return entry.kind !== "action" || !entry.action.disabled;
 }
 
 function groupFileSearchSections({
   actions,
+  hostPath,
   recentEntries,
   suggestions,
 }: GroupFileSearchSectionsArgs): FileSearchSection[] {
@@ -208,6 +242,13 @@ function groupFileSearchSections({
   for (const action of actions) {
     ensureSection("actions").items.push({
       entry: { kind: "action", action },
+      index: 0,
+    });
+  }
+
+  if (hostPath !== null) {
+    ensureSection("files").items.push({
+      entry: { kind: "host-path", path: hostPath },
       index: 0,
     });
   }
@@ -247,19 +288,17 @@ function groupFileSearchSections({
 
 function FileSearchMessage({
   iconName,
-  iconClassName,
+  spinning = false,
   message,
 }: FileSearchMessageProps) {
   return (
     <EmptyStatePanel className="flex min-h-24 items-center justify-center">
       <div className="flex max-w-64 items-center justify-center gap-1.5">
-        <Icon
-          name={iconName}
-          className={cn(
-            COARSE_POINTER_ICON_SIZE_CLASS,
-            "shrink-0",
-            iconClassName,
-          )}
+        <ActivityMotion
+          motion="spin"
+          active={spinning}
+          icon={iconName}
+          iconClassName={cn(COARSE_POINTER_ICON_SIZE_CLASS, "shrink-0")}
         />
         <p className={COARSE_POINTER_TEXT_SM_CLASS}>{message}</p>
       </div>
@@ -350,6 +389,47 @@ function FileResultRow({
         ) : null}
       </div>
     </button>
+  );
+}
+
+function HostPathResultRow({
+  id,
+  path,
+  isActive,
+  onActivate,
+  onSelect,
+}: HostPathResultRowProps) {
+  const handleSelect = useCallback(() => {
+    onSelect(path);
+  }, [onSelect, path]);
+  const directory = directoryFromPath(path);
+
+  return (
+    <LauncherTile
+      id={id}
+      isActive={isActive}
+      onActivate={onActivate}
+      onSelect={handleSelect}
+      title={path}
+    >
+      <span className={LAUNCHER_ROW_ICON_CLASS}>
+        <Icon
+          name={resolveRightPanelFileIconName(path)}
+          className={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
+          aria-hidden
+        />
+      </span>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="truncate text-foreground">
+          {getFileNameFromPath({ path })}
+        </span>
+        {directory ? (
+          <TruncateStart className="text-muted-foreground [flex-shrink:9999]">
+            {directory}
+          </TruncateStart>
+        ) : null}
+      </span>
+    </LauncherTile>
   );
 }
 
@@ -456,6 +536,7 @@ export function NewTabFileSearch({
   projectId,
   environmentId,
   hostId,
+  hostPathHostId = null,
   currentThreadId,
   autoFocus,
   actions,
@@ -497,6 +578,17 @@ export function NewTabFileSearch({
     hostId,
     currentThreadId,
   });
+  const homeDirectoryQuery = useHostDirectory(
+    trimmedQuery.startsWith(HOME_PATH_PREFIX) ? hostPathHostId : null,
+    null,
+  );
+  const hostPath =
+    hostPathHostId === null
+      ? null
+      : parseTypedHostPath(
+          trimmedQuery,
+          homeDirectoryQuery.data?.directory ?? null,
+        );
   const matchedActions = useMemo(
     () => matchNewTabActions(actions, trimmedQuery),
     [actions, trimmedQuery],
@@ -523,10 +615,11 @@ export function NewTabFileSearch({
     () =>
       groupFileSearchSections({
         actions: matchedActions,
+        hostPath,
         recentEntries,
         suggestions: searchSuggestions,
       }),
-    [matchedActions, recentEntries, searchSuggestions],
+    [hostPath, matchedActions, recentEntries, searchSuggestions],
   );
   const navigableEntries = useMemo(
     () =>
@@ -592,6 +685,13 @@ export function NewTabFileSearch({
     [onSelect],
   );
 
+  const handleHostPathSelect = useCallback(
+    (path: string) => {
+      onSelect({ source: "host", path });
+    },
+    [onSelect],
+  );
+
   const handleRecentSelect = useCallback(
     (item: ThreadRecentItem) => {
       onSelect({ source: item.source, path: item.path });
@@ -623,10 +723,14 @@ export function NewTabFileSearch({
         return;
       }
 
-      if (event.key === "Enter" && activeEntry) {
+      if (isNonImeKey(event, "Enter") && activeEntry) {
         event.preventDefault();
         if (activeEntry.kind === "action") {
           activeEntry.action.onSelect();
+          return;
+        }
+        if (activeEntry.kind === "host-path") {
+          handleHostPathSelect(activeEntry.path);
           return;
         }
         if (activeEntry.kind === "recent") {
@@ -641,6 +745,7 @@ export function NewTabFileSearch({
     [
       activeEntry,
       handleFileSelect,
+      handleHostPathSelect,
       handleRecentSelect,
       navigableEntries.length,
     ],
@@ -689,17 +794,16 @@ export function NewTabFileSearch({
           aria-activedescendant={hasListbox ? activeEntryId : undefined}
           placeholder={isUnavailable ? "No searchable source" : searchLabel}
           className={cn(
-            "h-8 pl-8 pr-8 focus-visible:ring-0 max-md:pointer-coarse:h-10",
+            "h-8 pl-8 pr-8 focus-visible:border-input focus-visible:ring-0 max-md:pointer-coarse:h-10",
             COARSE_POINTER_TEXT_SM_CLASS,
           )}
         />
         {isDebouncing ? (
-          <Icon
-            name="Spinner"
-            className={cn(
-              "pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 animate-spin text-muted-foreground",
-              COARSE_POINTER_COMPACT_ICON_SIZE_CLASS,
-            )}
+          <ActivityMotion
+            motion="spin"
+            icon="Spinner"
+            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+            iconClassName={COARSE_POINTER_COMPACT_ICON_SIZE_CLASS}
           />
         ) : null}
       </div>
@@ -719,6 +823,7 @@ export function NewTabFileSearch({
           nowMs={nowMs}
           onActivateIndex={setActiveIndex}
           onSuggestionSelect={handleFileSelect}
+          onHostPathSelect={handleHostPathSelect}
           onRecentSelect={handleRecentSelect}
           recent={{
             count: recentItems.length,
@@ -758,6 +863,7 @@ interface NewTabResultsProps {
   nowMs: number;
   onActivateIndex: (index: number) => void;
   onSuggestionSelect: (suggestion: FilePathSearchSuggestion) => void;
+  onHostPathSelect: (path: string) => void;
   onRecentSelect: (item: ThreadRecentItem) => void;
   recent: NewTabRecentState;
   sections: readonly FileSearchSection[];
@@ -772,6 +878,7 @@ function NewTabResults({
   nowMs,
   onActivateIndex,
   onSuggestionSelect,
+  onHostPathSelect,
   onRecentSelect,
   recent,
   sections,
@@ -805,7 +912,7 @@ function NewTabResults({
       iconName={
         showError ? "AlertCircle" : showLoading ? "Spinner" : "FileQuestion"
       }
-      iconClassName={showLoading ? "animate-spin" : undefined}
+      spinning={showLoading}
       message={
         showError
           ? "Search failed."
@@ -853,6 +960,18 @@ function NewTabResults({
                           action={entry.action}
                           isActive={isActive}
                           onActivate={onActivate}
+                        />
+                      );
+                    }
+                    if (entry.kind === "host-path") {
+                      return (
+                        <HostPathResultRow
+                          key={id}
+                          id={id}
+                          path={entry.path}
+                          isActive={isActive}
+                          onActivate={onActivate}
+                          onSelect={onHostPathSelect}
                         />
                       );
                     }

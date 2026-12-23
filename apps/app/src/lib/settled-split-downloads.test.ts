@@ -10,7 +10,10 @@ let cancel = () => {};
 beforeEach(() => {
   vi.resetModules();
   vi.useFakeTimers();
-  vi.stubGlobal("performance", { getEntriesByName: () => [] });
+  vi.stubGlobal("performance", {
+    now: () => Date.now(),
+    getEntriesByName: () => [],
+  });
   vi.stubGlobal("requestIdleCallback", (callback: () => void) =>
     window.setTimeout(callback, 1),
   );
@@ -235,7 +238,10 @@ it("test-change-reason: upstream holds tracked lazy imports, so the quiet-task i
 it("keeps previously fetched assets outside this loader out of background evaluation", async () => {
   const evaluate = vi.fn();
   vi.stubGlobal("__p115Evaluate", evaluate);
-  vi.stubGlobal("performance", { getEntriesByName: () => [{}] });
+  vi.stubGlobal("performance", {
+    now: () => Date.now(),
+    getEntriesByName: () => [{}],
+  });
   document.getElementById("bb-prefetch-thread-detail")!.textContent =
     JSON.stringify([
       "data:text/javascript," +

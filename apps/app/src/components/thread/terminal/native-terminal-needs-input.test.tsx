@@ -187,7 +187,7 @@ describe("V5 header: shared native terminal status contract", () => {
     const { rerender } = render(
       <TerminalWithHeader
         projectId="proj_contract"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_no_client_timer"
         threadIsProvisioning={false}
         view={view}
@@ -204,7 +204,7 @@ describe("V5 header: shared native terminal status contract", () => {
     rerender(
       <TerminalWithHeader
         projectId="proj_contract"
-        runtime={{ displayStatus: "idle", nativeSetupWaiting: true }}
+        runtime={{ displayStatus: "idle", failure: null, nativeSetupWaiting: true }}
         threadId="thr_no_client_timer"
         threadIsProvisioning={false}
         view={view}
@@ -215,7 +215,7 @@ describe("V5 header: shared native terminal status contract", () => {
     rerender(
       <TerminalWithHeader
         projectId="proj_contract"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_no_client_timer"
         threadIsProvisioning={false}
         view={{ ...view, nativeSessionId: "bound-session" }}

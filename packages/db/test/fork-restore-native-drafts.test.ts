@@ -12,6 +12,7 @@ import {
   createConnection,
   createQueuedThreadMessage,
   createThread,
+  getOwnerUserId,
   listQueuedThreadMessagesByWaitHolder,
   migrate,
   noopNotifier,
@@ -25,6 +26,8 @@ import {
   dropThreadParentNotificationsColumn,
   dropThreadStorageDeleteSeqColumn,
   dropTerminalDefaultColorsColumn,
+  dropUsersSchema,
+  rewindPluginSourceInstalls,
   rewindThreadPruningWork,
   dropQueuedMessageDeliveryColumns,
   dropThreadStatusChangedAtColumn,
@@ -48,11 +51,13 @@ it("lets a user edit and send a first-message draft that the original 0132 moved
   try {
     migrate(db);
     const earlier = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "used-provider",
       status: "idle",
     });
     createQueuedThreadMessage(db, noopNotifier, {
+      senderUserId: null,
       threadId: earlier.id,
       content: [text("Earlier queued message")],
       model: "used-model",
@@ -65,21 +70,25 @@ it("lets a user edit and send a first-message draft that the original 0132 moved
       systemNotice: null,
     });
     const firstMessageDraft = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "used-provider",
       status: "pending",
     });
     const unknownProviderDraft = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "never-used-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);
@@ -182,6 +191,7 @@ it("restores a first-message draft from a same-provider thread's turn history wh
   try {
     migrate(db);
     const earlier = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "history-provider",
       status: "idle",
@@ -204,16 +214,19 @@ it("restores a first-message draft from a same-provider thread's turn history wh
         }),
       );
     const firstMessageDraft = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "history-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);
@@ -305,6 +318,7 @@ it("restores a first-message draft with the most recent same-provider turn's exe
       execution: Record<string, string>,
     ) => {
       const sibling = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: PERSONAL_PROJECT_ID,
         providerId: "ranked-provider",
         status: "idle",
@@ -337,16 +351,19 @@ it("restores a first-message draft with the most recent same-provider turn's exe
       serviceTier: "default",
     });
     const firstMessageDraft = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: PERSONAL_PROJECT_ID,
       providerId: "ranked-provider",
       status: "pending",
     });
+    dropUsersSchema(db);
     db.$client
       .prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?")
       .run(THREAD_DRAFTS_MIGRATION_TIMESTAMP);
     db.$client.exec(originalMigration);
     dropIdleLifecycleIndexes(db);
     rewindThreadPruningWork(db);
+    rewindPluginSourceInstalls(db);
     dropPluginEnabledFollowsDefaultColumn(db);
     dropQueuedMessageEditHeldUntilColumn(db);
     dropMarketplaceSourceGitSubdirectoryColumn(db);

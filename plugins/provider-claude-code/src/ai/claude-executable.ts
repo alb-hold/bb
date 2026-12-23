@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
+import { experimental_execHostFile } from "@get-bb/plugin-sdk/process";
 import { experimental_resolveExecutablePath as resolveExecutablePath } from "@get-bb/plugin-sdk/provider-bridge";
 import { claudeExecutable } from "../bridge/provider-maintenance.js";
 
@@ -9,7 +8,7 @@ const OTHERS_WRITE = 0o002;
 const GROUP_WRITE = 0o020;
 const STICKY = 0o1000;
 const MAX_LINK_HOPS = 40;
-const execFileAsync = promisify(execFile);
+const execFileAsync = experimental_execHostFile;
 
 export type ClaudeExecutableCheck =
   | { ok: true; path: string }

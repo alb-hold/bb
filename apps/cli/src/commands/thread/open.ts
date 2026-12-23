@@ -1,3 +1,4 @@
+import { reportCommandResult } from "../../command-result.js";
 import path from "node:path";
 import { Command } from "commander";
 import { isRawThreadId } from "@bb/domain";
@@ -6,7 +7,7 @@ import {
   type PanelFileSource,
   type ThreadOpenFile,
 } from "@bb/server-contract";
-import { action, CliExitError } from "../../action.js";
+import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
 import { requireThreadId, resolveContextThreadId } from "../../context-env.js";
 import {
@@ -15,11 +16,7 @@ import {
   SKIP_REASON_MESSAGES,
   type OpenDeliveryOptions,
 } from "../../open-delivery.js";
-import {
-  outputJson,
-  printThreadContextLabel,
-  type ResolvedId,
-} from "../helpers.js";
+import { printThreadContextLabel, type ResolvedId } from "../helpers.js";
 
 interface ThreadOpenCommandOptions extends OpenDeliveryOptions {
   line?: string;
@@ -54,7 +51,10 @@ export function registerOpenCommand(
       "[id]",
       "Thread ID. Inside a bb thread, omit it to target the current thread; a lone argument that is not a thread ID opens that file in the current thread",
     )
-    .argument("[path]", "Thread-relative or absolute file path to open")
+    .argument(
+      "[path]",
+      "Thread-relative or absolute file path to open; absolute paths outside the thread's folder open from the thread's host",
+    )
     .option("--line <number>", "Line number to focus")
     .option(
       "--split <placement>",
@@ -98,46 +98,49 @@ export function registerOpenCommand(
             ...openDeliveryScope(opts),
           });
           const skipReason = result.skipReason;
-          const skipError =
+          const failure =
             skipReason === null
               ? null
-              : new CliExitError(SKIP_REASON_MESSAGES[skipReason], 1, {
+              : {
+                  message: SKIP_REASON_MESSAGES[skipReason],
                   code: skipReason,
                   hint: null,
-                });
+                };
 
-          if (
-            outputJson(opts, {
+          reportCommandResult(
+            opts,
+            {
               threadId: target.threadId,
               split,
               file,
               deliveredClients: result.deliveredClients,
               inputPath: target.inputPath,
-              ...(skipReason === null || skipError === null
+              ...(skipReason === null || failure === null
                 ? {}
                 : {
                     skipReason,
-                    error: { code: skipReason, message: skipError.message },
+                    error: { code: skipReason, message: failure.message },
                   }),
-            })
-          ) {
-            if (skipError !== null) throw skipError;
-            return;
-          }
-          if (skipError !== null) throw skipError;
-
-          printThreadContextLabel(target.resolved);
-          console.log(`Thread: ${target.threadId}`);
-          console.log(`Split: ${split}`);
-          if (file !== null) {
-            console.log(`Source: ${file.source}`);
-            console.log(`Path: ${file.path}`);
-            if (file.lineNumber !== null) {
-              console.log(`Line: ${file.lineNumber}`);
-            }
-          }
-          console.log(
-            `Request sent to ${result.deliveredClients} open bb app client${result.deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
+            },
+            {
+              text: () => {
+                if (failure !== null) return;
+                printThreadContextLabel(target.resolved);
+                console.log(`Thread: ${target.threadId}`);
+                console.log(`Split: ${split}`);
+                if (file !== null) {
+                  console.log(`Source: ${file.source}`);
+                  console.log(`Path: ${file.path}`);
+                  if (file.lineNumber !== null) {
+                    console.log(`Line: ${file.lineNumber}`);
+                  }
+                }
+                console.log(
+                  `Request sent to ${result.deliveredClients} open bb app client${result.deliveredClients === 1 ? "" : "s"}; receipt and application are not confirmed.`,
+                );
+              },
+              failure,
+            },
           );
         },
       ),
@@ -226,10 +229,7 @@ async function resolveThreadOpenFileRequest(args: {
     };
   }
 
-  const acceptedRoots = threadStorageRoot
-    ? "the target thread workspace or BB_THREAD_STORAGE"
-    : "the target thread workspace";
-  throw new Error(`Absolute path must be inside ${acceptedRoots}.`);
+  return { source: "host", path: inputPath };
 }
 
 async function resolveThreadWorkspaceRoot(
@@ -238,13 +238,13 @@ async function resolveThreadWorkspaceRoot(
 ): Promise<string> {
   const thread = await sdk.threads.get({ threadId });
   if (thread.environmentId === null) {
-    throw new Error(`Thread ${threadId} does not have an attached workspace.`);
+    throw new Error(`Thread ${threadId} does not have an attached folder.`);
   }
   const environment = await sdk.environments.get({
     environmentId: thread.environmentId,
   });
   if (environment.path === null) {
-    throw new Error(`Thread ${threadId} does not have a local workspace path.`);
+    throw new Error(`Thread ${threadId} does not have a local folder path.`);
   }
   return path.resolve(environment.path);
 }

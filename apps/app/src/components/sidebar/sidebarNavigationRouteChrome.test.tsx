@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { createStore, Provider } from "jotai";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getThreadRoutePath } from "@/lib/route-paths";
+import { getThreadLocationPath } from "@/lib/route-paths";
 import {
   markPluginFrontendSettleFloorReached,
   resetPluginFrontendBootStateForTest,
@@ -14,7 +14,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 
 const HOME_PATH = "/";
-const THREAD_PATH = getThreadRoutePath({
+const THREAD_PATH = getThreadLocationPath({
   projectId: "proj_one",
   threadId: "thr_one",
 });
@@ -28,6 +28,7 @@ vi.mock("@/components/commands/AppCommandProvider", () => ({
     isCommandAvailable: () => true,
   }),
   useAppCommandShortcut: () => null,
+  useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
 }));
 

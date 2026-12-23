@@ -29,6 +29,7 @@ import type {
 } from "@bb/server-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import {
+  assertThreadCanCompact,
   attemptDispatch,
   type DispatchAttemptArgs,
 } from "./dispatch-attempt.js";
@@ -40,6 +41,7 @@ import { assertProviderAcceptsPromptActions } from "../providers/provider-plan-c
 
 interface AcceptThreadSendRequestArgs {
   payload: SendMessageRequest;
+  senderUserId: string | null;
   thread: Thread;
   deviceHandoffClientToken?: string;
 }
@@ -175,6 +177,7 @@ export async function acceptThreadSendRequest(
       systemNotice: null,
       origin: null,
       originPluginId: null,
+      senderUserId: args.senderUserId,
       startedOnBehalfOf: null,
       trigger: "user",
     });
@@ -195,6 +198,7 @@ export async function acceptThreadSendRequest(
     if (request.mode === "steer") {
       throwInvalidCompactFirst("cannot steer a turn");
     }
+    assertThreadCanCompact(deps, args.thread);
   }
   const payload: SendMessageRequest = compactFirst
     ? { ...request, mode: "queue-if-active", compactFirst }
@@ -213,6 +217,7 @@ export async function acceptThreadSendRequest(
         systemNotice: null,
         origin: payload.originPluginId === undefined ? null : "plugin",
         originPluginId: payload.originPluginId ?? null,
+        senderUserId: args.senderUserId,
         startedOnBehalfOf: null,
         onTurnRequestCreated: (turnRequestId, turnId) =>
           deps.hub.recordDeviceHandoffTurnSubmitter(

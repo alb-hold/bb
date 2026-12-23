@@ -10,15 +10,17 @@ import {
   usePluginFrontendBootComplete,
 } from "./plugin-frontend-boot-state";
 import {
-  mergePluginNavPanelChrome,
   readLastKnownPluginNavPanelChrome,
   rememberPluginNavPanelChrome,
+  usePluginNavPanelChrome,
   writeLastKnownPluginNavPanelChrome,
 } from "./plugin-nav-panel-chrome";
 import {
   getPluginSlotSnapshot,
   resetPluginSlotStoreForTest,
+  setLoadingPluginFrontends,
   setPluginSlotRegistrations,
+  settleLoadingPluginFrontend,
   type PluginRegistrationSet,
 } from "./plugin-slots";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
@@ -76,15 +78,7 @@ function registerTasks() {
 }
 
 function chromeEntries() {
-  const bootComplete = renderHookStatically(usePluginFrontendBootComplete);
-  const remembered = bootComplete ? [] : readLastKnownPluginNavPanelChrome();
-  const entries = mergePluginNavPanelChrome(
-    remembered,
-    getPluginSlotSnapshot().navPanels,
-  );
-  return bootComplete
-    ? entries.filter((entry) => entry.panel !== null)
-    : entries;
+  return renderHookStatically(usePluginNavPanelChrome);
 }
 
 function remember() {
@@ -126,6 +120,19 @@ describe("plugin nav panel chrome entries", () => {
     expect(chromeEntries().map((entry) => entry.chrome.title)).toEqual([
       "Tasks",
       "Docs",
+    ]);
+  });
+
+  it("drops a remembered panel once its own plugin has loaded without it, past the settle floor too", async () => {
+    writeLastKnownPluginNavPanelChrome([TASKS, DOCS]);
+    markPluginFrontendSettleFloorReached();
+    setLoadingPluginFrontends(["tasks", "docs"]);
+    await Promise.resolve();
+    expect(chromeEntries()).toHaveLength(2);
+    settleLoadingPluginFrontend("docs");
+    await Promise.resolve();
+    expect(chromeEntries().map((entry) => entry.chrome.title)).toEqual([
+      "Tasks",
     ]);
   });
 

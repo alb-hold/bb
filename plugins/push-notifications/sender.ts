@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
   CLIENT_NOTIFICATION_DISMISS_CHANNEL,
+  deliveryChannelSchema,
   NOTIFICATION_BODY_MAX_LENGTH,
   NOTIFICATION_TITLE_MAX_LENGTH,
   type ClientNotification,
@@ -24,6 +25,7 @@ import {
   type NotificationLevel,
   type PushNotificationKind,
 } from "./preferences.js";
+import type { Presence } from "./presence.js";
 import type { PushSubscriptionStore } from "./subscriptions.js";
 
 type ThreadResponse = PluginThreadEventPayloads["thread.idle"]["thread"];
@@ -32,6 +34,12 @@ type PendingInteraction =
 
 const EXPO_PUSH_BATCH_SIZE = 100;
 const DEFAULT_COALESCE_MS = 2_000;
+const DEFAULT_HANDOFF_MS = 90_000;
+const DEFAULT_RECEIPT_MS = 5_000;
+const EXPO_RECEIPT_BATCH_SIZE = 300;
+const EXPO_RECEIPT_DELAY_MS = 15 * 60 * 1_000;
+const EXPO_RECEIPT_RETENTION_MS = 24 * 60 * 60 * 1_000;
+const EXPO_RECEIPT_KEY_PREFIX = "expo-receipt:";
 const NETWORK_WARNING_INTERVAL_MS = 60 * 60 * 1_000;
 const LAST_OUTCOME_KEY = "last-send-outcome";
 const DELIVERED_THREAD_KEY_PREFIX = "delivered-thread:";
@@ -57,14 +65,26 @@ const expoPushTicketSchema = z.union([
       .optional(),
   }),
 ]);
+const EXPO_TOO_MANY_EXPERIENCE_IDS_CODE = "PUSH_TOO_MANY_EXPERIENCE_IDS";
+
+const expoPushErrorSchema = z.object({
+  code: z.string().optional(),
+  message: z.string().optional(),
+  details: z
+    .record(z.string(), z.array(z.string()))
+    .optional()
+    .catch(undefined),
+});
 const expoPushResponseSchema = z.object({
   data: z.array(expoPushTicketSchema).optional(),
-  errors: z
-    .array(
-      z.object({ code: z.string().optional(), message: z.string().optional() }),
-    )
-    .optional(),
+  errors: z.array(expoPushErrorSchema).optional(),
 });
+const expoPushReceiptResponseSchema = z.object({
+  data: z.record(z.string(), expoPushTicketSchema),
+});
+const pendingExpoReceiptSchema = z
+  .object({ subscriptionId: z.string(), sentAt: z.number() })
+  .strict();
 
 export const lastSendOutcomeSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("never") }).strict(),
@@ -121,6 +141,23 @@ interface OutgoingNotification {
   thread: { id: string; projectId: string } | null;
 }
 
+interface PreparedNotification {
+  message: Omit<ClientNotification, "channels">;
+  kind: OutgoingNotification["kind"];
+  thread: OutgoingNotification["thread"];
+}
+
+interface ThreadNotification extends PreparedNotification {
+  kind: PushNotificationKind;
+}
+
+interface DeliverySettings {
+  mobileEnabled: boolean;
+  webEnabled: boolean;
+  desktopEnabled: boolean;
+  activeDeviceFirst: boolean;
+}
+
 export interface ExpoAlertPushMessage {
   to: string;
   title: string;
@@ -167,7 +204,13 @@ interface BatchResult {
   failure: string | null;
 }
 
+interface PendingExpoReceipt {
+  ticketId: string;
+  subscriptionId: string;
+}
+
 export interface PushSender {
+  checkExpoReceipts(): Promise<void>;
   getLastOutcome(): LastSendOutcome;
   onInteractionPending(
     payload: PluginThreadEventPayloads["interaction.pending"],
@@ -177,6 +220,7 @@ export interface PushSender {
   onThreadRead(
     payload: PluginThreadEventPayloads["experimental_thread.read"],
   ): void;
+  receive(id: string): void;
   send(
     input: SendNotificationInput,
     caller: ExperimentalPluginRpcCaller,
@@ -194,13 +238,12 @@ export interface CreatePushSenderArgs {
     id: string;
     parentThreadId: string | null;
   }): Promise<NotificationLevel>;
-  getDeliverySettings(): Promise<{
-    mobileEnabled: boolean;
-    webEnabled: boolean;
-    desktopEnabled: boolean;
-  }>;
+  getDeliverySettings(): Promise<DeliverySettings>;
+  presence: Presence;
   fetch?: PushSenderFetch;
   coalesceMs?: number;
+  handoffMs?: number;
+  receiptMs?: number;
   now?: () => number;
 }
 
@@ -252,6 +295,28 @@ function pickKind(
   return null;
 }
 
+function enabledChannels(config: DeliverySettings): DeliveryChannel[] {
+  return deliveryChannelSchema.options.filter(
+    (channel) => config[`${channel}Enabled`],
+  );
+}
+
+function isLive(thread: ThreadResponse): boolean {
+  return (
+    thread.deletedAt === null &&
+    thread.archivedAt === null &&
+    thread.visibility === "visible"
+  );
+}
+
+function needsAttention(thread: ThreadResponse, eventAt: number): boolean {
+  const lastReadAt = thread.lastReadAt ?? 0;
+  return (
+    isLive(thread) &&
+    (lastReadAt < thread.latestAttentionAt || lastReadAt < eventAt)
+  );
+}
+
 function describeCaller(caller: ExperimentalPluginRpcCaller): string {
   return caller.kind === "plugin" ? `plugin ${caller.pluginId}` : "a client";
 }
@@ -264,15 +329,61 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
   return result;
 }
 
+function splitBatchByExperience(
+  batch: readonly Delivery[],
+  errors: readonly z.infer<typeof expoPushErrorSchema>[],
+): { subBatches: Delivery[][]; experienceIds: Map<string, string> } {
+  const experienceIds = new Map<string, string>();
+  for (const error of errors) {
+    if (error.code !== EXPO_TOO_MANY_EXPERIENCE_IDS_CODE) continue;
+    for (const [experienceId, tokens] of Object.entries(error.details ?? {})) {
+      for (const token of tokens) experienceIds.set(token, experienceId);
+    }
+  }
+  const grouped = new Map<string, Delivery[]>();
+  const unassigned: Delivery[] = [];
+  for (const delivery of batch) {
+    const experienceId = experienceIds.get(delivery.subscription.expoPushToken);
+    if (experienceId === undefined) {
+      unassigned.push(delivery);
+      continue;
+    }
+    const group = grouped.get(experienceId);
+    if (group) {
+      group.push(delivery);
+    } else {
+      grouped.set(experienceId, [delivery]);
+    }
+  }
+  const subBatches = [...grouped.values()];
+  if (unassigned.length > 0 && subBatches.length > 0) {
+    subBatches.push(unassigned);
+  }
+  if (subBatches.length > 1) {
+    return { subBatches, experienceIds };
+  }
+  return {
+    subBatches: batch.map((delivery) => [delivery]),
+    experienceIds,
+  };
+}
+
 export function createPushSender(args: CreatePushSenderArgs): PushSender {
   const {
     bb,
     subscriptions,
     coalesceMs = DEFAULT_COALESCE_MS,
+    handoffMs = DEFAULT_HANDOFF_MS,
+    receiptMs = DEFAULT_RECEIPT_MS,
     now = Date.now,
   } = args;
   const fetchImpl = args.fetch ?? undiciFetch;
   const pending = new Map<string, PendingThreadPush>();
+  const generations = new Map<string, number>();
+  const holds = new Map<string, ReturnType<typeof setTimeout>>();
+  const receipts = new Map<string, (received: boolean) => void>();
+  const experienceIdsByToken = new Map<string, string>();
+  let nextGeneration = 0;
   const inFlight = new Set<Promise<void>>();
   let dispatcher: EnvHttpProxyAgent | null = null;
   let lastNetworkWarningAt = Number.NEGATIVE_INFINITY;
@@ -307,6 +418,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     body: string,
   ): void {
     if (!running) return;
+    release(threadId);
     const eventAt = now();
     const existing = pending.get(threadId);
     if (existing) {
@@ -389,17 +501,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     } catch {
       return;
     }
-    if (
-      thread.deletedAt !== null ||
-      thread.archivedAt !== null ||
-      thread.visibility !== "visible"
-    ) {
-      return;
-    }
-    const lastReadAt = thread.lastReadAt ?? 0;
-    if (lastReadAt >= thread.latestAttentionAt && lastReadAt >= entry.eventAt) {
-      return;
-    }
+    if (!needsAttention(thread, entry.eventAt)) return;
     const level = await args.getNotificationLevel(thread);
     const resolved = await resolvePush(
       thread,
@@ -411,33 +513,187 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       resolved.body,
       referencedThreadTitle,
     );
-    await deliver({
-      title: threadDisplayTitle(thread),
-      body: preview || FALLBACK_BODIES[resolved.kind],
-      kind: resolved.kind,
-      thread,
+    await route(
+      thread.id,
+      {
+        ...prepare({
+          title: threadDisplayTitle(thread),
+          body: preview || FALLBACK_BODIES[resolved.kind],
+          kind: resolved.kind,
+          thread,
+        }),
+        kind: resolved.kind,
+      },
+      entry.eventAt,
+    );
+  }
+
+  function prepare(notification: OutgoingNotification): PreparedNotification {
+    return {
+      message: {
+        id: randomUUID(),
+        title: truncate(notification.title, NOTIFICATION_TITLE_MAX_LENGTH),
+        body: truncate(notification.body, NOTIFICATION_BODY_MAX_LENGTH),
+        threadId: notification.thread?.id ?? null,
+      },
+      kind: notification.kind,
+      thread: notification.thread,
+    };
+  }
+
+  function release(threadId: string): void {
+    generations.delete(threadId);
+    clearTimeout(holds.get(threadId));
+    holds.delete(threadId);
+  }
+
+  function isCurrent(threadId: string, generation: number): boolean {
+    return running && generations.get(threadId) === generation;
+  }
+
+  function finish(threadId: string, generation: number): void {
+    if (generations.get(threadId) === generation) generations.delete(threadId);
+  }
+
+  function waitForReceipt(id: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => settleReceipt(false), receiptMs);
+      timer.unref?.();
+      function settleReceipt(received: boolean): void {
+        clearTimeout(timer);
+        receipts.delete(id);
+        resolve(received);
+      }
+      receipts.set(id, settleReceipt);
     });
   }
 
-  async function deliver(
-    notification: OutgoingNotification,
-  ): Promise<DeliveryChannel[]> {
-    const title = truncate(notification.title, NOTIFICATION_TITLE_MAX_LENGTH);
-    const body = truncate(notification.body, NOTIFICATION_BODY_MAX_LENGTH);
+  async function route(
+    threadId: string,
+    notification: ThreadNotification,
+    eventAt: number,
+  ): Promise<void> {
+    release(threadId);
+    const generation = ++nextGeneration;
+    generations.set(threadId, generation);
     const config = await args.getDeliverySettings();
-    const channels: ClientNotification["channels"] = [];
-    if (config.webEnabled) channels.push("web");
-    if (config.desktopEnabled) channels.push("desktop");
+    if (!isCurrent(threadId, generation)) return;
+    const enabled = enabledChannels(config);
+    const active = new Set(
+      config.activeDeviceFirst ? args.presence.activeChannels() : [],
+    );
+    const first = enabled.filter((channel) => active.has(channel));
+    const rest = enabled.filter((channel) => !active.has(channel));
+    if (first.length === 0 || rest.length === 0) {
+      finish(threadId, generation);
+      await deliver(notification, enabled);
+      return;
+    }
+    const startedAt = now();
+    const receipt = first.some((channel) => channel !== "mobile")
+      ? waitForReceipt(notification.message.id)
+      : null;
+    const delivered = await deliver(notification, first);
+    const reached =
+      delivered.includes("mobile") || (receipt !== null && (await receipt));
+    if (!isCurrent(threadId, generation)) return;
+    if (!reached) {
+      await sendHeld(threadId, generation, notification, eventAt, rest);
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        holds.delete(threadId);
+        track(
+          sendHeld(threadId, generation, notification, eventAt, rest),
+          `Push notification handoff for thread ${threadId}`,
+        );
+      },
+      Math.max(0, handoffMs - (now() - startedAt)),
+    );
+    timer.unref?.();
+    holds.set(threadId, timer);
+  }
+
+  async function unreadSince(
+    threadId: string,
+    eventAt: number,
+  ): Promise<ThreadResponse | null> {
+    const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+    return thread !== null &&
+      isLive(thread) &&
+      (thread.lastReadAt ?? 0) < eventAt
+      ? thread
+      : null;
+  }
+
+  async function sendHeld(
+    threadId: string,
+    generation: number,
+    notification: ThreadNotification,
+    eventAt: number,
+    channels: readonly DeliveryChannel[],
+  ): Promise<void> {
+    const thread = await unreadSince(threadId, eventAt);
+    if (!isCurrent(threadId, generation)) return;
+    if (thread === null) {
+      finish(threadId, generation);
+      return;
+    }
+    const [config, level] = await Promise.all([
+      args.getDeliverySettings(),
+      args.getNotificationLevel(thread),
+    ]);
+    if (!isCurrent(threadId, generation)) return;
+    finish(threadId, generation);
+    if (!NOTIFICATION_KINDS_BY_LEVEL[level].has(notification.kind)) return;
+    const enabled = enabledChannels(config);
+    await deliver(
+      notification,
+      channels.filter((channel) => enabled.includes(channel)),
+    );
+    if (running && (await unreadSince(threadId, eventAt)) === null) {
+      await dismissThread(threadId);
+    }
+  }
+
+  function batchesFor(deliveries: readonly Delivery[]): Delivery[][] {
+    const groups = new Map<string, Delivery[]>();
+    for (const delivery of deliveries) {
+      const key =
+        experienceIdsByToken.get(delivery.subscription.expoPushToken) ?? "";
+      const group = groups.get(key);
+      if (group) {
+        group.push(delivery);
+      } else {
+        groups.set(key, [delivery]);
+      }
+    }
+    const batches: Delivery[][] = [];
+    for (const group of groups.values()) {
+      batches.push(...chunks(group, EXPO_PUSH_BATCH_SIZE));
+    }
+    return batches;
+  }
+
+  async function deliver(
+    notification: PreparedNotification,
+    deliveryChannels: readonly DeliveryChannel[],
+  ): Promise<DeliveryChannel[]> {
+    const { title, body } = notification.message;
+    const channels = deliveryChannels.filter(
+      (channel): channel is ClientNotification["channels"][number] =>
+        channel !== "mobile",
+    );
     if (channels.length > 0) {
       bb.realtime.publish(CLIENT_NOTIFICATION_CHANNEL, {
-        id: randomUUID(),
-        title,
-        body,
-        threadId: notification.thread?.id ?? null,
+        ...notification.message,
         channels,
       } satisfies ClientNotification);
     }
-    const rows = config.mobileEnabled ? await subscriptions.list() : [];
+    const rows = deliveryChannels.includes("mobile")
+      ? await subscriptions.list()
+      : [];
     if (
       notification.thread !== null &&
       (channels.length > 0 || rows.length > 0)
@@ -473,7 +729,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     }));
     let sentCount = 0;
     let failure: string | null = null;
-    for (const batch of chunks(deliveries, EXPO_PUSH_BATCH_SIZE)) {
+    for (const batch of batchesFor(deliveries)) {
       const result = await sendBatch(batch);
       sentCount += result.sentCount;
       failure ??= result.failure;
@@ -509,7 +765,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         priority: "normal",
       },
     }));
-    for (const batch of chunks(deliveries, EXPO_PUSH_BATCH_SIZE)) {
+    for (const batch of batchesFor(deliveries)) {
       await sendBatch(batch);
     }
   }
@@ -536,12 +792,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       }
       thread = { id: found.id, projectId: found.projectId };
     }
-    const delivery = deliver({
-      title: input.title,
-      body: input.body,
-      kind: SENT_NOTIFICATION_KIND,
-      thread,
-    });
+    const delivery = args.getDeliverySettings().then((config) =>
+      deliver(
+        prepare({
+          title: input.title,
+          body: input.body,
+          kind: SENT_NOTIFICATION_KIND,
+          thread,
+        }),
+        enabledChannels(config),
+      ),
+    );
     const tracked = delivery.then(
       () => undefined,
       () => undefined,
@@ -553,6 +814,13 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       `Sent a notification from ${describeCaller(caller)} to ${channels.length === 0 ? "no channel" : channels.join(", ")}`,
     );
     return channels;
+  }
+
+  function warnNetworkFailure(message: string): void {
+    const warningAt = now();
+    if (warningAt - lastNetworkWarningAt < NETWORK_WARNING_INTERVAL_MS) return;
+    lastNetworkWarningAt = warningAt;
+    bb.log.warn(message);
   }
 
   async function sendBatch(batch: readonly Delivery[]): Promise<BatchResult> {
@@ -575,13 +843,9 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       status = response.status;
       responseText = await response.text();
     } catch {
-      const warningAt = now();
-      if (warningAt - lastNetworkWarningAt >= NETWORK_WARNING_INTERVAL_MS) {
-        lastNetworkWarningAt = warningAt;
-        bb.log.warn(
-          `Expo push request failed for subscription rows ${batch.map((delivery) => delivery.subscription.id).join(", ")}`,
-        );
-      }
+      warnNetworkFailure(
+        `Expo push request failed for subscription rows ${batch.map((delivery) => delivery.subscription.id).join(", ")}`,
+      );
       return { sentCount: 0, failure: "network request failed" };
     }
     const parsed = expoPushResponseSchema.safeParse(
@@ -600,6 +864,28 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       return { sentCount: 0, failure: "relay returned an invalid response" };
     }
     if (parsed.data.errors && parsed.data.errors.length > 0) {
+      if (
+        batch.length > 1 &&
+        parsed.data.errors.some(
+          (error) => error.code === EXPO_TOO_MANY_EXPERIENCE_IDS_CODE,
+        )
+      ) {
+        const { subBatches, experienceIds } = splitBatchByExperience(
+          batch,
+          parsed.data.errors,
+        );
+        for (const [token, experienceId] of experienceIds) {
+          experienceIdsByToken.set(token, experienceId);
+        }
+        let sentCount = 0;
+        let failure: string | null = null;
+        for (const subBatch of subBatches) {
+          const result = await sendBatch(subBatch);
+          sentCount += result.sentCount;
+          failure ??= result.failure;
+        }
+        return { sentCount, failure };
+      }
       const codes = parsed.data.errors.map((error) => error.code ?? "unknown");
       bb.log.warn(
         `Expo push request was rejected with codes ${codes.join(", ")}`,
@@ -614,15 +900,23 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     }
     let sentCount = 0;
     let ticketFailure = false;
+    const sentAt = now();
     for (const [index, ticket] of parsed.data.data.entries()) {
       const delivery = batch[index];
       if (!delivery) continue;
       if (ticket.status === "ok") {
         sentCount += 1;
+        if (ticket.id !== undefined) {
+          await bb.storage.kv.set(`${EXPO_RECEIPT_KEY_PREFIX}${ticket.id}`, {
+            subscriptionId: delivery.subscription.id,
+            sentAt,
+          });
+        }
         continue;
       }
       const errorCode = ticket.details?.error ?? "unknown";
       if (errorCode === "DeviceNotRegistered") {
+        experienceIdsByToken.delete(delivery.subscription.expoPushToken);
         await subscriptions.remove(delivery.subscription.id);
         bb.log.info(
           `Removed push subscription row ${delivery.subscription.id}: device is not registered`,
@@ -640,6 +934,104 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     };
   }
 
+  async function dueExpoReceipts(): Promise<PendingExpoReceipt[]> {
+    const checkedAt = now();
+    const due: PendingExpoReceipt[] = [];
+    for (const key of await bb.storage.kv.list(EXPO_RECEIPT_KEY_PREFIX)) {
+      const parsed = pendingExpoReceiptSchema.safeParse(
+        await bb.storage.kv.get<unknown>(key),
+      );
+      if (
+        !parsed.success ||
+        checkedAt - parsed.data.sentAt >= EXPO_RECEIPT_RETENTION_MS
+      ) {
+        await bb.storage.kv.delete(key);
+        continue;
+      }
+      if (checkedAt - parsed.data.sentAt < EXPO_RECEIPT_DELAY_MS) continue;
+      due.push({
+        ticketId: key.slice(EXPO_RECEIPT_KEY_PREFIX.length),
+        subscriptionId: parsed.data.subscriptionId,
+      });
+    }
+    return due;
+  }
+
+  async function sweepExpoReceipts(): Promise<void> {
+    if (!running) return;
+    const due = await dueExpoReceipts();
+    if (due.length === 0) return;
+    const receiptsUrl = new URL(
+      "getReceipts",
+      await args.getExpoPushUrl(),
+    ).toString();
+    for (const batch of chunks(due, EXPO_RECEIPT_BATCH_SIZE)) {
+      const activeDispatcher = running ? dispatcher : null;
+      if (activeDispatcher === null) return;
+      let responseText: string;
+      try {
+        const response = await fetchImpl(receiptsUrl, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            ids: batch.map((pending) => pending.ticketId),
+          }),
+          dispatcher: activeDispatcher,
+        });
+        responseText = await response.text();
+      } catch {
+        warnNetworkFailure(
+          `Expo push receipt request failed for ${due.length} tickets`,
+        );
+        return;
+      }
+      const parsed = expoPushReceiptResponseSchema.safeParse(
+        (() => {
+          try {
+            return JSON.parse(responseText) as unknown;
+          } catch {
+            return null;
+          }
+        })(),
+      );
+      if (!parsed.success) {
+        bb.log.warn(
+          `Expo push receipt response was not understood for ${batch.length} tickets`,
+        );
+        continue;
+      }
+      for (const pending of batch) {
+        const receipt = parsed.data.data[pending.ticketId];
+        if (receipt === undefined) continue;
+        if (receipt.status === "error") {
+          const errorCode = receipt.details?.error ?? "unknown";
+          if (errorCode === "DeviceNotRegistered") {
+            const subscription = (await subscriptions.list()).find(
+              (row) => row.id === pending.subscriptionId,
+            );
+            if (subscription !== undefined) {
+              experienceIdsByToken.delete(subscription.expoPushToken);
+              await subscriptions.remove(subscription.id);
+              bb.log.info(
+                `Removed push subscription row ${subscription.id}: device is not registered`,
+              );
+            }
+          } else {
+            bb.log.warn(
+              `Expo push receipt reported ${errorCode} for subscription row ${pending.subscriptionId}`,
+            );
+          }
+        }
+        await bb.storage.kv.delete(
+          `${EXPO_RECEIPT_KEY_PREFIX}${pending.ticketId}`,
+        );
+      }
+    }
+  }
+
   async function settle(): Promise<void> {
     while (inFlight.size > 0) {
       await Promise.allSettled([...inFlight]);
@@ -647,6 +1039,16 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   }
 
   return {
+    checkExpoReceipts() {
+      const check = sweepExpoReceipts();
+      const tracked = check.then(
+        () => undefined,
+        () => undefined,
+      );
+      inFlight.add(tracked);
+      void tracked.finally(() => inFlight.delete(tracked));
+      return check;
+    },
     getLastOutcome: () => lastOutcome,
     onInteractionPending(payload) {
       schedule(
@@ -664,10 +1066,14 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     },
     onThreadRead({ thread }) {
       if (!running) return;
+      release(thread.id);
       track(
         dismissThread(thread.id),
         `Push notification dismissal for thread ${thread.id}`,
       );
+    },
+    receive(id) {
+      receipts.get(id)?.(true);
     },
     send,
     settle,
@@ -684,6 +1090,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       if (!running) return;
       running = false;
       for (const threadId of [...pending.keys()]) cancel(threadId);
+      for (const threadId of [...generations.keys()]) release(threadId);
+      for (const settleReceipt of [...receipts.values()]) settleReceipt(false);
       await settle();
       const activeDispatcher = dispatcher;
       dispatcher = null;

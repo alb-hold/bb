@@ -1,143 +1,89 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createDesktopQuitController } from "../src/desktop-quit.js";
 import {
-  createQuitGuard,
   queryQuitActivity,
+  readDesktopQuitActivityStatus,
   type QuitActivity,
 } from "../src/quit-guard.js";
-import { registerDesktopShutdownSignalHandlers } from "../src/desktop-shutdown.js";
 
-const source = readFileSync(resolve(__dirname, "../src/main.ts"), "utf8");
-const handlerSource = source.slice(
-  source.indexOf("function handleBeforeQuit("),
-  source.indexOf(
-    "\nasync function finishQuit",
-    source.indexOf("function handleBeforeQuit("),
-  ),
-);
-
-function harness(
-  activity: QuitActivity | Error | "timeout",
-  confirmed = false,
-) {
-  const stopOwnedRuntime = vi.fn(async () => {});
-  const confirm = vi.fn(async () => confirmed);
-  const queryActivity = vi.fn(async () => {
-    if (activity === "timeout") return new Promise<QuitActivity>(() => {});
-    if (activity instanceof Error) throw activity;
-    return activity;
+function harness(args: {
+  confirmDesktopQuit?: boolean;
+  runningAgentCount?: number;
+  activity: QuitActivity | Error;
+}) {
+  const readActivity = vi.fn(async () => {
+    if (args.activity instanceof Error) throw args.activity;
+    return args.activity;
   });
-  const app = { quit: () => handleBeforeQuit({ preventDefault: vi.fn() }) };
-  const guard = createQuitGuard({
-    queryActivity,
-    confirm,
-    finishQuit: stopOwnedRuntime,
-    quitApplication: () => app.quit(),
-  });
-  const handleBeforeQuit: (event: { preventDefault(): void }) => void =
-    new Function(
-      "quitGuard",
-      "finishQuit",
-      "app",
-      `let quitting = false; let stoppingForQuit = false; let appImageRelaunchPath = null; ${handlerSource.replace("event: Event", "event").replace("): void", ")")}\nreturn handleBeforeQuit;`,
-    )(guard, stopOwnedRuntime, app);
-  return { guard, app, confirm, queryActivity, stopOwnedRuntime };
+  const deps = {
+    readStatus: () =>
+      readDesktopQuitActivityStatus({
+        readServerStatus: async () => ({
+          confirmDesktopQuit: args.confirmDesktopQuit ?? true,
+          runningAgentCount: args.runningAgentCount ?? 0,
+        }),
+        readActivity,
+      }),
+    confirm: vi.fn(async (_count: number | null) => ({
+      quit: false,
+      dontAskAgain: false,
+    })),
+    disableConfirmation: vi.fn(async () => {}),
+    finishQuit: vi.fn(async () => {}),
+    quitApplication: vi.fn(),
+    requestQuit: vi.fn(),
+    onError: vi.fn(),
+  };
+  return { deps, readActivity, controller: createDesktopQuitController(deps) };
 }
 
-async function flush() {
-  await vi.advanceTimersByTimeAsync(0);
+async function quit(h: ReturnType<typeof harness>) {
+  h.controller.beforeQuit({ preventDefault() {} });
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-afterEach(() => vi.useRealTimers());
-
-describe("handleBeforeQuit", () => {
-  it.each([false, true])("active, confirm=%s", async (confirmed) => {
-    vi.useFakeTimers();
-    const h = harness({ activeThreads: 16, nativeTerminals: 0 }, confirmed);
-    h.guard.requestUserQuit();
-    await flush();
-    expect(h.confirm).toHaveBeenCalledWith(
-      { activeThreads: 16, nativeTerminals: 0 },
-      expect.any(AbortSignal),
-    );
-    expect(h.stopOwnedRuntime).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+describe("quitting with native terminals", () => {
+  it("asks for an idle thread with an attached native terminal", async () => {
+    const h = harness({ activity: { activeThreads: 0, nativeTerminals: 1 } });
+    await quit(h);
+    expect(h.deps.confirm).toHaveBeenCalledWith(1);
+    expect(h.deps.finishQuit).not.toHaveBeenCalled();
   });
 
-  it("guards an idle thread with an attached native terminal", async () => {
-    vi.useFakeTimers();
-    const h = harness({ activeThreads: 0, nativeTerminals: 1 });
-    h.guard.requestUserQuit();
-    await flush();
-    expect(h.confirm).toHaveBeenCalledOnce();
-    expect(h.stopOwnedRuntime).not.toHaveBeenCalled();
+  it("counts running agents and native terminals together", async () => {
+    const h = harness({
+      runningAgentCount: 16,
+      activity: { activeThreads: 16, nativeTerminals: 2 },
+    });
+    await quit(h);
+    expect(h.deps.confirm).toHaveBeenCalledWith(18);
   });
 
-  it.each([1999, 2001])("second Cmd+Q at %sms", async (elapsed) => {
-    vi.useFakeTimers();
-    const h = harness("timeout");
-    h.confirm.mockImplementation(() => new Promise(() => {}));
-    h.guard.requestUserQuit();
-    await vi.advanceTimersByTimeAsync(elapsed);
-    h.guard.requestUserQuit();
-    await flush();
-    expect(h.stopOwnedRuntime).toHaveBeenCalledTimes(elapsed <= 2000 ? 1 : 0);
+  it("quits without asking when nothing is running", async () => {
+    const h = harness({ activity: { activeThreads: 0, nativeTerminals: 0 } });
+    await quit(h);
+    expect(h.deps.confirm).not.toHaveBeenCalled();
+    expect(h.deps.finishQuit).toHaveBeenCalledOnce();
   });
 
-  it("idle quits without prompting", async () => {
-    vi.useFakeTimers();
-    const h = harness({ activeThreads: 0, nativeTerminals: 0 });
-    h.guard.requestUserQuit();
-    await flush();
-    expect(h.confirm).not.toHaveBeenCalled();
-    expect(h.stopOwnedRuntime).toHaveBeenCalledOnce();
+  it("asks when the native terminal count cannot be read", async () => {
+    const h = harness({ activity: new Error("timed out") });
+    await quit(h);
+    expect(h.deps.confirm).toHaveBeenCalledWith(null);
+    expect(h.deps.finishQuit).not.toHaveBeenCalled();
   });
 
-  it.each([new Error("offline"), "timeout"] as const)(
-    "unknown count prompts: %s",
-    async (activity) => {
-      vi.useFakeTimers();
-      const h = harness(activity);
-      h.guard.requestUserQuit();
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(h.confirm).toHaveBeenCalledWith(null, expect.any(AbortSignal));
-      expect(h.stopOwnedRuntime).not.toHaveBeenCalled();
-    },
-  );
-
-  it("updater app.quit bypasses a pending prompt", async () => {
-    vi.useFakeTimers();
-    const h = harness("timeout");
-    h.guard.requestUserQuit();
-    h.app.quit();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(h.confirm).not.toHaveBeenCalled();
-    expect(h.stopOwnedRuntime).toHaveBeenCalledOnce();
+  it("does not look up terminals or ask when the confirmation is off", async () => {
+    const h = harness({
+      confirmDesktopQuit: false,
+      runningAgentCount: 3,
+      activity: new Error("timed out"),
+    });
+    await quit(h);
+    expect(h.readActivity).not.toHaveBeenCalled();
+    expect(h.deps.confirm).not.toHaveBeenCalled();
+    expect(h.deps.finishQuit).toHaveBeenCalledOnce();
   });
-
-  it.each(["SIGINT", "SIGTERM"] as const)(
-    "%s bypasses the prompt",
-    async (signal) => {
-      vi.useFakeTimers();
-      const h = harness(new Error("offline"));
-      const listeners = new Map<string, () => void>();
-      registerDesktopShutdownSignalHandlers({
-        processEvents: {
-          on: (name, listener) => {
-            listeners.set(name, listener);
-          },
-        },
-        stopOwnedRuntime: async () => {},
-        exitProcess: () => {},
-        quitApplication: () => h.app.quit(),
-      });
-      listeners.get(signal)?.();
-      await flush();
-      expect(h.queryActivity).not.toHaveBeenCalled();
-      expect(h.confirm).not.toHaveBeenCalled();
-      expect(h.stopOwnedRuntime).toHaveBeenCalledOnce();
-    },
-  );
 });
 
 it("counts only non-archived threads without scanning archived native terminals", async () => {

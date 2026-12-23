@@ -33,8 +33,9 @@ function refused(): never {
   throw Object.assign(new Error("EACCES"), { code: "EACCES" });
 }
 
-function refuseDeletionRecords(dataDir: string): void {
-  const inside = (file: unknown) => String(file).startsWith(dataDir);
+function refuseDeletionRecords(roots: readonly string[]): void {
+  const inside = (file: unknown) =>
+    roots.some((root) => String(file).startsWith(root));
   const record = (file: unknown) =>
     inside(file) &&
     RECORD_FILES.some((prefix) =>
@@ -222,7 +223,8 @@ describe("Account Pooler after bb's real delete route", () => {
         expect(await threadTokenAccepted(token)).toBe(true);
         expect(await nestedTokenAccepted(nested)).toBe(true);
 
-        refuseDeletionRecords(dataDir);
+        const storageDir = pool.bb.storage.experimental_directory();
+        refuseDeletionRecords([dataDir, storageDir]);
         refuseDeletionRows(pool.bb.storage.kv);
         const deleted = await harness.app.request(
           `${API}/threads/${thread.id}`,
@@ -243,6 +245,7 @@ describe("Account Pooler after bb's real delete route", () => {
         );
         expect(await pool.bb.storage.kv.list("deleted-thread:")).toEqual([]);
         expect(await deletionRecordFiles(dataDir)).toEqual([]);
+        expect(await deletionRecordFiles(storageDir)).toEqual([]);
 
         pool = await pool.harness.lifecycle.reload(async (bb) => {
           refuseDeletionRows(bb.storage.kv);
@@ -269,6 +272,7 @@ describe("Account Pooler after bb's real delete route", () => {
         );
         expect(await pool.bb.storage.kv.list("deleted-thread:")).toEqual([]);
         expect(await deletionRecordFiles(dataDir)).toEqual([]);
+        expect(await deletionRecordFiles(storageDir)).toEqual([]);
       } finally {
         await pool.harness.lifecycle.dispose();
         vi.restoreAllMocks();

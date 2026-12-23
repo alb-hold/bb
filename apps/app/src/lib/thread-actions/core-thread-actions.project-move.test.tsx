@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
+  useThreads: () => ({ data: undefined, isError: false }),
   useArchivedThreads: () => ({
     data: undefined,
     isLoadingError: false,
@@ -72,7 +73,7 @@ function render() {
   const useMoveData = moveToProjectData();
   return renderHook(
     () => ({
-      move: useMoveData({ threadIds: [] }) as {
+      move: useMoveData({ threadIds: [], experimental_threads: [] }) as {
         projects: readonly { id: string; name: string }[];
         viewedThreadId: string | null;
         showMovedThread: (threadId: string, projectId: string) => void;

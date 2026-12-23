@@ -6,6 +6,7 @@ import {
   createNativeTerminalThread,
   createTerminalSession,
   getLatestThreadSequence,
+  getOwnerUserId,
   getThread,
   listPendingInteractionsByThread,
   setNativeTerminalThreadTerminal,
@@ -16,7 +17,6 @@ import { createAiServiceRegistry } from "../../../src/services/ai/ai-service-reg
 import { createPluginService } from "../../../src/services/plugins/plugin-service.js";
 import { createNoopTelemetryService } from "../../../src/services/system/telemetry.js";
 import { NotificationHub } from "../../../src/ws/hub.js";
-import { emitPluginThreadEvents } from "../../../src/services/plugins/plugin-thread-events.js";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -804,6 +804,124 @@ describe("plugin thread lifecycle events", () => {
     }
   });
 
+  it("delivers thread.failed with the failed turn's provider/error and its classification", async () => {
+    const recorded: RecordedThreadPayload[] = [];
+    globals.__failedEvents = recorded;
+    const { harness, cleanup } = await setUpPluginHarness(`
+      export default function plugin(bb: any) {
+        bb.events.on("thread.failed", (payload: any) => {
+          (globalThis as any).__failedEvents.push(payload);
+        });
+      }
+    `);
+    try {
+      const { environment, thread } = seedThreadFixture(harness, {
+        thread: { status: "active" },
+      });
+      const providerThreadId = "pi-session";
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        scope: threadScope(),
+        sequence: 1,
+        type: "system/error",
+        data: { code: "provider_process_exited", message: "earlier turn" },
+      });
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId,
+        sequenceStart: 2,
+        threadId: thread.id,
+      });
+      const rateLimitDetail =
+        '429: {"code":"1302","message":"Rate limit reached for requests"}';
+      for (const [sequence, willRetry] of [
+        [4, true],
+        [5, true],
+        [6, undefined],
+      ] as const) {
+        seedEvent(harness.deps, {
+          threadId: thread.id,
+          environmentId: environment.id,
+          providerThreadId,
+          scope: threadScope(),
+          sequence,
+          type: "provider/error",
+          data: {
+            providerThreadId,
+            message: "Provider error",
+            detail: willRetry === undefined ? rateLimitDetail : "retrying 429",
+            ...(willRetry === undefined ? {} : { willRetry }),
+            errorInfo: {
+              category: "rate-limit",
+              providerCode: null,
+              httpStatusCode: 429,
+            },
+          },
+        });
+      }
+
+      expect(
+        moveThreadStatus(lifecycleDeps(harness), {
+          move: "run.failed",
+          threadId: thread.id,
+        }).applied,
+      ).toBe(true);
+
+      await vi.waitFor(() => expect(recorded).toHaveLength(1));
+      expect(recorded[0]?.error).toBe(
+        `${rateLimitDetail} (rate-limit, HTTP 429)`,
+      );
+    } finally {
+      delete globals.__failedEvents;
+      await cleanup();
+    }
+  });
+
+  it("does not report an earlier turn's error for a failure without one", async () => {
+    const recorded: RecordedThreadPayload[] = [];
+    globals.__failedEvents = recorded;
+    const { harness, cleanup } = await setUpPluginHarness(`
+      export default function plugin(bb: any) {
+        bb.events.on("thread.failed", (payload: any) => {
+          (globalThis as any).__failedEvents.push(payload);
+        });
+      }
+    `);
+    try {
+      const { environment, thread } = seedThreadFixture(harness, {
+        thread: { status: "active" },
+      });
+      seedEvent(harness.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        scope: threadScope(),
+        sequence: 1,
+        type: "system/error",
+        data: { code: "provider_process_exited", message: "earlier turn" },
+      });
+      seedThreadRuntimeState(harness.deps, {
+        environmentId: environment.id,
+        providerThreadId: "provider-session",
+        sequenceStart: 2,
+        threadId: thread.id,
+      });
+
+      expect(
+        moveThreadStatus(lifecycleDeps(harness), {
+          move: "run.failed",
+          threadId: thread.id,
+        }).applied,
+      ).toBe(true);
+
+      await vi.waitFor(() => expect(recorded).toHaveLength(1));
+      expect(recorded[0]?.error).toBeNull();
+    } finally {
+      delete globals.__failedEvents;
+      await cleanup();
+    }
+  });
+
   it("delivers interaction.pending after the interaction is committed", async () => {
     const recorded: RecordedInteractionPayload[] = [];
     globals.__pendingInteractionEvents = recorded;
@@ -869,6 +987,7 @@ describe("plugin thread lifecycle events", () => {
       const request: ThreadCreateServiceRequest = {
         environment: { type: "reuse", environmentId: environment.id },
         input: [],
+        createdByUserId: getOwnerUserId(harness.db),
         origin: null,
         pluginMetadata: null,
         projectId: project.id,
@@ -912,6 +1031,7 @@ describe("plugin thread lifecycle events", () => {
             request: {
               environment: { type: "reuse", environmentId: environment.id },
               input: [],
+              createdByUserId: getOwnerUserId(harness.db),
               origin: "plugin",
               originPluginId,
               pluginMetadata: null,
@@ -1351,48 +1471,4 @@ describe("plugin thread lifecycle events", () => {
       await cleanup();
     }
   });
-});
-
-it("coalesces thread appends and delivers current status without reading history", async () => {
-  const recorded: Array<{
-    thread: { id: string; status: string };
-    sequence: number;
-  }> = [];
-  globals.__sequenceEvents = recorded;
-  const { harness, cleanup } = await setUpPluginHarness(`
-    export default function plugin(bb) {
-      bb.events.on("experimental_thread.events", (payload) => {
-        globalThis.__sequenceEvents.push(payload);
-      });
-    }
-  `);
-  try {
-    const { thread } = seedThreadFixture(harness, {
-      thread: { status: "starting" },
-    });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    for (let i = 0; i < 20; i++) emitPluginThreadEvents(thread.id);
-    await vi.advanceTimersByTimeAsync(999);
-    expect(recorded).toHaveLength(0);
-    moveThreadStatus(lifecycleDeps(harness), {
-      move: "run.started",
-      threadId: thread.id,
-    });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(recorded).toMatchObject([
-      {
-        thread: { id: thread.id, status: "active" },
-        sequence: getLatestThreadSequence(harness.db, { threadId: thread.id }),
-      },
-    ]);
-    emitPluginThreadEvents(thread.id);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(recorded).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(recorded).toHaveLength(2);
-  } finally {
-    vi.useRealTimers();
-    delete globals.__sequenceEvents;
-    await cleanup();
-  }
 });

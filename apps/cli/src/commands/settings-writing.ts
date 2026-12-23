@@ -11,7 +11,7 @@ import {
 } from "@bb/domain";
 import { action } from "../action.js";
 import { createCliBbSdk } from "../client.js";
-import { outputJson } from "./helpers.js";
+import { outputJson } from "../command-result.js";
 
 interface JsonOptions {
   json?: boolean;

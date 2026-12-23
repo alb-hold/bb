@@ -1,8 +1,14 @@
+import os from "node:os";
 import { createHistogram } from "node:perf_hooks";
 import {
   EVENT_LOOP_GAP_INTERVAL_MS,
+  monotonicNowMs,
   observeEventLoopGaps,
+  roundDurationMs,
 } from "./event-loop-gaps.js";
+import { execHostFile } from "./host-process.js";
+
+export { roundDurationMs } from "./event-loop-gaps.js";
 
 interface EventLoopStall {
   intervalMs: number;
@@ -15,14 +21,34 @@ interface EventLoopStall {
   thresholdMs: number;
 }
 
-interface StartEventLoopDelaySamplerArgs {
+interface SystemSuspension {
+  intervalMs: number;
+  durationMs: number;
+  wallGapMs: number;
+  monotonicGapMs: number;
+}
+
+interface SampleClocks {
+  wallMs: number;
+  monotonicMs: number;
+  linuxUptimeMs: number;
+}
+
+type ReportSample = (sample: {
+  stall: EventLoopStall | null;
+  suspension: SystemSuspension | null;
+}) => void;
+
+type StartEventLoopDelaySamplerArgs = {
   thresholdMs?: number | (() => number);
   now?: () => number;
   histogram?: EventLoopDelayHistogram;
   intervalMs?: number;
   defer?: (callback: () => void) => void;
-  onSample: (sample: { stall: EventLoopStall | null }) => void;
-}
+} & (
+  | { onSample: ReportSample; prepareSample?: never }
+  | { onSample?: never; prepareSample: () => ReportSample }
+);
 
 interface EventLoopDelayHistogram {
   disable: () => void;
@@ -40,6 +66,8 @@ interface EventLoopDelaySampler {
 const EVENT_LOOP_STALL_THRESHOLD_MS = 500;
 const EVENT_LOOP_DELAY_SAMPLE_INTERVAL_MS = 5_000;
 const LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS = 60_000;
+const SUSPENSION_CLOCK_TOLERANCE_MS = 1_000;
+const DARWIN_SYSCTL_TIMEOUT_MS = 250;
 const NANOSECONDS_PER_MILLISECOND = 1_000_000;
 
 function nanosecondsToMilliseconds(durationNs: number): number {
@@ -77,10 +105,6 @@ export function createEventLoopDelayHistogram() {
   };
 }
 
-export function roundDurationMs(durationMs: number): number {
-  return Math.round(durationMs * 10) / 10;
-}
-
 export function isLikelySystemSuspensionDelay(args: {
   gapMs: number;
   intervalMs: number;
@@ -88,58 +112,229 @@ export function isLikelySystemSuspensionDelay(args: {
   return args.gapMs - args.intervalMs >= LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS;
 }
 
+async function readDarwinSleepWindow(): Promise<{
+  sleepAt: number;
+  wakeAt: number;
+} | null> {
+  try {
+    const { stdout } = await execHostFile(
+      "/usr/sbin/sysctl",
+      ["-n", "kern.sleeptime", "kern.waketime"],
+      {
+        encoding: "utf8",
+        timeout: DARWIN_SYSCTL_TIMEOUT_MS,
+        killSignal: "SIGKILL",
+        maxBuffer: 4_096,
+      },
+    );
+    const [sleepAt, wakeAt] = Array.from(
+      stdout.matchAll(/sec = (\d+), usec = (\d+)/g),
+      ([, seconds, microseconds]) =>
+        Number(seconds) * 1_000 + Number(microseconds) / 1_000,
+    );
+    return sleepAt !== undefined && wakeAt !== undefined && wakeAt > sleepAt
+      ? { sleepAt, wakeAt }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function startEventLoopDelaySampler(
   args: StartEventLoopDelaySamplerArgs,
 ): EventLoopDelaySampler {
-  const now = args.now ?? (() => performance.now());
   const intervalMs = args.intervalMs ?? EVENT_LOOP_DELAY_SAMPLE_INTERVAL_MS;
-  const defer = args.defer ?? ((callback) => setImmediate(callback));
-  const gapHistogram = createEventLoopDelayHistogram();
-  const gaps = observeEventLoopGaps(gapHistogram.record);
-  const histogram = args.histogram;
-  histogram?.enable();
-  let lastSampleAt = now();
+  const externalHistogram = args.histogram;
+
+  if (externalHistogram !== undefined) {
+    const now = args.now ?? (() => performance.now());
+    const defer = args.defer ?? ((callback) => setImmediate(callback));
+    const gapHistogram = createEventLoopDelayHistogram();
+    const gaps = observeEventLoopGaps(gapHistogram.record);
+    externalHistogram.enable();
+    let lastSampleAt = now();
+    let stopped = false;
+
+    const interval = setInterval(() => {
+      const sampledAt = now();
+      const gapMs = sampledAt - lastSampleAt;
+      lastSampleAt = sampledAt;
+      const timerLagMs = Math.max(0, gapMs - intervalMs);
+      const report = args.prepareSample ? args.prepareSample() : args.onSample;
+      const thresholdMs =
+        typeof args.thresholdMs === "function"
+          ? args.thresholdMs()
+          : (args.thresholdMs ?? EVENT_LOOP_STALL_THRESHOLD_MS);
+      const suspended = isLikelySystemSuspensionDelay({ gapMs, intervalMs });
+      const readAndReport = () => {
+        if (stopped) return;
+        gaps.flush();
+        const delay = gapHistogram.take();
+        const histogramMaxDelayMs = nanosecondsToMilliseconds(
+          externalHistogram.max,
+        );
+        const maxDelayMs = Math.max(histogramMaxDelayMs, timerLagMs);
+        const stalled = !suspended && maxDelayMs >= thresholdMs;
+        report({
+          suspension: null,
+          stall: stalled
+            ? {
+                intervalMs,
+                maxDelayMs: roundDurationMs(maxDelayMs),
+                rawMaxDelayMs: maxDelayMs,
+                timerLagMs: roundDurationMs(timerLagMs),
+                meanDelayMs: roundDurationMs(
+                  nanosecondsToMilliseconds(externalHistogram.mean),
+                ),
+                p99DelayMs: roundDurationMs(
+                  nanosecondsToMilliseconds(externalHistogram.percentile(99)),
+                ),
+                resolutionMs: delay.resolutionMs,
+                thresholdMs,
+              }
+            : null,
+        });
+        externalHistogram.reset();
+      };
+      if (!suspended && timerLagMs >= thresholdMs) defer(readAndReport);
+      else readAndReport();
+    }, intervalMs);
+    interval.unref();
+
+    return {
+      stop: () => {
+        stopped = true;
+        clearInterval(interval);
+        gaps.stop();
+        externalHistogram.disable();
+      },
+    };
+  }
+
+  const now = args.now ?? Date.now;
+  const { platform } = process;
+  const readClocks = (): SampleClocks => ({
+    wallMs: now(),
+    monotonicMs: monotonicNowMs(),
+    linuxUptimeMs: platform === "linux" ? os.uptime() * 1_000 : 0,
+  });
+
+  let histogram = createEventLoopDelayHistogram();
   let stopped = false;
+  const darwinGaps: { startedAt: number; endedAt: number }[] = [];
+  const gaps = observeEventLoopGaps((startedAt, endedAt) => {
+    if (
+      platform === "darwin" &&
+      endedAt - startedAt >= LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS
+    ) {
+      darwinGaps.push({ startedAt, endedAt });
+    } else {
+      histogram.record(startedAt, endedAt);
+    }
+  });
+  let previous = readClocks();
 
   const interval = setInterval(() => {
-    const sampledAt = now();
-    const gapMs = sampledAt - lastSampleAt;
-    lastSampleAt = sampledAt;
-    const timerLagMs = Math.max(0, gapMs - intervalMs);
+    gaps.flush();
+    const current = readClocks();
+    const wallGapMs = current.wallMs - previous.wallMs;
+    const monotonicGapMs = current.monotonicMs - previous.monotonicMs;
+    const windowStart = previous;
+    previous = current;
+    const report = args.prepareSample ? args.prepareSample() : args.onSample;
     const thresholdMs =
       typeof args.thresholdMs === "function"
         ? args.thresholdMs()
         : (args.thresholdMs ?? EVENT_LOOP_STALL_THRESHOLD_MS);
-    const suspended = isLikelySystemSuspensionDelay({ gapMs, intervalMs });
-    const readAndReport = () => {
+    const windowHistogram = histogram;
+    const finishSample = (durationMs: number, keepStall: boolean) => {
       if (stopped) return;
-      gaps.flush();
-      const delay = gapHistogram.take();
-      const histogramMaxDelayMs = histogram === undefined ? delay.maxDelayMs : nanosecondsToMilliseconds(histogram.max);
-      const maxDelayMs = Math.max(histogramMaxDelayMs, timerLagMs);
-      const stalled = !suspended && maxDelayMs >= thresholdMs;
-      args.onSample({
-        stall: stalled
-          ? {
-              intervalMs,
-              maxDelayMs: roundDurationMs(maxDelayMs),
-              rawMaxDelayMs: maxDelayMs,
-              timerLagMs: roundDurationMs(timerLagMs),
-              meanDelayMs: roundDurationMs(
-                histogram === undefined ? delay.meanDelayMs : nanosecondsToMilliseconds(histogram.mean),
-              ),
-              p99DelayMs: roundDurationMs(
-                histogram === undefined ? delay.p99DelayMs : nanosecondsToMilliseconds(histogram.percentile(99)),
-              ),
-              resolutionMs: delay.resolutionMs,
-              thresholdMs,
-            }
-          : null,
+      const delay = windowHistogram.take();
+      const awakeMonotonicGapMs = Math.max(
+        0,
+        monotonicGapMs - (platform === "darwin" ? durationMs : 0),
+      );
+      const timerLagMs = Math.max(0, awakeMonotonicGapMs - intervalMs);
+      const rawMaxDelayMs = Math.max(delay.maxDelayMs, timerLagMs);
+      report({
+        suspension:
+          durationMs >= LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS
+            ? {
+                intervalMs,
+                durationMs: roundDurationMs(durationMs),
+                wallGapMs: roundDurationMs(wallGapMs),
+                monotonicGapMs: roundDurationMs(monotonicGapMs),
+              }
+            : null,
+        stall:
+          keepStall && rawMaxDelayMs >= thresholdMs
+            ? {
+                intervalMs,
+                maxDelayMs: roundDurationMs(rawMaxDelayMs),
+                rawMaxDelayMs,
+                timerLagMs: roundDurationMs(timerLagMs),
+                meanDelayMs: roundDurationMs(delay.meanDelayMs),
+                p99DelayMs: roundDurationMs(delay.p99DelayMs),
+                resolutionMs: delay.resolutionMs,
+                thresholdMs,
+              }
+            : null,
       });
-      histogram?.reset();
     };
-    if (!suspended && timerLagMs >= thresholdMs) defer(readAndReport);
-    else readAndReport();
+
+    if (darwinGaps.length > 0) {
+      const pendingGaps = darwinGaps.splice(0);
+      histogram = createEventLoopDelayHistogram();
+      const sleepWindow =
+        Math.abs(wallGapMs - monotonicGapMs) <= SUSPENSION_CLOCK_TOLERANCE_MS
+          ? readDarwinSleepWindow()
+          : Promise.resolve(null);
+      void sleepWindow.then((sleep) => {
+        const durationMs =
+          sleep &&
+          sleep.sleepAt >= windowStart.wallMs &&
+          sleep.wakeAt <= current.wallMs
+            ? sleep.wakeAt - sleep.sleepAt
+            : 0;
+        for (const { startedAt, endedAt } of pendingGaps) {
+          const wallAtEnd = current.wallMs - (current.monotonicMs - endedAt);
+          const wallAtStart = wallAtEnd - (endedAt - startedAt);
+          const overlapMs =
+            sleep && durationMs >= LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS
+              ? Math.max(
+                  0,
+                  Math.min(wallAtEnd, sleep.wakeAt) -
+                    Math.max(wallAtStart, sleep.sleepAt),
+                )
+              : 0;
+          windowHistogram.record(startedAt, endedAt - overlapMs);
+        }
+        finishSample(durationMs, true);
+      });
+      return;
+    }
+
+    if (platform === "linux") {
+      const suspensionMs =
+        current.linuxUptimeMs - windowStart.linuxUptimeMs - monotonicGapMs;
+      finishSample(
+        monotonicGapMs >= 0 &&
+          suspensionMs >= LIKELY_SYSTEM_SUSPENSION_MIN_DELAY_MS
+          ? suspensionMs
+          : 0,
+        true,
+      );
+      return;
+    }
+
+    finishSample(
+      0,
+      platform === "darwin" ||
+        !isLikelySystemSuspensionDelay({
+          gapMs: wallGapMs,
+          intervalMs,
+        }),
+    );
   }, intervalMs);
   interval.unref();
 
@@ -148,7 +343,6 @@ export function startEventLoopDelaySampler(
       stopped = true;
       clearInterval(interval);
       gaps.stop();
-      histogram?.disable();
     },
   };
 }

@@ -35,11 +35,7 @@ it("rejects a missing lockfile snapshot before starting CI jobs", ({
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(
     join(root, "package.json"),
-    JSON.stringify({
-      name: "fixture",
-      dependencies: { "is-number": "7.0.0" },
-      packageManager,
-    }),
+    JSON.stringify({ name: "fixture", dependencies: { "is-number": "7.0.0" } }),
   );
   writeFileSync(
     join(root, "pnpm-lock.yaml"),
@@ -84,7 +80,7 @@ it("isolates failed cache restores while preserving healthy caches through a rea
   );
   const env = {
     ...process.env,
-    npm_config_store_dir: join(root, "store"),
+    pnpm_config_store_dir: join(root, "store"),
     GITHUB_STEP_SUMMARY: join(root, "summary.md"),
     GITHUB_ENV: join(root, "github-env"),
     RUNNER_TEMP: root,
@@ -142,14 +138,14 @@ it("isolates failed cache restores while preserving healthy caches through a rea
         return [line.slice(0, separator), line.slice(separator + 1)];
       }),
   );
-  expect(fallback.npm_config_store_dir).not.toBe(env.npm_config_store_dir);
+  expect(fallback.pnpm_config_store_dir).not.toBe(env.pnpm_config_store_dir);
   expect(fallback.TURBO_CACHE_DIR).toBeUndefined();
-  expect(existsSync(fallback.npm_config_store_dir)).toBe(true);
+  expect(existsSync(fallback.pnpm_config_store_dir)).toBe(true);
   const nextStore = execFileSync("pnpm", ["store", "path", "--silent"], {
     ...options,
     env: { ...env, ...fallback },
   }).trim();
-  expect(nextStore.startsWith(fallback.npm_config_store_dir)).toBe(true);
+  expect(nextStore.startsWith(fallback.pnpm_config_store_dir)).toBe(true);
   execFileSync("bash", [script], {
     ...options,
     env: {
@@ -213,8 +209,8 @@ it("partitions fork checks without losing plugins and rejects invalid shards", (
       "utf8",
     ),
   ).plugins;
-  expect(forkable).toHaveLength(40);
-  const countPartitions = [1, 2, 3, 41];
+  expect(forkable).toHaveLength(42);
+  const countPartitions = [1, 2, 3, forkable.length + 1];
   for (const count of countPartitions) {
     const shards = Array.from({ length: count }, (_, index) => {
       const shardArg = `--shard=${index + 1}/${count}`;

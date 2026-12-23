@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { PLUGIN_SHELL_SUMMARY_VERSION } from "@bb/server-contract";
 import { renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { usePluginFrontendLoadFailed } from "./plugin-frontend-boot-state";
@@ -22,9 +23,15 @@ it("reports a failed plugin frontend boot as failed until a retry succeeds", asy
           status: 400,
           headers: { "content-type": "application/json" },
         })
-      : new Response(JSON.stringify({ plugins: [] }), {
-          headers: { "content-type": "application/json" },
-        }),
+      : new Response(
+          JSON.stringify({
+            version: PLUGIN_SHELL_SUMMARY_VERSION,
+            plugins: [],
+          }),
+          {
+            headers: { "content-type": "application/json" },
+          },
+        ),
   );
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -53,6 +60,7 @@ function plugin(status: "starting" | "running") {
     publisherLabel: "BB Official",
     isOrphanedBuiltin: false,
     sourceDisplay: "builtin · keep-awake",
+    update: { tracked: false },
     updateState: { outcome: "pinned", lastCheckAt: 1 },
     enabled: true,
     description: "Keeps hosts awake.",
@@ -82,6 +90,7 @@ it("test-change-reason: upstream tracks lazy imports, so the boot is settled; re
     async () =>
       new Response(
         JSON.stringify({
+          version: PLUGIN_SHELL_SUMMARY_VERSION,
           plugins: [
             plugin(fetchMock.mock.calls.length === 1 ? "starting" : "running"),
           ],
@@ -123,7 +132,12 @@ it("keeps re-checking after a failed plugin-list request until plugins run", asy
           status: 503,
           headers: { "content-type": "application/json" },
         })
-      : new Response(JSON.stringify({ plugins: [plugin(step)] }), {
+      : new Response(
+          JSON.stringify({
+            version: PLUGIN_SHELL_SUMMARY_VERSION,
+            plugins: [plugin(step)],
+          }),
+          {
           headers: { "content-type": "application/json" },
         });
   });

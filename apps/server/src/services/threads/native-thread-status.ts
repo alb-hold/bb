@@ -112,7 +112,9 @@ export async function reconcileNativeThreadStatus(
   const thread = getThread(deps.db, threadId);
   if (
     thread === null ||
-    (thread.status !== "active" && thread.status !== "idle")
+    (thread.status !== "active" &&
+      thread.status !== "idle" &&
+      thread.status !== "error")
   )
     return;
   const native = getNativeTerminalThread(deps.db, threadId);
@@ -159,6 +161,10 @@ export async function reconcileNativeThreadStatus(
     (session?.kind === "assigned" || session?.kind === "sqlite-discovered") &&
     transcript !== undefined
   ) {
+    const fallbackTimestampField =
+      session.kind === "sqlite-discovered"
+        ? session.transcriptStartedAtField
+        : undefined;
     const environment =
       thread.environmentId === null
         ? null
@@ -193,6 +199,7 @@ export async function reconcileNativeThreadStatus(
             const recordAt = readNativeTranscriptRecordTimestamp(
               transcript,
               parsed,
+              fallbackTimestampField,
             );
             if (
               recordAt !== null &&
@@ -252,6 +259,8 @@ export async function reconcileNativeThreadStatus(
     thread.status === "active" &&
     native.nativeSessionId !== null &&
     native.initialPrompt === null &&
+    native.lastEvidenceAt === null &&
+    native.lastToolCallAt === null &&
     getActiveTurnId({ db: deps.db }, threadId) === null &&
     listStoredEventRows(deps.db, {
       threadId,

@@ -76,9 +76,25 @@ const EVENT_ROW_WRITES: Record<string, InventoriedWrite> = {
     ],
   },
   [PRUNING_FILE]: { writes: 1, requires: PRUNING_INVALIDATION },
-  "packages/db/src/data/resolved-item-pruning.ts": {
+  "packages/db/src/data/provider-env-value-pruning.ts": {
     writes: 1,
-    requires: PRUNING_INVALIDATION,
+    requires: [
+      ...PRUNING_INVALIDATION,
+      {
+        file: "packages/db/src/data/provider-env-value-pruning.ts",
+        text: "AND type = 'provider.env-resolved'",
+      },
+    ],
+  },
+  "packages/db/src/data/resolved-item-pruning.ts": {
+    writes: 2,
+    requires: [
+      ...PRUNING_INVALIDATION,
+      {
+        file: "packages/db/src/data/resolved-item-pruning.ts",
+        text: "AND type = 'item/started' AND item_kind = 'fileChange'",
+      },
+    ],
   },
   "packages/db/src/data/rate-limit-pruning.ts": {
     writes: 1,
@@ -90,6 +106,15 @@ const EVENT_ROW_WRITES: Record<string, InventoriedWrite> = {
       {
         file: "packages/db/src/data/fork-file-change-truncation.ts",
         text: "WHERE item_kind = 'fileChange'",
+      },
+    ],
+  },
+  "packages/db/src/data/thread-files.ts": {
+    writes: 1,
+    requires: [
+      {
+        file: "packages/db/src/data/thread-files.ts",
+        text: 'if (row.itemKind === "backgroundTask") {\n      bumpBackgroundTaskAppendGeneration(row.threadId);',
       },
     ],
   },
@@ -340,6 +365,7 @@ const MIGRATION_RUNNER_MUTATIONS: MigrationRunnerMutation[] = [
 
 const PRUNING_ONLY_WRITERS = [
   "advanceLiveEventPruning",
+  "pruneProviderEnvValueWindow",
   "pruneRateLimitSnapshotWindow",
   "pruneContextWindowUsageEventsInTransaction",
   "pruneTokenUsageEventsInTransaction",

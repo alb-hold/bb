@@ -34,6 +34,7 @@ import {
 import { upsertHost } from "../../src/data/hosts.js";
 import { createMigratedConnection } from "../../src/testing.js";
 
+import { getOwnerUserId } from "../../src/data/users.js";
 function textInput(text: string): PromptInput[] {
   return [{ type: "text", text, mentions: [] }];
 }
@@ -48,6 +49,7 @@ function setup() {
     source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
   });
@@ -60,6 +62,7 @@ function queue(
   text = "hello",
 ) {
   return createQueuedThreadMessage(db, noopNotifier, {
+    senderUserId: null,
     threadId,
     content: textInput(text),
     model: "gpt-5",
@@ -99,7 +102,6 @@ describe("queued message waits", () => {
         pluginId: "concurrency-limit",
         reason: "4 of 4 running",
       },
-      sendAt: null,
     });
     expect(queued?.waitHolder).toBe("plugin:concurrency-limit");
     expect(JSON.parse(queued!.waitingOn!)).toEqual({
@@ -114,7 +116,6 @@ describe("queued message waits", () => {
       id: row.id,
       threadId: thread.id,
       waitingOn: { kind: "provisioning" },
-      sendAt: null,
     });
     expect(requeued?.waitHolder).toBeNull();
     expect(JSON.parse(requeued!.waitingOn!)).toEqual({ kind: "provisioning" });
@@ -134,7 +135,6 @@ describe("queued message waits", () => {
       id: row.id,
       threadId: thread.id,
       waitingOn: { kind: "thread-busy" },
-      sendAt: null,
     });
     expect(requeued?.sendAt).toBeNull();
   });
@@ -146,7 +146,6 @@ describe("queued message waits", () => {
       id: row.id,
       threadId: thread.id,
       waitingOn: { kind: "provisioning" },
-      sendAt: null,
     });
 
     expect(
@@ -160,7 +159,6 @@ describe("queued message waits", () => {
         id: row.id,
         threadId: thread.id,
         waitingOn: { kind: "interaction" },
-        sendAt: null,
       }),
     ).toBeNull();
     expect(
@@ -178,6 +176,7 @@ describe("queued message waits", () => {
   it("refuses to write a wait on a row belonging to another thread", () => {
     const { db, project, thread } = setup();
     const other = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
@@ -188,7 +187,6 @@ describe("queued message waits", () => {
         id: row.id,
         threadId: other.id,
         waitingOn: { kind: "provisioning" },
-        sendAt: null,
       }),
     ).toBeNull();
   });
@@ -282,6 +280,7 @@ describe("listDueScheduledQueuedThreadMessages", () => {
       ["deleted", deleteThread],
     ] as const) {
       const thread = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: project.id,
         providerId: "codex",
       });
@@ -312,19 +311,16 @@ describe("wait lookups", () => {
       id: mine.id,
       threadId: thread.id,
       waitingOn: { kind: "plugin", pluginId: "limiter", reason: "full" },
-      sendAt: null,
     });
     setQueuedThreadMessageWaitingOn(db, noopNotifier, {
       id: theirs.id,
       threadId: thread.id,
       waitingOn: { kind: "plugin", pluginId: "router", reason: "picking" },
-      sendAt: null,
     });
     setQueuedThreadMessageWaitingOn(db, noopNotifier, {
       id: core.id,
       threadId: thread.id,
       waitingOn: { kind: "provisioning" },
-      sendAt: null,
     });
 
     expect(
@@ -344,6 +340,7 @@ describe("wait lookups", () => {
   it("lists a thread's rows by wait kind, in queue order, scoped to that thread", () => {
     const { db, project, thread } = setup();
     const otherThread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
@@ -356,20 +353,17 @@ describe("wait lookups", () => {
         id,
         threadId: thread.id,
         waitingOn: { kind: "provisioning" },
-        sendAt: null,
       });
     }
     setQueuedThreadMessageWaitingOn(db, noopNotifier, {
       id: otherKind.id,
       threadId: thread.id,
       waitingOn: { kind: "interaction" },
-      sendAt: null,
     });
     setQueuedThreadMessageWaitingOn(db, noopNotifier, {
       id: elsewhere.id,
       threadId: otherThread.id,
       waitingOn: { kind: "provisioning" },
-      sendAt: null,
     });
 
     expect(
@@ -405,6 +399,7 @@ describe("inbox release", () => {
     const dueAt = Date.now() + 60 * 60 * 1000;
     const create = (text: string, inbox: boolean) =>
       createQueuedThreadMessage(db, noopNotifier, {
+        senderUserId: null,
         threadId: thread.id,
         content: textInput(text),
         model: "gpt-5",

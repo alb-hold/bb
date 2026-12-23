@@ -3,13 +3,11 @@ import {
   type ReasoningLevel,
   type ServiceTier,
 } from "@bb/domain";
-import type {
-  SystemExecutionOptionsModelLoadError,
-  SystemProvidersQuery,
-} from "@bb/server-contract";
+import type { SystemExecutionOptionsModelLoadError } from "@bb/server-contract";
+import type { PickerOption } from "@bb/shared-ui/option-picker";
+import type { ExecutionOptionsRouting } from "@/hooks/thread-creation-options/selection-state";
 import { type ProviderPickerOption } from "./model-brand-prefix";
 import type { ModelPickerOption } from "./model-picker-option";
-import type { PickerOption } from "./OptionPicker";
 import type {
   SessionOptionChoice,
   SessionOptionMenuSection,
@@ -78,7 +76,7 @@ export function buildModelNavRows({
 }
 
 export interface ModelReasoningPickerProps {
-  providerRouting?: SystemProvidersQuery;
+  providerRouting?: ExecutionOptionsRouting;
   providerOptions: readonly ProviderPickerOption[];
   selectedProviderId: string;
   onSelectedProviderChange?: (value: string) => void;
@@ -112,4 +110,5 @@ export interface ModelReasoningPickerProps {
   align?: "start" | "center" | "end";
   disabled?: boolean;
   handoff?: ModelReasoningPickerHandoff;
+  mixed?: boolean;
 }

@@ -25,6 +25,7 @@ import {
   type HubTokenSummary,
   type PoolProvider,
 } from "./contracts.js";
+import { isPluginPrincipal, pluginIdOf } from "./plugin-principal.js";
 
 import { modelWeeklySchema, type ModelWeekly } from "./display.js";
 
@@ -124,6 +125,27 @@ const routedThreadSchema = z
 export type RoutedThread = z.infer<typeof routedThreadSchema> & {
   threadId: string;
 };
+
+export async function moveAccountSecretFiles(
+  from: string,
+  to: string,
+): Promise<void> {
+  let names: string[];
+  try {
+    names = await fs.readdir(from);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  await fs.mkdir(to, { recursive: true, mode: 0o700 });
+  await fs.chmod(to, 0o700);
+  for (const name of names) {
+    await fs.rename(path.join(from, name), path.join(to, name));
+  }
+  await fs.rmdir(from);
+}
 
 export class AccountStore {
   private mutationLock: Promise<void> | null = null;
@@ -951,13 +973,27 @@ export class HubTokenStore {
   }
 
   async prune(hostIds: readonly string[]): Promise<void> {
-    await this.initialize();
     const enrolled = new Set(hostIds);
-    const stale = [...this.tokens.keys()].filter(
-      (hostId) => !enrolled.has(hostId),
+    await this.pruneWhere(
+      (principal) => !isPluginPrincipal(principal) && !enrolled.has(principal),
     );
+  }
+
+  async prunePlugins(pluginIds: readonly string[]): Promise<void> {
+    const installed = new Set(pluginIds);
+    await this.pruneWhere((principal) => {
+      const pluginId = pluginIdOf(principal);
+      return pluginId !== null && !installed.has(pluginId);
+    });
+  }
+
+  private async pruneWhere(
+    stale: (principal: string) => boolean,
+  ): Promise<void> {
+    await this.initialize();
+    const pruned = [...this.tokens.keys()].filter(stale);
     await Promise.all(
-      stale.map((hostId) =>
+      pruned.map((hostId) =>
         this.serialized(hostId, async () => {
           await fs.rm(this.tokenPath(hostId), { force: true });
           this.tokens.delete(hostId);

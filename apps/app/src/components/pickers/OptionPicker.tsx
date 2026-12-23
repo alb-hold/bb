@@ -20,23 +20,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@bb/shared-ui/tooltip";
-import type { ComponentType, ReactElement, ReactNode } from "react";
+import type { PickerOption } from "@bb/shared-ui/option-picker";
+import type { ReactElement, ReactNode } from "react";
 import { OptionPickerItems } from "./OptionPickerItemsSplit";
+
+export type { PickerOption };
 
 const OPTION_WARNING_TEXT_CLASS_NAME = "text-warning-text";
 const OPTION_WARNING_INTERACTIVE_CLASS_NAME =
   "hover:text-warning-text data-[state=open]:text-warning-text";
-
-export interface PickerOption<T extends string> {
-  value: T;
-  label: string;
-  compactLabel?: string;
-  description?: string;
-  tone?: "default" | "warning";
-  icon?: ComponentType<{ className?: string }>;
-  disabled?: boolean;
-  disabledReason?: string;
-}
 
 interface OptionPickerProps<T extends string> {
   label: string;

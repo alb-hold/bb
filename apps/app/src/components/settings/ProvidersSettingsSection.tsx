@@ -25,12 +25,12 @@ import {
   SettingsRowList,
   SettingsSection,
   SettingsWithControl,
-} from "@/components/ui/settings-section";
+} from "@bb/shared-ui/settings-section";
 import {
-  useSystemProviderCatalog,
   useSystemProviderStates,
   useSystemProviders,
 } from "@/hooks/queries/system-queries";
+import { useSystemProviderCatalog } from "@/hooks/queries/system-settings-queries";
 import { useSetProviderEnabled } from "@/hooks/mutations/provider-mutations";
 import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { getProviderIconInfo } from "@/lib/provider-icon";
@@ -235,7 +235,7 @@ function SortableProviderRow({
       style={style}
       className={cn(
         "group/provider-row",
-        isDragging && "relative z-10 rounded-md bg-card opacity-90 shadow-lift",
+        isDragging && "relative z-10 rounded-md bg-card shadow-lift",
       )}
     >
       {handle}
@@ -373,10 +373,7 @@ export function ProvidersSettingsSection({
 
   return (
     <>
-      <SettingsSection
-        title="Providers"
-        description="Choose which agents you use in BB. Drag to reorder them in provider pickers."
-      >
+      <SettingsSection>
         {providersQuery.isPending ? (
           <p className="text-sm text-muted-foreground">Loading providers…</p>
         ) : providers.length === 0 && disabledProviders.length === 0 ? (

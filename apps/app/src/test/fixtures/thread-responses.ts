@@ -26,8 +26,10 @@ export function makeThreadResponse(
     canRestoreEnvironment: false,
     canEditMessages: true,
     canSpawnChild: true,
+    failedTurn: null,
     queuedMessageCount: 0,
     workspaceSharing: null,
+    workEnvironmentIds: [],
     ...overrides,
     runtime: thread.runtime,
   };
@@ -44,6 +46,7 @@ export function makeThreadTimelineResponse(
     activeThinking: null,
     activeWorkflows: [],
     activeBackgroundCommands: [],
+    pendingSteers: [],
     pendingTodos: null,
     goal: null,
     extensionStates: {},

@@ -1434,7 +1434,7 @@ describe("terminal data plane child", () => {
 
     expect(browser.outputSeqs()).toEqual([0, 1]);
     expect(daemon.frames()).toEqual([
-      { type: "terminal.flow-control", terminalId: "term_a", enabled: true },
+      { type: "terminal.stream", terminalId: "term_a", enabled: true },
       {
         type: "terminal.input",
         terminalId: "term_a",
@@ -1542,7 +1542,9 @@ describe("terminal data plane child", () => {
     stale.receive({ type: "input", dataBase64: base64("early") });
     replay(harness, { attachId: "a2", terminalId: "term_a", nextSeq: 0 });
 
-    expect(first.frames()).toEqual([]);
+    expect(first.frames()).toEqual([
+      { type: "terminal.stream", terminalId: "term_a", enabled: true },
+    ]);
     expect(ofType(harness, "terminal.input")).toMatchObject([
       { terminalId: "term_a", dataBase64: base64("early") },
     ]);
@@ -1633,7 +1635,8 @@ describe("terminal data plane child", () => {
 
     expect(browser.outputSeqs()).toEqual([0, 1, 2]);
     expect(daemon.frames()).toEqual([
-      { type: "terminal.flow-control", terminalId: "term_a", enabled: true },
+      { type: "terminal.stream", terminalId: "term_a", enabled: true },
+      { type: "terminal.ack", terminalId: "term_a", nextSeq: 1 },
       {
         type: "terminal.input",
         terminalId: "term_a",

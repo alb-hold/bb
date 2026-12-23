@@ -61,9 +61,18 @@ function describeWorld(size: WorldSize): string {
   return `${size.historyTurns} turns, ${size.longTurnSteps}-step long turns, ${size.neighborThreads} other threads`;
 }
 
+interface PreparedStatement {
+  sql: string;
+  caller: string;
+}
+
+interface StatementRecording {
+  executed: string[];
+  prepared: PreparedStatement[];
+}
+
 interface StatementCounter {
-  watch(database: Database.Database): void;
-  record(work: () => Promise<void>): Promise<string[]>;
+  record(work: () => Promise<void>): Promise<StatementRecording>;
 }
 
 interface SizedServer {
@@ -77,6 +86,7 @@ interface SizedServer {
 
 interface RequestPath {
   name: string;
+  writes?: true;
   linearStatements?: Partial<Record<AxisName, string>>;
   linearResponse?: Partial<Record<AxisName, string>>;
   run(server: SizedServer): Promise<void>;
@@ -84,9 +94,22 @@ interface RequestPath {
 
 const EXECUTE_METHODS = ["run", "get", "all", "iterate"] as const;
 const originalPrepare = Database.prototype.prepare;
-const statementObservers = new Set<
-  (database: Database.Database, sql: string) => void
->();
+const activeRecordings = new WeakMap<Database.Database, StatementRecording>();
+const SOURCE_FRAME =
+  /^\s*at (?:async )?(?:\S+\.)?(\S+) \(.*?\/((?:apps|packages)\/[^:]+\.ts):\d+:\d+\)$/;
+
+function sourceCaller(): string {
+  const previousLimit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 50;
+  const stack = new Error().stack ?? "";
+  Error.stackTraceLimit = previousLimit;
+  for (const line of stack.split("\n")) {
+    const match = SOURCE_FRAME.exec(line.replaceAll("\\", "/"));
+    if (match === null || match[2].startsWith("apps/server/test/")) continue;
+    return `${match[2]}#${match[1]}`;
+  }
+  return "unknown caller";
+}
 
 Database.prototype.prepare = function prepare(
   this: Database.Database,
@@ -94,6 +117,9 @@ Database.prototype.prepare = function prepare(
 ) {
   const statement = originalPrepare.call(this, source);
   const database = this;
+  activeRecordings
+    .get(database)
+    ?.prepared.push({ sql: source, caller: sourceCaller() });
   for (const method of EXECUTE_METHODS) {
     const original = statement[method].bind(statement) as (
       ...params: unknown[]
@@ -102,7 +128,7 @@ Database.prototype.prepare = function prepare(
       configurable: true,
       writable: true,
       value: (...params: unknown[]) => {
-        for (const observe of statementObservers) observe(database, source);
+        activeRecordings.get(database)?.executed.push(source);
         return original(...params);
       },
     });
@@ -110,37 +136,28 @@ Database.prototype.prepare = function prepare(
   return statement;
 } as typeof Database.prototype.prepare;
 
-function createStatementCounter(): StatementCounter {
-  let watched: Database.Database | null = null;
-  let statements: string[] | null = null;
-  statementObservers.add((database, sql) => {
-    if (statements !== null && database === watched) statements.push(sql);
-  });
+function createStatementCounter(database: Database.Database): StatementCounter {
   return {
-    watch(database) {
-      watched = database;
-    },
     async record(work) {
       clearWorkspaceAwarenessCache();
-      const recorded: string[] = [];
-      statements = recorded;
+      const recording: StatementRecording = { executed: [], prepared: [] };
+      activeRecordings.set(database, recording);
       try {
         await work();
       } finally {
-        statements = null;
+        activeRecordings.delete(database);
       }
-      return recorded;
+      return recording;
     },
   };
 }
 
 async function startSizedServer(size: WorldSize): Promise<SizedServer> {
-  const counter = createStatementCounter();
   const workspaceClock = { now: Date.now() };
   const harness = await createTestAppHarness({
     workspaceAwarenessClock: () => workspaceClock.now,
   });
-  counter.watch(harness.db.$client);
+  const counter = createStatementCounter(harness.db.$client);
   const fixture = buildHistoryFixture(harness.db, {
     historyTurns: size.historyTurns,
     longTurnSteps: size.longTurnSteps,
@@ -402,6 +419,19 @@ function streamedIntoLiveTurn(server: SizedServer): HostDaemonEventEnvelope[] {
   return events.map((event) => ({ threadId, event }));
 }
 
+const VARYING_SHAPE_QUERIES: Readonly<Record<string, string>> = {
+  "packages/db/src/data/events.ts#queryBatch":
+    "Placeholder count follows the size of each batch",
+  "packages/db/src/data/queued-thread-messages.ts#queryBatch":
+    "Placeholder count follows the size of each batch",
+  "packages/db/src/data/retained-event-outputs.ts#queryBatch":
+    "Placeholder count follows the size of each batch",
+  "packages/db/src/data/threads.ts#listThreadSearchMatchRows":
+    "Adds one token clause per search term",
+  "packages/db/src/data/threads.ts#hydrateThreadSearchGroup":
+    "Placeholder count follows the number of matched threads",
+};
+
 const REQUEST_PATHS: readonly RequestPath[] = [
   {
     name: "thread list",
@@ -512,6 +542,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "mark read and unread",
+    writes: true,
     run: async (server) => {
       await post(server, `/threads/${server.fixture.threadId}/read`, {});
       await post(server, `/threads/${server.fixture.threadId}/unread`, {});
@@ -519,6 +550,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "pin and unpin",
+    writes: true,
     run: async (server) => {
       await post(server, `/threads/${server.fixture.threadId}/pin`, {});
       await post(server, `/threads/${server.fixture.threadId}/unpin`, {});
@@ -526,10 +558,12 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "daemon streams a turn",
+    writes: true,
     run: (server) => postDaemonEvents(server, streamedTurn(server)),
   },
   {
     name: "periodic sweeps",
+    writes: true,
     linearStatements: {
       "thread history":
         "Queues and runs pruning work for every thread with new events, up to each sweep's per-run budget",
@@ -545,6 +579,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "send while a retry is queued",
+    writes: true,
     run: (server) =>
       post(server, `/threads/${server.fixture.threadId}/send`, {
         mode: "queue-if-active",
@@ -553,6 +588,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "edit the last message",
+    writes: true,
     run: (server) =>
       post(server, `/threads/${server.fixture.threadId}/edit-message`, {
         operationId: "edit-last-message",
@@ -561,6 +597,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "stop",
+    writes: true,
     run: (server) =>
       post(server, `/threads/${server.fixture.threadId}/stop`, {}),
   },
@@ -614,6 +651,7 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "timeline delta while an open long turn streams",
+    writes: true,
     run: async (server) => {
       const path = `/threads/${server.fixture.liveTurn.threadId}/timeline`;
       const { tag } = timelineTagSchema.parse(
@@ -627,10 +665,12 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "daemon streams into an open long turn",
+    writes: true,
     run: (server) => postDaemonEvents(server, streamedIntoLiveTurn(server)),
   },
   {
     name: "send to a running thread",
+    writes: true,
     run: (server) =>
       post(server, `/threads/${server.fixture.liveTurn.threadId}/send`, {
         mode: "queue-if-active",
@@ -639,11 +679,13 @@ const REQUEST_PATHS: readonly RequestPath[] = [
   },
   {
     name: "stop a running thread",
+    writes: true,
     run: (server) =>
       post(server, `/threads/${server.fixture.liveTurn.threadId}/stop`, {}),
   },
   {
     name: "fork",
+    writes: true,
     linearStatements: {
       "thread history": "Copies every source event into the fork, in batches",
       "turn size": "Copies every source event into the fork, in batches",
@@ -675,9 +717,13 @@ describe.each(GROWTH_AXES)("request path costs as $name grows", (axis) => {
       small.workspaceClock.now += 1_000;
       large.workspaceClock.now += 1_000;
       small.received.bytes = 0;
-      const smallStatements = await small.counter.record(() => path.run(small));
+      const { executed: smallStatements } = await small.counter.record(() =>
+        path.run(small),
+      );
       large.received.bytes = 0;
-      const largeStatements = await large.counter.record(() => path.run(large));
+      const { executed: largeStatements } = await large.counter.record(() =>
+        path.run(large),
+      );
       const summary = `${path.name}: ${smallStatements.length} statements and ${small.received.bytes} response bytes with ${describeWorld(axis.small)}, ${largeStatements.length} and ${large.received.bytes} with ${describeWorld(axis.large)}`;
       expect(largeStatements.length).toBeGreaterThan(0);
       if (path.linearResponse?.[axis.name] === undefined) {
@@ -700,7 +746,49 @@ describe.each(GROWTH_AXES)("request path costs as $name grows", (axis) => {
   );
 });
 
+describe("warm read compiles", () => {
+  let server: SizedServer;
+  const usedExemptions = new Set<string>();
+
+  beforeAll(async () => {
+    server = await startSizedServer(GROWTH_AXES[0].small);
+  }, FIXTURE_BUILD_TIMEOUT_MS);
+
+  afterAll(async () => {
+    await server.harness.cleanup();
+  });
+
+  it.each(REQUEST_PATHS.filter((path) => path.writes === undefined))(
+    "$name compiles no SQL it already compiled",
+    async (path) => {
+      const cold = await server.counter.record(() => path.run(server));
+      const warm = await server.counter.record(() => path.run(server));
+      expect(warm.executed.length).toBeGreaterThan(0);
+      const compiled = new Set(cold.prepared.map(({ sql }) => sql));
+      const recompiled: string[] = [];
+      for (const { sql, caller } of warm.prepared) {
+        if (compiled.has(sql)) {
+          if (caller in VARYING_SHAPE_QUERIES) {
+            usedExemptions.add(caller);
+          } else {
+            recompiled.push(`${caller}: ${sql.replace(/\s+/g, " ").trim()}`);
+          }
+        }
+        compiled.add(sql);
+      }
+      expect(recompiled).toEqual([]);
+    },
+  );
+
+  it("lists only queries that still recompile on a warm read", () => {
+    expect(
+      Object.keys(VARYING_SHAPE_QUERIES).filter(
+        (caller) => !usedExemptions.has(caller),
+      ),
+    ).toEqual([]);
+  });
+});
+
 afterAll(() => {
-  statementObservers.clear();
   Database.prototype.prepare = originalPrepare;
 });

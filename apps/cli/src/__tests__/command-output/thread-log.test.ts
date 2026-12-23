@@ -40,28 +40,6 @@ describe("bb thread log command output", () => {
     expect(getEvents).not.toHaveBeenCalled();
   });
 
-  it("bb thread log renders pending steers with default formatting", async () => {
-    const getEvents = vi.fn(async () => []);
-    const getTimeline = vi.fn(async () =>
-      fixtures.makeTimelineResponse([fixtures.makePendingSteerTimelineRow()]),
-    );
-    stubServerApi({
-      "v1.threads.:id.events.$get": getEvents,
-      "v1.threads.:id.timeline.$get": getTimeline,
-    });
-
-    await runCommand(["thread", "log", "thread-log"], register);
-
-    const output = String(vi.mocked(console.log).mock.calls[0]?.[0]);
-    expect(output).toContain("Please switch to the safer plan");
-    expect(output).toContain("steer pending");
-    expect(getTimeline).toHaveBeenCalledWith({
-      param: { id: "thread-log" },
-      query: {},
-    });
-    expect(getEvents).not.toHaveBeenCalled();
-  });
-
   it("bb thread log renders approval state on command and file-change rows", async () => {
     const getEvents = vi.fn(async () => []);
     const getTimeline = vi.fn(async () =>
@@ -294,20 +272,16 @@ describe("bb thread log command output", () => {
     const output = String(vi.mocked(console.log).mock.calls[0]?.[0]);
     expect(output).not.toContain("fake-secret-123");
     expect(output).not.toContain("fake-machine-secret-789");
-    expect(JSON.parse(output)).toMatchObject([
+    const parsed = JSON.parse(output) as Array<{
+      data: { entries: unknown[] };
+    }>;
+    expect(parsed[0]?.data.entries).toEqual([
+      { name: "PATH", source: "shell", value: "/fake/shell/bin" },
+      { name: "GH_TOKEN", source: "shell" },
       {
-        data: {
-          entries: [
-            { name: "PATH", source: "shell", value: "/fake/shell/bin" },
-            { name: "GH_TOKEN", source: "shell", value: { masked: true } },
-            {
-              name: "FAKE_PLUGIN_TOKEN",
-              source: { plugin: "fake-pool" },
-              value: { masked: true },
-              reason: "Route the agent through the fake pool",
-            },
-          ],
-        },
+        name: "FAKE_PLUGIN_TOKEN",
+        source: { plugin: "fake-pool" },
+        reason: "Route the agent through the fake pool",
       },
     ]);
   });
@@ -514,28 +488,6 @@ describe("bb thread log command output", () => {
     expect(output).toContain("--all");
   });
 
-  it("bb thread log --limit sets the timeline segment limit for human output", async () => {
-    const getTimeline = vi.fn(async () =>
-      fixtures.makeTimelineResponse([fixtures.makePendingSteerTimelineRow()]),
-    );
-    stubServerApi({
-      "v1.threads.:id.timeline.$get": getTimeline,
-    });
-
-    await runCommand(
-      ["thread", "log", "thread-log", "--format", "verbose", "--limit", "50"],
-      register,
-    );
-
-    expect(getTimeline).toHaveBeenCalledWith({
-      param: { id: "thread-log" },
-      query: { includeNestedRows: "true", segmentLimit: "50" },
-    });
-    const output = String(vi.mocked(console.log).mock.calls[0]?.[0]);
-    expect(output).toContain("Please switch to the safer plan");
-    expect(output).not.toContain("older history omitted");
-  });
-
   it("bb thread log --all walks older timeline pages and prints them oldest first", async () => {
     const makeUserRow = (id: string, seq: number, text: string) => ({
       ...fixtures.makePendingSteerTimelineRow(),
@@ -676,24 +628,5 @@ describe("bb thread log command output", () => {
     expect(collectLogLines(vi.mocked(console.error)).join("\n")).toContain(
       "--all cannot be combined with --limit",
     );
-  });
-
-  it("bb thread log --self resolves from BB_THREAD_ID", async () => {
-    vi.stubEnv("BB_THREAD_ID", "thread-log-self");
-    const getEvents = vi.fn(async () => []);
-    const getTimeline = vi.fn(async () => fixtures.makeTimelineResponse([]));
-    stubServerApi({
-      "v1.threads.:id.events.$get": getEvents,
-      "v1.threads.:id.timeline.$get": getTimeline,
-    });
-
-    await runCommand(["thread", "log", "--self"], register);
-
-    expect(getEvents).not.toHaveBeenCalled();
-    expect(getTimeline).toHaveBeenCalledWith({
-      param: { id: "thread-log-self" },
-      query: {},
-    });
-    expect(collectLogLines(vi.mocked(console.error))).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useSecondaryPanelActionsTarget } from "@/components/secondary-panel/SecondaryPanelActions";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "@bb/shared-ui/icon";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { browserPlatform } from "@/lib/app-keybindings";
 import type { Terminal } from "@xterm/xterm";
@@ -188,7 +189,7 @@ export function TerminalSearch({
           aria-label="Search terminal output"
           ref={searchRootRef}
           onKeyDown={(event) => {
-            if (event.key === "Escape") {
+            if (isNonImeKey(event, "Escape")) {
               event.preventDefault();
               event.stopPropagation();
               close();
@@ -207,7 +208,7 @@ export function TerminalSearch({
                 controllerRef.current?.setQuery(query);
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (isNonImeKey(event, "Enter")) {
                   event.preventDefault();
                   if (event.shiftKey) controllerRef.current?.previous();
                   else controllerRef.current?.next();

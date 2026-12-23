@@ -1,3 +1,4 @@
+import type { DesktopQuitStatus } from "@bb/server-contract";
 import { z } from "zod";
 
 export interface QuitActivity {
@@ -5,106 +6,21 @@ export interface QuitActivity {
   nativeTerminals: number;
 }
 
-export function decideQuit(args: {
-  userInitiated: boolean;
-  confirmed: boolean;
-  activity: QuitActivity | null;
-}): "quit" | "prompt" {
-  if (!args.userInitiated || args.confirmed) return "quit";
-  return args.activity !== null &&
-    args.activity.activeThreads === 0 &&
-    args.activity.nativeTerminals === 0
-    ? "quit"
-    : "prompt";
+export interface DesktopQuitActivityStatus extends DesktopQuitStatus {
+  nativeTerminalCount: number;
 }
 
-export function createQuitGuard(args: {
-  queryActivity(signal: AbortSignal): Promise<QuitActivity>;
-  confirm(activity: QuitActivity | null, signal: AbortSignal): Promise<boolean>;
-  finishQuit(): Promise<void>;
-  quitApplication(): void;
-  now?: () => number;
-}) {
-  let userInitiated = false;
-  let firstRequestAt: number | null = null;
-  let pending: AbortController | null = null;
-  let stopping = false;
-  let finished = false;
-
-  function stop(): void {
-    if (stopping) return;
-    stopping = true;
-    pending?.abort();
-    pending = null;
-    void args.finishQuit().finally(() => {
-      finished = true;
-      args.quitApplication();
-    });
-  }
-
-  async function check(controller: AbortController): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const activity = await Promise.race([
-      Promise.resolve()
-        .then(() => args.queryActivity(controller.signal))
-        .catch(() => null),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          resolve(null);
-          controller.abort();
-        }, 1000);
-      }),
-    ]);
-    clearTimeout(timer);
-    if (pending !== controller) return;
-    const dialogController = new AbortController();
-    pending = dialogController;
-    const decision = decideQuit({
-      userInitiated: true,
-      confirmed: false,
-      activity,
-    });
-    if (decision === "quit") {
-      stop();
-      return;
-    }
-    const confirmed = await args
-      .confirm(activity, dialogController.signal)
-      .catch(() => false);
-    if (pending !== dialogController) return;
-    pending = null;
-    firstRequestAt = null;
-    if (decideQuit({ userInitiated: true, confirmed, activity }) === "quit")
-      stop();
-  }
-
+export async function readDesktopQuitActivityStatus(args: {
+  readServerStatus(): Promise<DesktopQuitStatus>;
+  readActivity(): Promise<QuitActivity>;
+}): Promise<DesktopQuitActivityStatus> {
+  const status = await args.readServerStatus();
+  if (!status.confirmDesktopQuit) return { ...status, nativeTerminalCount: 0 };
+  const { nativeTerminals } = await args.readActivity();
   return {
-    requestUserQuit() {
-      userInitiated = true;
-      args.quitApplication();
-    },
-    handleBeforeQuit(event: { preventDefault(): void }) {
-      if (finished) return;
-      event.preventDefault();
-      const isUser = userInitiated;
-      userInitiated = false;
-      if (stopping) return;
-      const now = (args.now ?? Date.now)();
-      if (
-        decideQuit({
-          userInitiated: isUser,
-          confirmed: firstRequestAt !== null && now - firstRequestAt <= 2000,
-          activity: null,
-        }) === "quit"
-      ) {
-        stop();
-        return;
-      }
-      if (pending !== null) return;
-      firstRequestAt = now;
-      pending = new AbortController();
-      void check(pending);
-    },
+    confirmDesktopQuit: true,
+    runningAgentCount: status.runningAgentCount + nativeTerminals,
+    nativeTerminalCount: nativeTerminals,
   };
 }
 

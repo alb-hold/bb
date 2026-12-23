@@ -56,7 +56,7 @@ export function registerLegacyNativeTerminalActivityRoute(
         threadId: context.req.param("id"),
         ...payload,
       });
-      return context.json({ ok: true as const });
+      return context.json({ ok: true as const, progress: "complete" as const });
     },
   );
 }

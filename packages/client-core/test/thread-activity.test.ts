@@ -31,14 +31,14 @@ function makeChild(
       activePlanModeCount: 0,
       activeGoalCount: 0,
     },
-    runtime: { displayStatus: "idle" },
+    runtime: { displayStatus: "idle", failure: null },
     ...overrides,
   };
 }
 
 const busyChild = makeChild({
   status: "active",
-  runtime: { displayStatus: "active" },
+  runtime: { displayStatus: "active", failure: null },
 });
 const pendingChild = makeChild({ hasPendingInteraction: true });
 const unreadChild = makeChild({ latestAttentionAt: 20, lastReadAt: 10 });
@@ -69,6 +69,7 @@ describe("thread-activity", () => {
   it("treats native confirmation as stale after 90 seconds and on future timestamps", () => {
     const runtime = {
       displayStatus: "active" as const,
+      failure: null,
       nativeActivity: {
         lastEvidenceAt: 1_000_000,
         freshForMs: 90_000,
@@ -101,6 +102,7 @@ describe("thread-activity", () => {
   describe("a receipt ahead of a lagging tick clock", () => {
     const nativeActivityRuntime = (lastEvidenceAt: number) => ({
       displayStatus: "active" as const,
+      failure: null,
       nativeActivity: {
         lastEvidenceAt,
         freshForMs: 90_000,
@@ -557,6 +559,7 @@ describe("thread-activity", () => {
       const now = 5_000_000;
       const toolCall = {
         displayStatus: "active" as const,
+        failure: null,
         nativeActivity: {
           lastEvidenceAt: null,
           lastToolCallAt: now - 1_000,
@@ -597,6 +600,7 @@ describe("thread-activity", () => {
       const now = 5_000_000;
       const runtimeWith = (confirmation: string, lastEvidenceAt: number) => ({
         displayStatus: "active" as const,
+        failure: null,
         nativeActivity: {
           lastEvidenceAt,
           freshForMs: 90_000,
@@ -681,6 +685,7 @@ describe("thread-activity", () => {
         status: "active",
         runtime: {
           displayStatus: "active",
+          failure: null,
           nativeActivity: {
             lastEvidenceAt: null,
             freshForMs: 90_000,
@@ -854,7 +859,7 @@ describe("thread-activity", () => {
           activePlanModeCount: 0,
           activeGoalCount: 0,
         },
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
       });
 
       expect(getCollapsedChildActivity([busyUnreadErrorChild])).toEqual({
@@ -876,7 +881,7 @@ describe("thread-activity", () => {
       const busyAndPending = makeChild({
         status: "active",
         hasPendingInteraction: true,
-        runtime: { displayStatus: "active" },
+        runtime: { displayStatus: "active", failure: null },
       });
       expect(getCollapsedChildActivity([busyAndPending])).toEqual({
         pending: true,

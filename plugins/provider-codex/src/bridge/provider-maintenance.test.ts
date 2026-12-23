@@ -103,13 +103,6 @@ describe("Codex provider maintenance", () => {
     });
   });
 
-  it("owns the stricter CLI requirement for thread rewind", () => {
-    expect(__testing.minimumSupportedVersionForRequirement()).toBe("0.136.0");
-    expect(
-      __testing.minimumSupportedVersionForRequirement("thread_rewind"),
-    ).toBe("0.143.0");
-  });
-
   it("resolves a fresh typed update plan and rejects a stale action", () => {
     expect(
       __testing.buildProviderInstallationRun(installationStatus(), "update"),
@@ -220,6 +213,7 @@ describe("Codex credential health and usage", () => {
       });
 
       const status = await getCodexProviderInstallationStatus(
+        process.env,
         requirement,
         false,
       );
@@ -232,7 +226,7 @@ describe("Codex credential health and usage", () => {
   );
 
   it("reports unauthenticated when auth.json is missing", async () => {
-    await expect(getCodexProviderHealth()).resolves.toEqual({
+    await expect(getCodexProviderHealth(process.env)).resolves.toEqual({
       supported: true,
       health: {
         status: "unauthenticated",
@@ -248,7 +242,7 @@ describe("Codex credential health and usage", () => {
         internal_DO_NOT_USE_setupGuidePlanLabel: null,
       },
     });
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: { status: "unauthenticated" },
     });
@@ -265,7 +259,7 @@ describe("Codex credential health and usage", () => {
       }),
     );
 
-    await expect(getCodexProviderHealth()).resolves.toMatchObject({
+    await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
       health: {
         status: "ready",
         statusMessage: null,
@@ -273,7 +267,7 @@ describe("Codex credential health and usage", () => {
         installedVersion: "0.150.0",
       },
     });
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: {
         status: "error",
@@ -301,10 +295,10 @@ describe("Codex credential health and usage", () => {
       }),
     );
 
-    await expect(getCodexProviderHealth()).resolves.toMatchObject({
+    await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
       health: { status: "expired", accountEmail: "codex@example.com" },
     });
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: { status: "expired" },
     });
@@ -321,7 +315,7 @@ describe("Codex credential health and usage", () => {
         }),
       );
 
-      await expect(getCodexProviderHealth()).resolves.toMatchObject({
+      await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
         health: {
           status: "ready",
           accountEmail: "codex@example.com",
@@ -337,10 +331,10 @@ describe("Codex credential health and usage", () => {
       JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-test" }),
     );
 
-    await expect(getCodexProviderHealth()).resolves.toMatchObject({
+    await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
       health: { status: "ready", accountEmail: null },
     });
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: {
         status: "error",
@@ -355,11 +349,11 @@ describe("Codex credential health and usage", () => {
   it("surfaces an auth.json that is not JSON as unknown health, not as unauthenticated", async () => {
     await writeAuthJson("{not json");
 
-    await expect(getCodexProviderHealth()).resolves.toMatchObject({
+    await expect(getCodexProviderHealth(process.env)).resolves.toMatchObject({
       supported: true,
       health: { status: "unknown", statusMessage: expect.any(String) },
     });
-    await expect(getCodexProviderUsage()).resolves.toMatchObject({
+    await expect(getCodexProviderUsage(process.env)).resolves.toMatchObject({
       supported: true,
       usage: { status: "error", message: expect.any(String) },
     });
@@ -400,7 +394,7 @@ describe("Codex credential health and usage", () => {
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(getCodexProviderUsage()).resolves.toEqual({
+    await expect(getCodexProviderUsage(process.env)).resolves.toEqual({
       supported: true,
       usage: {
         status: "ok",

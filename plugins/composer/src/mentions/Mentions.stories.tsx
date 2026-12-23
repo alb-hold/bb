@@ -249,7 +249,15 @@ function command(
   description: string | null,
   argumentHint: string | null,
 ): ExperimentalComposerCommandSuggestion {
-  return { kind: "command", name, source, origin, description, argumentHint };
+  return {
+    kind: "command",
+    name,
+    source,
+    origin,
+    description,
+    argumentHint,
+    submitOnSelect: false,
+  };
 }
 
 const commandState: CommandMenuState = {
@@ -365,7 +373,7 @@ function groupLabel(
   }
   return item.mention.source === "thread-storage"
     ? ["path:thread-storage", "Thread storage"]
-    : ["path:workspace", "Workspace"];
+    : ["path:workspace", "Folder"];
 }
 
 function resultsState(

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { observeSharedResize } from "../../lib/shared-resize-observer";
 
 export function ThreadRowMetadata({
   project,
@@ -15,33 +16,38 @@ export function ThreadRowMetadata({
   const separatorRef = useRef<HTMLSpanElement>(null);
   const minimumRef = useRef<HTMLSpanElement>(null);
   const [showBranch, setShowBranch] = useState(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container || !branch) return;
-    const measure = () => {
+    const read = (): boolean | null => {
       const width = container.getBoundingClientRect().width;
-      if (width === 0) return;
+      if (width === 0) return null;
       const available =
         width -
         (projectRef.current?.getBoundingClientRect().width ?? 0) -
         (ageRef.current?.getBoundingClientRect().width ?? 0) -
         (separatorRef.current?.getBoundingClientRect().width ?? 0) *
           (project ? 2 : 1);
-      setShowBranch(
-        available >= (minimumRef.current?.getBoundingClientRect().width ?? 0),
+      return (
+        available >= (minimumRef.current?.getBoundingClientRect().width ?? 0)
       );
     };
+    const write = (next: boolean | null) => {
+      if (next !== null) setShowBranch(next);
+    };
+    const measure = () => {
+      write(read());
+    };
     measure();
-    const observer = new ResizeObserver(measure);
-    for (const element of [
-      container,
-      projectRef.current,
-      ageRef.current,
-      minimumRef.current,
-    ]) {
-      if (element) observer.observe(element);
-    }
-    return () => observer.disconnect();
+    return observeSharedResize(
+      [
+        container,
+        projectRef.current,
+        ageRef.current,
+        minimumRef.current,
+      ].filter((element) => element !== null),
+      { read, write },
+    );
   }, [project, branch]);
   const visibleBranch = branch !== null && showBranch;
   return (

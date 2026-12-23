@@ -131,7 +131,7 @@ export function buildReadonlyDenialMessage(): string {
 }
 
 export function buildWorkspaceWriteDenialMessage(): string {
-  return "bb's workspace sandbox allows work inside the current workspace only. Stay inside the workspace or explain why extra access is needed.";
+  return "bb's folder sandbox allows work inside the thread's folders only. Stay inside them or explain why extra access is needed.";
 }
 
 function isWorkspaceWriteSession(params: WorkspaceWriteSandboxArgs): boolean {
@@ -163,6 +163,14 @@ export function buildWorkspaceWriteSandbox(
 }
 
 const CLAUDE_WINDOWS_EXECUTABLE_NAME = "claude.exe";
+
+function isExistingDirectory(candidatePath: string): boolean {
+  try {
+    return statSync(candidatePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 function isExecutableFile(candidatePath: string): boolean {
   try {
@@ -238,7 +246,7 @@ export function buildSessionOptions(
   const model = params.model;
   const sandbox = buildWorkspaceWriteSandbox(params);
   const additionalDirectories = isWorkspaceWriteSession(params)
-    ? (params.additionalWorkspaceWriteRoots ?? [])
+    ? (params.additionalWorkspaceWriteRoots ?? []).filter(isExistingDirectory)
     : [];
   const pathToClaudeCodeExecutable = resolveClaudeCodeExecutable({ env });
   const flagSettings = buildFlagSettings(params);

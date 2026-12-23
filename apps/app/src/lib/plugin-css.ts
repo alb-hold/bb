@@ -1,7 +1,4 @@
 import { HOST_TAILWIND_VERSION } from "@bb/plugin-build/host-tailwind-version";
-import type { SystemConfigResponse } from "@bb/server-contract";
-import { appQueryClient } from "./app-query-client";
-import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
 import { keepPluginScopeAttributes } from "./plugin-scope-attributes";
 import { useInsertionEffect } from "react";
 import {
@@ -226,11 +223,8 @@ function deactivateAfterFinalRelease(
 }
 
 function hostTailwindUrl(url: string): string {
-  const keyed =
-    appQueryClient.getQueryData<SystemConfigResponse>(systemConfigQueryKey())
-      ?.experiments.keyedPluginCss === true;
-  if (keyed) keepPluginScopeAttributes();
-  return `${url}${url.includes("?") ? "&" : "?"}host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=${keyed ? "plugin-attribute-v1" : "owned-root-v1"}`;
+  keepPluginScopeAttributes();
+  return `${url}${url.includes("?") ? "&" : "?"}host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=plugin-attribute-v1`;
 }
 
 export function prefetchPluginCss(url: string): void {

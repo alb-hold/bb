@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   GIT_PLUGIN_ID,
   aiServiceSelectionSchema,
@@ -8,11 +9,13 @@ import {
   defaultAppSettings,
   disabledProviderIdsSchema,
   pluginPackageJsonSchema,
+  serverAccessOriginsSchema,
   type AiServiceSelection,
   type AiServiceSelections,
   type AiTask,
   type AppKeybindingOverrides,
   type AppSettings,
+  type ServerAccessOrigin,
 } from "@bb/domain";
 import { eq, inArray, sql } from "drizzle-orm";
 import {
@@ -33,11 +36,15 @@ const appSettingsKeys = appSettingsKeySchema.options;
 const KEYBINDING_OVERRIDES_KEY = "keybindingOverrides";
 const AI_SERVICE_SELECTIONS_KEY = "aiServiceSelections";
 const PLUGIN_SAFE_MODE_KEY = "pluginSafeMode";
+const REQUIRE_SIGN_IN_KEY = "requireSignIn";
 const DISABLED_PROVIDER_IDS_KEY = "disabledProviderIds";
 const LEGACY_DIAGNOSTIC_EVENTS_KEY = "showUnhandledProviderEvents";
 const APP_UPDATE_SEND_HOLD_KEY = "appUpdateSendHold";
 const SKIPPED_APP_UPDATE_KEY = "skippedAppUpdate";
 const AUTO_APP_UPDATE_KEY = "autoAppUpdate";
+const SERVER_ID_KEY = "serverId";
+const SERVER_ACCESS_ORIGINS_KEY = "serverAccessOrigins";
+const SERVER_ID_PREFIX = "srv_";
 
 function parseStoredValue(text: string): unknown {
   try {
@@ -203,7 +210,9 @@ export function getAiServiceSelections(db: DbConnection): AiServiceSelections {
   const selections: AiServiceSelections = { ...defaultAiServiceSelections };
   if (typeof stored !== "object" || stored === null) return selections;
   for (const task of AI_TASKS) {
-    const parsed = aiServiceSelectionSchema.safeParse(Reflect.get(stored, task));
+    const parsed = aiServiceSelectionSchema.safeParse(
+      Reflect.get(stored, task),
+    );
     if (parsed.success) selections[task] = parsed.data;
   }
   return selections;
@@ -230,6 +239,44 @@ export function getPluginSafeMode(db: DbConnection): boolean {
 
 export function setPluginSafeMode(db: DbConnection, enabled: boolean): void {
   writeValue(db, PLUGIN_SAFE_MODE_KEY, enabled, Date.now());
+}
+
+const prepareRequireSignInRow = (db: DbQueryConnection) =>
+  db
+    .select({ value: appSettingsValues.value })
+    .from(appSettingsValues)
+    .where(eq(appSettingsValues.key, REQUIRE_SIGN_IN_KEY))
+    .prepare();
+
+export function getRequireSignIn(db: DbConnection): boolean {
+  const row = prepareCachedQuery(db, prepareRequireSignInRow).get();
+  return row !== undefined && parseStoredValue(row.value) === true;
+}
+
+export function setRequireSignIn(db: DbConnection, enabled: boolean): void {
+  writeValue(db, REQUIRE_SIGN_IN_KEY, enabled, Date.now());
+}
+
+export function getOrCreateServerId(db: DbConnection): string {
+  const candidate = `${SERVER_ID_PREFIX}${randomUUID().replaceAll("-", "")}`;
+  db.insert(appSettingsValues)
+    .values({
+      key: SERVER_ID_KEY,
+      value: JSON.stringify(candidate),
+      updatedAt: Date.now(),
+    })
+    .onConflictDoNothing({ target: appSettingsValues.key })
+    .run();
+  const row = db
+    .select({ value: appSettingsValues.value })
+    .from(appSettingsValues)
+    .where(eq(appSettingsValues.key, SERVER_ID_KEY))
+    .get();
+  const stored = row === undefined ? undefined : parseStoredValue(row.value);
+  if (typeof stored !== "string" || !stored.startsWith(SERVER_ID_PREFIX)) {
+    throw new Error("Stored server id is invalid");
+  }
+  return stored;
 }
 
 export function getDisabledProviderIds(db: DbConnection): string[] {
@@ -326,7 +373,12 @@ export function setPluginRecommendationId(
   pluginId: string,
   recommendationId: string,
 ): void {
-  writeValue(db, pluginRecommendationKey(pluginId), recommendationId, Date.now());
+  writeValue(
+    db,
+    pluginRecommendationKey(pluginId),
+    recommendationId,
+    Date.now(),
+  );
 }
 
 export function deletePluginRecommendationId(
@@ -387,13 +439,38 @@ export function getAutoAppUpdate(db: DbQueryConnection): boolean {
   return row !== undefined && parseStoredValue(row.value) === true;
 }
 
-export function setAutoAppUpdate(db: DbQueryConnection, enabled: boolean): void {
+export function setAutoAppUpdate(
+  db: DbQueryConnection,
+  enabled: boolean,
+): void {
   writeValue(db, AUTO_APP_UPDATE_KEY, enabled, Date.now());
+}
+
+export function getServerAccessOrigins(db: DbConnection): ServerAccessOrigin[] {
+  const row = db
+    .select({ value: appSettingsValues.value })
+    .from(appSettingsValues)
+    .where(eq(appSettingsValues.key, SERVER_ACCESS_ORIGINS_KEY))
+    .get();
+  const parsed = serverAccessOriginsSchema.safeParse(
+    row === undefined ? [] : parseStoredValue(row.value),
+  );
+  return parsed.success ? parsed.data : [];
+}
+
+export function setServerAccessOrigins(
+  db: DbConnection,
+  origins: readonly ServerAccessOrigin[],
+): void {
+  writeValue(db, SERVER_ACCESS_ORIGINS_KEY, origins, Date.now());
 }
 
 const INSTALL_TURN_NUMBER_KEY = "installTurnNumber";
 
-export function claimInstallTurnNumber(db: DbQueryConnection, now: number): number {
+export function claimInstallTurnNumber(
+  db: DbQueryConnection,
+  now: number,
+): number {
   const row = db
     .insert(appSettingsValues)
     .values({ key: INSTALL_TURN_NUMBER_KEY, value: "1", updatedAt: now })

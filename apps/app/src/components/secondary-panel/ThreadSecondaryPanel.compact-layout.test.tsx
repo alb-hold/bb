@@ -76,7 +76,6 @@ describe("compact terminal layout requests", () => {
                 ]}
                 isConversationCollapsed={false}
                 isOpen
-                metadataContent={null}
                 onClose={noop}
                 onCollapse={noop}
                 onTabReorder={noop}
@@ -126,7 +125,6 @@ describe("compact terminal layout requests", () => {
             tabs={[terminalDescriptor]}
             isConversationCollapsed={false}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onEnsureTerminalTabs={(terminalIds) => {
@@ -209,7 +207,6 @@ describe("compact terminal layout requests", () => {
             tabs={[terminalDescriptor]}
             isConversationCollapsed={false}
             isOpen
-            metadataContent={null}
             onClose={noop}
             onCollapse={noop}
             onEnsureTerminalTabs={onEnsureTerminalTabs}
@@ -344,7 +341,6 @@ describe("compact terminal layout requests", () => {
               tabs={[terminalDescriptor]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={null}
               onClose={noop}
               onCollapse={noop}
               onEnsureTerminalTabs={ensureTerminalTabs}
@@ -395,7 +391,6 @@ describe("compact terminal layout requests", () => {
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={null}
               onClose={noop}
               onCollapse={noop}
               onEnsureTerminalTabs={onEnsureTerminalTabs}
@@ -444,7 +439,6 @@ describe("compact terminal layout requests", () => {
               tabs={[]}
               isConversationCollapsed={false}
               isOpen
-              metadataContent={null}
               onClose={noop}
               onCollapse={noop}
               onEnsureTerminalTabs={onEnsureTerminalTabs}

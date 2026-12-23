@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { experimental_selectedSkillMentions as selectedSkillMentions } from "@get-bb/plugin-sdk/provider-bridge";
+import type { BridgeMcpServer } from "@get-bb/plugin-sdk/provider-bridge";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -9,7 +10,6 @@ import {
   type PromptInput,
   type ThreadDelta,
   type ProviderRateLimitState,
-  sanitizeInheritedChildProcessEnv,
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_JSON_RPC_ERRORS,
   BRIDGE_NOTIFICATION_METHODS,
@@ -17,6 +17,7 @@ import {
   THREAD_DELTA_GRAMMAR_V3,
   THREAD_DELTA_NOTIFICATION_METHOD,
   initializeParamsSchema,
+  ProviderResponseEncodeError,
   userQuestionInteractionOutcomeSchema,
   modelListParamsSchema,
   providerInstallationRunParamsSchema,
@@ -24,6 +25,7 @@ import {
   providerMaintenanceParamsSchema,
   skillsConfigureParamsSchema,
   threadArchiveParamsSchema,
+  threadBackgroundTaskStopParamsSchema,
   threadDiscardParamsSchema,
   threadForkParamsSchema,
   threadGoalClearParamsSchema,
@@ -41,17 +43,21 @@ import {
   createBridgeLineHandler,
   decodeBridgeJsonRpcResponse,
   runBridgeRequest,
-  withoutBridgeRuntimeEnv,
+  experimental_buildProviderCliEnv as buildProviderCliEnv,
   type BridgeJsonRpcResponse,
   type DecodedInteractiveRequest,
   type PreparedProviderCommandDispatch,
   type ProviderRuntimeEvent,
   experimental_defineProviderBridge,
+  experimental_unansweredInteractionErrorMessage,
+  experimental_unansweredInteractionWarning,
   experimental_compareVersions as compareVersions,
+  type UnansweredInteractionCause,
   experimental_versionFrom as versionFrom,
   type ProviderRecoveryHint,
 } from "@get-bb/plugin-sdk/provider-bridge";
 import { z } from "zod";
+import { resumeWithProviderMigration } from "./provider-migration.js";
 import {
   CODEX_POOL_BASE_URL_ENV,
   CODEX_POOL_AUTH_TOKEN_ENV,
@@ -71,6 +77,8 @@ import {
   codexUserInputQuestionIds,
   decodeCodexInteractiveRequest,
   extractCodexMacOsPermissionRequest,
+  isCodexQuestionRequestMethod,
+  type CodexInteractiveResponse,
   type CodexMacOsPermissionRequest,
 } from "../interactive-requests.js";
 import { toCodexExecutionDelta } from "../execution-report.js";
@@ -90,6 +98,7 @@ import {
   codexRateLimitReadResponseSchema,
 } from "../schemas.js";
 import {
+  buildCodexMcpServersConfig,
   resolveCodexInstructionOverrides,
   toCodexDynamicTools,
   toCodexPermissionSettings,
@@ -183,6 +192,10 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
   z.object({
     method: z.literal("thread/goal/clear"),
     params: threadGoalClearParamsSchema,
+  }),
+  z.object({
+    method: z.literal("thread/backgroundTask/stop"),
+    params: threadBackgroundTaskStopParamsSchema,
   }),
   z.object({
     method: z.literal("skills/configure"),
@@ -279,12 +292,23 @@ let runtimeRequestIdCounter = 0;
 function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
+  signal: AbortSignal,
 ): Promise<unknown> {
+  signal.throwIfAborted();
   runtimeRequestIdCounter += 1;
   const requestId = runtimeRequestIdCounter;
   const responsePromise = new Promise<unknown>(
     (resolveResponse, rejectResponse) => {
+      const abort = (): void => {
+        if (!pendingRuntimeRequests.delete(requestId)) return;
+        sendNotification(BRIDGE_NOTIFICATION_METHODS.requestCancelled, {
+          requestId,
+        });
+        rejectResponse(new Error("codex withdrew the request"));
+      };
+      signal.addEventListener("abort", abort, { once: true });
       pendingRuntimeRequests.set(requestId, (response) => {
+        signal.removeEventListener("abort", abort);
         if ("error" in response) {
           rejectResponse(
             new Error(response.error.message ?? "Runtime request failed"),
@@ -301,12 +325,6 @@ function sendRuntimeRequest(
 
 const CODEX_APP_SERVER_COMMAND_ENV = "BB_CODEX_BRIDGE_APP_SERVER_COMMAND";
 const CODEX_APP_SERVER_ARGS_ENV = "BB_CODEX_BRIDGE_APP_SERVER_ARGS";
-const CODEX_HOME_ENV = "CODEX_HOME";
-const APP_SERVER_LAUNCH_ENV_NAMES = [
-  CODEX_POOL_BASE_URL_ENV,
-  CODEX_POOL_AUTH_TOKEN_ENV,
-  CODEX_HOME_ENV,
-] as const;
 
 const CODEX_INITIALIZE_PARAMS = {
   clientInfo: { name: "bb", version: "1.0.0", title: null },
@@ -387,35 +405,47 @@ export function resolveAppServerLaunch(
       ? z.array(z.string()).parse(JSON.parse(rawArgs))
       : []
     : ["app-server"];
+  const poolArgs = codexPoolLaunchArgs(env, cwd);
+  const poolBaseUrl = env[CODEX_POOL_BASE_URL_ENV];
+  if (poolArgs.length === 0 || !poolBaseUrl) {
+    return { command: command ?? "codex", args };
+  }
+  const poolCatalogUrl = new URL(poolBaseUrl);
+  poolCatalogUrl.pathname = `${poolCatalogUrl.pathname.replace(/\/+$/u, "")}/models`;
+  poolCatalogUrl.search = "";
+  poolCatalogUrl.hash = "";
+  const scopedPoolArgs: string[] = [];
+  for (let index = 0; index < poolArgs.length; index += 1) {
+    if (
+      poolArgs[index] === "-c" &&
+      poolArgs[index + 1]?.startsWith("openai_base_url=")
+    ) {
+      index += 1;
+      continue;
+    }
+    scopedPoolArgs.push(poolArgs[index]!);
+  }
   return {
     command: command ?? "codex",
-    args: [...args, ...codexPoolLaunchArgs(env, cwd)],
+    args: [
+      ...args,
+      ...scopedPoolArgs,
+      "-c",
+      `model_providers.bb-account-pool.model_catalog_url=${JSON.stringify(poolCatalogUrl.href)}`,
+    ],
   };
-}
-
-function appServerLaunchEnv(
-  envVars: Readonly<Record<string, string>> | undefined,
-): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of APP_SERVER_LAUNCH_ENV_NAMES) {
-    const value = envVars?.[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
-function buildAppServerEnv(
-  envVars: Readonly<Record<string, string>> | undefined,
-): NodeJS.ProcessEnv {
-  return withoutBridgeRuntimeEnv(
-    sanitizeInheritedChildProcessEnv({
-      env: appServerLaunchEnv(envVars),
-    }),
-  );
 }
 
 function isCodexSpawnFailure(error: unknown): boolean {
   return error instanceof CodexAppServerExitedError && error.spawnFailed;
+}
+
+function isCodexTimeoutFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+  );
 }
 
 function describeCodexLaunchError(error: unknown): string {
@@ -429,6 +459,7 @@ interface CodexSessionConstruction {
   cwd: string;
   instructionMode: "append" | "replace";
   dynamicTools: DynamicTool[] | undefined;
+  mcpServers: BridgeMcpServer[] | undefined;
 }
 
 interface ResponseOpenedTurn {
@@ -472,6 +503,7 @@ interface CodexBridgeSession {
   translator: CodexEventTranslator;
   construction: CodexSessionConstruction;
   constructionSignature: string;
+  grantedWriteRoots: string[];
   environmentHash: string;
   turnPermissionSettings: ReturnType<typeof toCodexPermissionSettings>;
   openCodexTurnIds: Set<string>;
@@ -495,6 +527,8 @@ interface CodexBridgeSession {
   previousChildExit: Promise<void> | null;
   releasePromise: Promise<void> | null;
   goalStatus: CodexGoalStatus | null;
+  stopsRequested: number;
+  pendingChildRequests: Map<string | number, AbortController>;
 }
 
 const sessionsByBbThreadId = new Map<string, CodexBridgeSession>();
@@ -528,6 +562,7 @@ function releaseSession(session: CodexBridgeSession): Promise<void> {
   if (sessionsByBbThreadId.get(session.bbThreadId) === session) {
     sessionsByBbThreadId.delete(session.bbThreadId);
   }
+  withdrawChildRequests(session, session.pendingChildRequests.keys());
   const previousChildExit = session.previousChildExit;
   session.previousChildExit = null;
   const currentChildExit = session.connection?.kill() ?? Promise.resolve();
@@ -710,6 +745,10 @@ function toProviderRuntimeEvent(
   } as ProviderRuntimeEvent;
 }
 
+const codexServerRequestResolvedSchema = z
+  .object({ requestId: z.union([z.string(), z.number()]) })
+  .passthrough();
+
 async function handleChildNotification(
   bbThreadId: string,
   serial: number,
@@ -728,6 +767,12 @@ async function handleChildNotification(
   }
   if (method === "thread/status/changed") {
     settleCompactionDispatchesWhenCodexIsNotRunning(session, params);
+  }
+  if (method === "serverRequest/resolved") {
+    const parsed = codexServerRequestResolvedSchema.safeParse(params);
+    if (parsed.success) {
+      withdrawChildRequests(session, [parsed.data.requestId]);
+    }
   }
   if (method === "turn/started") {
     const parsed = codexTurnNotificationPeekSchema.safeParse(params);
@@ -841,23 +886,30 @@ function handleChildRequest(
       );
       return;
     }
-    void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, {
-      providerThreadId: session.codexThreadId ?? parsed.data.threadId,
-      threadId: session.bbThreadId,
-      turnId: parsed.data.turnId,
-      callId: parsed.data.callId,
-      tool: parsed.data.tool,
-      arguments: parsed.data.arguments ?? {},
-    })
+    const signal = trackChildRequest(session, responder.requestId);
+    void sendRuntimeRequest(
+      BRIDGE_INBOUND_REQUEST_METHODS.toolCall,
+      {
+        providerThreadId: session.codexThreadId ?? parsed.data.threadId,
+        threadId: session.bbThreadId,
+        turnId: parsed.data.turnId,
+        callId: parsed.data.callId,
+        tool: parsed.data.tool,
+        arguments: parsed.data.arguments ?? {},
+      },
+      signal,
+    )
       .then((result) => {
         responder.result(result);
       })
       .catch((error: unknown) => {
+        if (signal.aborted) return;
         responder.error(
           BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
           error instanceof Error ? error.message : String(error),
         );
-      });
+      })
+      .finally(() => untrackChildRequest(session, responder.requestId, signal));
     return;
   }
 
@@ -870,61 +922,181 @@ function handleChildRequest(
     sendThreadDeltas(session, [buildMacOsPermissionItemDelta(macOsPermission)]);
   }
 
+  const stopsAtRequest = session.stopsRequested;
+  const answerWithoutUser = (
+    cause: UnansweredInteractionCause,
+    response: CodexInteractiveResponse | null,
+    errorCode: number = BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+  ): void => {
+    if (
+      currentSession(bbThreadId, serial) === session &&
+      session.stopsRequested === stopsAtRequest
+    ) {
+      sendThreadDeltas(session, [
+        experimental_unansweredInteractionWarning({
+          cause,
+          answer:
+            response === null
+              ? { kind: "error" }
+              : { kind: "value", value: "cancel" },
+        }),
+      ]);
+    }
+    if (response === null) {
+      responder.error(
+        errorCode,
+        experimental_unansweredInteractionErrorMessage(cause),
+      );
+      return;
+    }
+    responder.result(response);
+  };
+
   let decoded: DecodedInteractiveRequest | null;
   try {
     decoded = decodeCodexInteractiveRequest({ id: 0, method, params });
   } catch (error) {
-    responder.error(
+    answerWithoutUser(
+      {
+        kind: "unshowable-request",
+        detail: error instanceof Error ? error.message : String(error),
+      },
+      null,
       BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
-      error instanceof Error ? error.message : String(error),
     );
     return;
   }
   if (decoded === null) {
+    if (isCodexQuestionRequestMethod(method)) {
+      answerWithoutUser(
+        {
+          kind: "unshowable-request",
+          detail: `bb could not read the ${method} request`,
+        },
+        null,
+        BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
+      );
+      return;
+    }
     responder.error(
       BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
       `Unhandled codex request "${method}"`,
     );
     return;
   }
+  const signal = trackChildRequest(session, responder.requestId);
   void resolveCodexMcpElicitationAppIcon(decoded)
     .then(async (request) => {
       if (currentSession(bbThreadId, serial) !== session) {
-        throw new Error("codex session is no longer current");
-      }
-      const [runtimeResult] = await Promise.allSettled([
-        sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest, {
-          providerThreadId: session.codexThreadId ?? request.providerThreadId,
-          threadId: session.bbThreadId,
-          turnId: request.turnId,
-          payload: request.payload,
-        }),
-      ]);
-      if (request.payload.kind === "user_question") {
-        if (runtimeResult.status === "rejected") {
-          throw runtimeResult.reason;
-        }
-        responder.result(
-          buildCodexUserInputResponse({
-            outcome: userQuestionInteractionOutcomeSchema.parse({
-              payload: request.payload,
-              resolution: runtimeResult.value,
-            }),
-            codexQuestionIds: codexUserInputQuestionIds(params),
-          }),
+        responder.error(
+          BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+          "codex session is no longer current",
         );
         return;
       }
-      responder.result(
-        buildCodexInteractiveResult(request.payload, runtimeResult),
+      const [runtimeResult] = await Promise.allSettled([
+        sendRuntimeRequest(
+          BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+          {
+            providerThreadId: session.codexThreadId ?? request.providerThreadId,
+            threadId: session.bbThreadId,
+            turnId: request.turnId,
+            payload: request.payload,
+          },
+          signal,
+        ),
+      ]);
+      if (signal.aborted) return;
+      if (request.payload.kind === "user_question") {
+        if (runtimeResult.status === "rejected") {
+          answerWithoutUser(
+            {
+              kind: "runtime-error",
+              message:
+                runtimeResult.reason instanceof Error
+                  ? runtimeResult.reason.message
+                  : String(runtimeResult.reason),
+            },
+            null,
+          );
+          return;
+        }
+        const outcome = userQuestionInteractionOutcomeSchema.safeParse({
+          payload: request.payload,
+          resolution: runtimeResult.value,
+        });
+        if (!outcome.success) {
+          answerWithoutUser({ kind: "unreadable-resolution" }, null);
+          return;
+        }
+        try {
+          responder.result(
+            buildCodexUserInputResponse({
+              outcome: outcome.data,
+              codexQuestionIds: codexUserInputQuestionIds(params),
+            }),
+          );
+        } catch (error) {
+          if (!(error instanceof ProviderResponseEncodeError)) throw error;
+          answerWithoutUser(
+            { kind: "unmappable-answer", detail: error.message },
+            null,
+          );
+        }
+        return;
+      }
+      const result = buildCodexInteractiveResult(
+        request.payload,
+        runtimeResult,
       );
+      if (result.kind === "unanswered") {
+        answerWithoutUser(result.cause, result.response);
+        return;
+      }
+      responder.result(result.response);
     })
     .catch((error: unknown) => {
-      responder.error(
-        BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
-        error instanceof Error ? error.message : String(error),
+      if (signal.aborted) return;
+      answerWithoutUser(
+        {
+          kind: "runtime-error",
+          message: error instanceof Error ? error.message : String(error),
+        },
+        null,
       );
-    });
+    })
+    .finally(() => untrackChildRequest(session, responder.requestId, signal));
+}
+
+function trackChildRequest(
+  session: CodexBridgeSession,
+  requestId: string | number,
+): AbortSignal {
+  const controller = new AbortController();
+  session.pendingChildRequests.set(requestId, controller);
+  return controller.signal;
+}
+
+function untrackChildRequest(
+  session: CodexBridgeSession,
+  requestId: string | number,
+  signal: AbortSignal,
+): void {
+  if (session.pendingChildRequests.get(requestId)?.signal === signal) {
+    session.pendingChildRequests.delete(requestId);
+  }
+}
+
+function withdrawChildRequests(
+  session: CodexBridgeSession,
+  requestIds: Iterable<string | number>,
+): void {
+  for (const requestId of [...requestIds]) {
+    const controller = session.pendingChildRequests.get(requestId);
+    if (!controller) continue;
+    session.pendingChildRequests.delete(requestId);
+    controller.abort();
+  }
 }
 
 function buildMacOsPermissionItemDelta(
@@ -958,6 +1130,7 @@ function handleChildExit(
     return;
   }
   session.connection = null;
+  withdrawChildRequests(session, session.pendingChildRequests.keys());
 
   const openTurnIds = [...session.openCodexTurnIds];
   const message = `codex app-server exited unexpectedly (code ${info.code ?? "null"}, signal ${info.signal ?? "null"})${info.stderrTail ? `: ${info.stderrTail}` : ""}`;
@@ -1012,11 +1185,8 @@ function spawnChildConnection(callbacks: {
   ) => void;
   onExit: (info: CodexAppServerExitInfo) => void;
 }): CodexAppServerConnection {
-  const env = buildAppServerEnv(callbacks.envVars);
-  const launch = resolveAppServerLaunch(
-    appServerLaunchEnv(callbacks.envVars),
-    callbacks.cwd,
-  );
+  const env = buildProviderCliEnv(callbacks.envVars);
+  const launch = resolveAppServerLaunch(env, callbacks.cwd);
   const { envVars: _envVars, cwd: _cwd, ...connectionCallbacks } = callbacks;
   return createCodexAppServerConnection({
     command: launch.command,
@@ -1057,10 +1227,16 @@ async function initializeChild(
 
 const codexThreadIdentityResultSchema = z
   .object({
+    modelProvider: z.string().optional(),
+    sandbox: z
+      .object({ writableRoots: z.array(z.string()).optional() })
+      .passthrough()
+      .nullish(),
     thread: z
       .object({
         id: z.string().min(1),
         daybreakEnabled: z.boolean().nullish().catch(null),
+        modelProvider: z.string().optional(),
       })
       .passthrough(),
   })
@@ -1233,6 +1409,7 @@ interface ConstructThreadSessionArgs {
   options: BridgeExecutionOptions;
   instructionMode: "append" | "replace";
   dynamicTools?: DynamicTool[];
+  mcpServers?: BridgeMcpServer[];
   request: CodexSessionConstructionRequest;
 }
 
@@ -1267,7 +1444,10 @@ async function constructThreadSession(
         : { presentation: tool.presentation }),
     })),
   );
-  const launchEnv = appServerLaunchEnv(decoded.sessionOptions.envVars);
+  const launchEnv = buildProviderCliEnv(decoded.sessionOptions.envVars);
+  const poolSelected = Boolean(
+    launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV],
+  );
   const envHash = environmentHash(decoded.sessionOptions.envVars);
   const mcpConfigSignature = await codexMcpConfigSignature({
     cwd: args.cwd,
@@ -1285,12 +1465,14 @@ async function constructThreadSession(
       cwd: args.cwd,
       instructionMode: args.instructionMode,
       dynamicTools: args.dynamicTools,
+      mcpServers: args.mcpServers,
     },
     constructionSignature: constructionSignature(
       args.cwd,
       decoded.sessionOptions,
       envHash,
     ),
+    grantedWriteRoots: decoded.additionalWorkspaceWriteRoots,
     environmentHash: envHash,
     turnPermissionSettings: toCodexPermissionSettings({
       additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
@@ -1298,6 +1480,7 @@ async function constructThreadSession(
       options: decoded.sessionOptions,
     }),
     openCodexTurnIds: new Set(),
+    pendingChildRequests: new Map(),
     responseOpenedTurns: new Map(),
     unopenedCompactionDispatches: [],
     collaborationMode: args.request.kind === "start" ? "default" : null,
@@ -1309,9 +1492,7 @@ async function constructThreadSession(
     pendingPreIdentityDeltas: [],
     turnRateLimits: null,
     quotaRecoveryAttempted: false,
-    quotaRecoveryAllowed: !(
-      launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV]
-    ),
+    quotaRecoveryAllowed: !poolSelected,
     rebuildBeforeNextTurnReason: null,
     daybreakEnabled: null,
     modelCatalog: null,
@@ -1320,6 +1501,7 @@ async function constructThreadSession(
     previousChildExit: null,
     releasePromise: null,
     goalStatus: existing?.goalStatus ?? null,
+    stopsRequested: 0,
   };
   sessionsByBbThreadId.set(args.threadId, session);
   if (existing) {
@@ -1392,7 +1574,13 @@ async function constructThreadSession(
       cwd: args.cwd,
       ...instructionOverrides,
       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      config: preparedGitRoots.config ?? undefined,
+      config:
+        args.mcpServers !== undefined && args.mcpServers.length > 0
+          ? {
+              ...preparedGitRoots.config,
+              ...buildCodexMcpServersConfig(args.mcpServers),
+            }
+          : (preparedGitRoots.config ?? undefined),
       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
     };
 
@@ -1428,6 +1616,7 @@ async function constructThreadSession(
         method = "thread/fork";
         const forkParams: BbThreadForkParams = {
           threadId: args.request.sourceProviderThreadId,
+          excludeTurns: true,
           ...(args.request.sourceProviderCheckpointId !== undefined
             ? {
                 lastTurnId: stripLegacyBridgeIdPrefix(
@@ -1443,22 +1632,66 @@ async function constructThreadSession(
       }
     }
 
-    const result = await requestThreadConstructionWithWriterRetry(
-      connection,
+    const result = await resumeWithProviderMigration({
       method,
       params,
-    );
+      poolSelected,
+      currentProvider: async () => {
+        const result = await connection.request({
+          method: "config/read",
+          params: {},
+          resultSchema: z.object({
+            config: z.object({ model_provider: z.string().nullish() }),
+          }),
+          timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+        });
+        return result.config.model_provider ?? "openai";
+      },
+      request: (nextMethod, nextParams) =>
+        requestThreadConstructionWithWriterRetry(
+          connection,
+          nextMethod,
+          nextParams,
+        ),
+    });
     const codexThreadId = result.thread.id;
     session.codexThreadId = codexThreadId;
+    if (
+      args.request.kind === "resume" &&
+      args.request.providerThreadId !== codexThreadId
+    ) {
+      session.identityAnnounced = false;
+      announceSessionIdentity(session, codexThreadId);
+      sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
+        threadId: args.threadId,
+        providerThreadId: codexThreadId,
+        reason:
+          "Codex provider routing changed; conversation history was preserved.",
+        contextLost: false,
+      });
+    }
     translator.activateThreadGitWritableRoots({
       providerThreadId: codexThreadId,
       threadId: args.threadId,
     });
+    const gitWritableRoots = translator.getThreadGitWritableRoots(
+      args.threadId,
+    );
     session.turnPermissionSettings = toCodexPermissionSettings({
       additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
-      gitWritableRoots: translator.getThreadGitWritableRoots(args.threadId),
+      gitWritableRoots,
       options: decoded.sessionOptions,
     });
+    session.grantedWriteRoots = [
+      ...new Set([
+        ...decoded.additionalWorkspaceWriteRoots,
+        ...(result.sandbox?.writableRoots ?? []).filter(
+          (root) =>
+            !gitWritableRoots.includes(root) &&
+            !decoded.additionalWorkspaceWriteRoots.includes(root),
+        ),
+      ]),
+    ];
     announceSessionIdentity(session, codexThreadId);
     const executionDelta = toCodexExecutionDelta(result);
     if (executionDelta !== null) {
@@ -1531,9 +1764,11 @@ function registerResumableSession(session: CodexBridgeSession): void {
     translator: session.translator,
     construction: session.construction,
     constructionSignature: session.constructionSignature,
+    grantedWriteRoots: session.grantedWriteRoots,
     environmentHash: session.environmentHash,
     turnPermissionSettings: session.turnPermissionSettings,
     openCodexTurnIds: new Set(),
+    pendingChildRequests: new Map(),
     responseOpenedTurns: new Map(),
     unopenedCompactionDispatches: [],
     collaborationMode: null,
@@ -1554,6 +1789,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     previousChildExit: null,
     releasePromise: null,
     goalStatus: session.goalStatus,
+    stopsRequested: 0,
   });
 }
 
@@ -1561,6 +1797,7 @@ async function rebuildThreadSession(
   session: CodexBridgeSession,
   options: BridgeExecutionOptions,
   reason: string,
+  restore: "resume" | "fork",
 ): Promise<CodexBridgeSession> {
   const codexThreadId = session.codexThreadId;
   if (codexThreadId === null) {
@@ -1578,7 +1815,13 @@ async function rebuildThreadSession(
       ...(session.construction.dynamicTools !== undefined
         ? { dynamicTools: session.construction.dynamicTools }
         : {}),
-      request: { kind: "resume", providerThreadId: codexThreadId },
+      ...(session.construction.mcpServers !== undefined
+        ? { mcpServers: session.construction.mcpServers }
+        : {}),
+      request:
+        restore === "fork"
+          ? { kind: "fork", sourceProviderThreadId: codexThreadId }
+          : { kind: "resume", providerThreadId: codexThreadId },
     });
   } catch (error) {
     if (!(error instanceof CodexSessionReleasedError)) {
@@ -1654,8 +1897,9 @@ function handleInitialize(id: string | number): void {
       approvalEnforcedBy: "runtime",
       grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
       steerMode: "inject",
-      skills: { configure: true },
+      skills: { configure: true, reconfigure: true },
       commands: { list: false },
+      mcpServers: { http: true },
     },
   };
   sendResult(id, result);
@@ -1681,7 +1925,9 @@ async function handleModelList(
       id,
       isCodexSpawnFailure(error)
         ? BRIDGE_JSON_RPC_ERRORS.MISSING_EXECUTABLE
-        : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+        : isCodexTimeoutFailure(error)
+          ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+          : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
       describeCodexLaunchError(error),
     );
   }
@@ -1698,7 +1944,9 @@ function sendConstructionError(
     id,
     resumable && recovery !== null
       ? BRIDGE_JSON_RPC_ERRORS.SESSION_NOT_RESTORABLE
-      : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+      : isCodexTimeoutFailure(error)
+        ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+        : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
     message,
     recovery === null ? undefined : { recovery },
   );
@@ -1717,6 +1965,9 @@ async function handleThreadConstruction(
       instructionMode: params.instructionMode,
       ...(params.dynamicTools !== undefined
         ? { dynamicTools: params.dynamicTools }
+        : {}),
+      ...(params.mcpServers !== undefined
+        ? { mcpServers: params.mcpServers }
         : {}),
       request,
     });
@@ -1751,28 +2002,48 @@ async function requireLiveSessionForTurn(
       ? session.environmentHash
       : environmentHash(turnEnvVars),
   );
-  if (session.connection === null || session.connection.exited) {
+  const revokesWriteRoot = (candidate: CodexBridgeSession): boolean =>
+    candidate.grantedWriteRoots.some(
+      (root) => !decoded.additionalWorkspaceWriteRoots.includes(root),
+    );
+  const forkWithoutRevokedRoots = (
+    candidate: CodexBridgeSession,
+  ): Promise<CodexBridgeSession> =>
+    rebuildThreadSession(
+      candidate,
+      params.options,
+      "A writable folder was removed; the codex session was forked from its rollout to drop its access.",
+      "fork",
+    );
+  const resumeReason =
+    session.connection === null || session.connection.exited
+      ? "codex app-server exited; the session was restored from its rollout."
+      : (session.rebuildBeforeNextTurnReason ??
+        (signature !== session.constructionSignature
+          ? "Execution settings changed; the codex session was rebuilt to apply them."
+          : null));
+  if (revokesWriteRoot(session)) {
+    session = await forkWithoutRevokedRoots(session);
+  } else if (resumeReason !== null) {
     session = await rebuildThreadSession(
       session,
       params.options,
-      "codex app-server exited; the session was restored from its rollout.",
+      resumeReason,
+      "resume",
     );
-  } else if (session.rebuildBeforeNextTurnReason !== null) {
-    session = await rebuildThreadSession(
-      session,
-      params.options,
-      session.rebuildBeforeNextTurnReason,
-    );
-  } else if (signature !== session.constructionSignature) {
-    session = await rebuildThreadSession(
-      session,
-      params.options,
-      "Execution settings changed; the codex session was rebuilt to apply them.",
-    );
+    if (revokesWriteRoot(session)) {
+      session = await forkWithoutRevokedRoots(session);
+    }
   }
   if (session.connection === null) {
     throw new Error(`No active codex session for thread "${params.threadId}"`);
   }
+  session.grantedWriteRoots = [
+    ...new Set([
+      ...session.grantedWriteRoots,
+      ...decoded.additionalWorkspaceWriteRoots,
+    ]),
+  ];
   return { session, connection: session.connection };
 }
 
@@ -2109,7 +2380,7 @@ async function handleTurnStart(
   await reloadMcpServersIfConfigChanged({
     session,
     connection,
-    env: appServerLaunchEnv(decoded.sessionOptions.envVars),
+    env: buildProviderCliEnv(decoded.sessionOptions.envVars),
   });
 
   const prepared = session.translator.prepareTurnStart({
@@ -2335,6 +2606,9 @@ async function handleThreadStop(
   params: ThreadStopParamsShape,
 ): Promise<void> {
   const session = sessionsByBbThreadId.get(params.threadId);
+  if (session && params.intent === "interrupt") {
+    session.stopsRequested += 1;
+  }
 
   if (params.intent === "release") {
     if (session) {
@@ -2622,6 +2896,58 @@ async function handleThreadGoalClear(
   }
 }
 
+async function handleBackgroundTaskStop(
+  id: string | number,
+  params: z.infer<typeof threadBackgroundTaskStopParamsSchema>,
+): Promise<void> {
+  const session = sessionsByBbThreadId.get(params.threadId);
+  const connection = session?.connection ?? null;
+  if (
+    session === undefined ||
+    session.closing ||
+    connection === null ||
+    connection.exited
+  ) {
+    sendError(
+      id,
+      BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+      `Thread ${params.threadId} has no running Codex session`,
+    );
+    return;
+  }
+  const stopArgs = {
+    providerThreadId: params.providerThreadId,
+    itemId: params.familyId,
+  };
+  const processId = session.translator.beginBackgroundCommandStop(stopArgs);
+  if (processId === null) {
+    sendError(
+      id,
+      BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+      `Codex is not running background command ${params.familyId}`,
+    );
+    return;
+  }
+  try {
+    const result = await connection.request({
+      method: "thread/backgroundTerminals/terminate",
+      params: { threadId: params.providerThreadId, processId },
+      resultSchema: z.object({ terminated: z.boolean() }),
+      timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+    });
+    if (!result.terminated) {
+      sendThreadDeltas(
+        session,
+        session.translator.settleBackgroundCommand(stopArgs),
+      );
+    }
+    sendResult(id, {});
+  } catch (error) {
+    session.translator.cancelBackgroundCommandStop(stopArgs);
+    rejectWithCodexError(id, error);
+  }
+}
+
 async function handleThreadMaintenance(
   id: string | number,
   params: ThreadRefParamsShape,
@@ -2664,7 +2990,13 @@ function rejectWithCodexError(id: string | number, error: unknown): void {
     sendError(id, BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, message, { recovery });
     return;
   }
-  sendError(id, BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, message);
+  sendError(
+    id,
+    isCodexTimeoutFailure(error)
+      ? BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT
+      : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+    message,
+  );
 }
 
 async function sendMaintenanceRequestWithRetries(
@@ -2744,15 +3076,26 @@ async function handleRequest(
       await handleModelList(request.id, request.params);
       break;
     case "provider/health":
-      sendResult(request.id, await getCodexProviderHealth());
+      sendResult(
+        request.id,
+        await getCodexProviderHealth(
+          buildProviderCliEnv(request.params.envVars),
+        ),
+      );
       break;
     case "provider/usage":
-      sendResult(request.id, await getCodexProviderUsage());
+      sendResult(
+        request.id,
+        await getCodexProviderUsage(
+          buildProviderCliEnv(request.params.envVars),
+        ),
+      );
       break;
     case "provider/installation/status":
       sendResult(
         request.id,
         await getCodexProviderInstallationStatus(
+          buildProviderCliEnv(request.params.envVars),
           request.params.requirement,
           request.params.checkUpdates,
         ),
@@ -2761,7 +3104,10 @@ async function handleRequest(
     case "provider/installation/run":
       sendResult(
         request.id,
-        await getCodexProviderInstallationRun(request.params.action),
+        await getCodexProviderInstallationRun(
+          buildProviderCliEnv(request.params.envVars),
+          request.params.action,
+        ),
       );
       break;
     case "thread/start":
@@ -2843,6 +3189,9 @@ async function handleRequest(
       break;
     case "thread/goal/clear":
       await handleThreadGoalClear(request.id, request.params);
+      break;
+    case "thread/backgroundTask/stop":
+      await handleBackgroundTaskStop(request.id, request.params);
       break;
     case "skills/configure":
       await handleSkillsConfigure(request.id, request.params);

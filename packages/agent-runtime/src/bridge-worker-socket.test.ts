@@ -110,6 +110,8 @@ describe("socket bridge workers", () => {
       expect(() => process.kill(registered?.pid ?? -1, 0)).not.toThrow();
 
       await runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_555555554a",
         threadId: "t1",
         input: [promptTextInput({ text: "hello over a socket" })],
@@ -169,6 +171,8 @@ describe("socket bridge workers", () => {
         expect(existsSync(registered.socketPath)).toBe(true);
 
         await runtime.runTurn({
+          additionalDirectories: [],
+          additionalWorkspaceWriteRoots: [],
           clientRequestId: "creq_555555554d",
           threadId: "t1",
           input: [promptTextInput({ text: "hello over a long data dir" })],
@@ -271,6 +275,8 @@ describe("socket bridge workers", () => {
     if (registered === undefined) throw new Error("no registered worker");
     try {
       await runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_555555554b",
         threadId: "t1",
         input: [promptTextInput({ text: "delay:800 outlived-the-runtime" })],
@@ -353,6 +359,8 @@ describe("socket bridge workers", () => {
     const [registered] = readBridgeWorkerEntries(bridgeWorkerDir).entries;
     if (registered === undefined) throw new Error("no registered worker");
     await runtime.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_555555554c",
       threadId: "t1",
       input: [promptTextInput({ text: "delay:4000 stream:3" })],
@@ -487,6 +495,8 @@ describe("socket bridge workers", () => {
     if (registered === undefined) throw new Error("no registered worker");
     try {
       await runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_555555555a",
         threadId: "t1",
         input: [promptTextInput({ text: "approve:command waiting" })],
@@ -497,6 +507,8 @@ describe("socket bridge workers", () => {
         predicate: () => requested,
       });
       await runtime.runTurn({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         clientRequestId: "creq_555555555b",
         threadId: "t2",
         input: [promptTextInput({ text: "stream:3 after the request" })],

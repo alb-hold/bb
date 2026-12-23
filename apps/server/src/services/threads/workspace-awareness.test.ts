@@ -4,6 +4,7 @@ import {
   createEnvironment,
   createProject,
   createThread,
+  getOwnerUserId,
   noopNotifier,
   recordWorkspaceFileChanges,
   upsertHost,
@@ -49,7 +50,9 @@ function setup(): {
     providerOwnsPath: true,
     status: "ready",
   });
+  const ownerUserId = getOwnerUserId(db);
   const currentThread = createThread(db, noopNotifier, {
+    createdByUserId: ownerUserId,
     projectId: firstProject.id,
     environmentId: unmanagedEnvironment.id,
     providerId: "test-provider",
@@ -57,6 +60,7 @@ function setup(): {
     status: "active",
   });
   const neighbourThread = createThread(db, noopNotifier, {
+    createdByUserId: ownerUserId,
     projectId: secondProject.id,
     environmentId: unmanagedEnvironment.id,
     providerId: "test-provider",

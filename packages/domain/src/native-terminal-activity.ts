@@ -57,8 +57,9 @@ export function classifyNativeTranscriptRecord(
 export function readNativeTranscriptRecordTimestamp(
   transcript: ActivityTranscript,
   record: unknown,
+  fallbackTimestampField?: string,
 ): number | null {
-  const field = transcript.identity?.timestamp;
+  const field = transcript.identity?.timestamp ?? fallbackTimestampField;
   if (field === undefined) return null;
   const value = readRecordField(record, field);
   if (typeof value === "number") {

@@ -100,9 +100,19 @@ it.each([false, true])(
         <div data-touch-actions-visible="false">
           <MessageActionBar
             timestamp={0}
-            messageText="Request"
             alignment="end"
             mobileActionDisplay="inline"
+            actions={[
+              {
+                key: "copy",
+                pluginId: "bb--core",
+                icon: "Copy",
+                label: "Copy message",
+                placement: "inline",
+                disabled: false,
+                run: async () => {},
+              },
+            ]}
             footerAdornment={
               footer ? <span data-testid="usage">108.7K tokens</span> : null
             }
@@ -150,16 +160,26 @@ it.each([true, false])(
         ) : null}
         <MessageActionBar
           timestamp={0}
-          messageText="Answer"
           alignment="start"
           mobileActionDisplay="inline"
-          pluginActions={[
+          actions={[
+            {
+              key: "copy",
+              pluginId: "bb--core",
+              icon: "Copy",
+              label: "Copy message",
+              placement: "inline",
+              disabled: false,
+              run: async () => {},
+            },
             {
               key: "reply",
-              label: "Reply in side chat",
-              pluginId: null,
+              pluginId: "bb--core",
               icon: "Reply",
-              onSelect: () => {},
+              label: "Reply in side chat",
+              placement: "inline",
+              disabled: false,
+              run: async () => {},
             },
           ]}
         />

@@ -60,17 +60,6 @@ const RUNTIME_SOURCE_MODULES = {
     scriptDir,
     "../../shared-ui/src/components/ui/responsive-overlay.tsx",
   ),
-
-  "@bb/shared-ui/question-form-host": path.join(
-    scriptDir,
-    "..",
-    "..",
-    "shared-ui",
-    "src",
-    "components",
-    "ui",
-    "question-form-host.tsx",
-  ),
   "@bb/shared-ui/voice-input-textarea": path.join(
     scriptDir,
     "..",

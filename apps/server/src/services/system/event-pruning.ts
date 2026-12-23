@@ -4,7 +4,7 @@ import {
   advanceThreadPruningStep,
   getThread,
   THREAD_EVENT_KEEP_RECENT_BY_MODE,
-  THREAD_PRUNING_POLICIES,
+  LIVE_PRUNING_POLICIES,
 } from "@bb/db";
 import type { ThreadEventType } from "@bb/domain";
 import { roundDurationMs } from "@bb/process-utils";
@@ -314,7 +314,7 @@ function runActiveThreadPruneSlice(
   chain.totals.totalRemoved += latest.totalRemoved;
   if (latest.action === "cycle-complete" || latest.action === "thread-complete")
     chain.completedPolicies.add(latest.policy);
-  if (chain.completedPolicies.size >= THREAD_PRUNING_POLICIES.length) {
+  if (chain.completedPolicies.size >= LIVE_PRUNING_POLICIES.length) {
     state.chainsByThreadId.delete(chain.threadId);
   }
 }

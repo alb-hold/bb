@@ -23,7 +23,7 @@ import {
   PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID,
   GIT_WORKTREE_ENVIRONMENT_PROVIDER_ID,
 } from "@bb/client-core";
-import type { PickerOption } from "@/components/pickers/OptionPicker";
+import type { PickerOption } from "@bb/shared-ui/option-picker";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
 import type { ProviderPickerOption } from "@/components/pickers/model-brand-prefix";
 import {
@@ -75,6 +75,7 @@ import {
   type UseComponentLocalCreationOptions,
   type UseNewThreadCreationOptions,
   type UsePromptModelReasoningOptions,
+  type ExecutionOptionsRouting,
   updateThreadPromptSelections,
 } from "./thread-creation-options/selection-state";
 import {
@@ -116,7 +117,7 @@ type ProviderModelReasoningSelectionSetter = (
 ) => void;
 
 interface UseThreadCreationOptionsResult<TExecutionInputSources> {
-  executionOptionsRouting: SystemProvidersQuery;
+  executionOptionsRouting: ExecutionOptionsRouting;
   selectedProviderId: string;
   setSelectedProviderId: StringSelectionSetter;
   setProviderModelReasoning: ProviderModelReasoningSelectionSetter;
@@ -414,9 +415,11 @@ export function useThreadCreationOptions(
       routing: defaultCatalogRouting,
     });
   }
-  const executionOptionsRouting = resolveProviderRouting
-    ? resolveProviderRouting(rawEnvironmentSelectionValue)
-    : defaultCatalogRouting;
+  const providerRouting = resolveProviderRouting?.(
+    rawEnvironmentSelectionValue,
+  );
+  const executionOptionsRouting: ExecutionOptionsRouting =
+    providerRouting?.query ?? defaultCatalogRouting;
   const systemConfig = useSystemConfig();
   const canResolveReadyProvider =
     executionOptionsQueryEnabled &&
@@ -432,7 +435,8 @@ export function useThreadCreationOptions(
     !systemConfig.isPending || systemConfig.isError;
   const providerStatesQuery = useSystemProviderStates({
     enabled: shouldResolveReadyProvider,
-    ...executionOptionsRouting,
+    environmentId: executionOptionsRouting.environmentId,
+    hostId: executionOptionsRouting.hostId,
     poll: false,
   });
   const queriedReadyProviderId =
@@ -470,11 +474,12 @@ export function useThreadCreationOptions(
     rawSelectedProviderId,
   );
   const executionOptionsProjectId =
-    catalogProjectId !== undefined &&
+    executionOptionsRouting.projectId ??
+    (catalogProjectId !== undefined &&
     executionOptionsRouting.environmentId === undefined &&
     selectedProviderCatalogScope === "workspace"
       ? catalogProjectId
-      : undefined;
+      : undefined);
   const isResolvingReadyProvider =
     shouldResolveReadyProvider &&
     (providerStatesQuery.isPending || !systemConfigSettled);
@@ -778,6 +783,12 @@ export function useThreadCreationOptions(
   const routedHostCeiling = useMemo(() => {
     const hosts = hostsQuery.data;
     if (!hosts) return null;
+    if (
+      executionOptionsRouting.hostId === undefined &&
+      executionOptionsRouting.projectId !== undefined
+    ) {
+      return null;
+    }
     const routedHostId =
       executionOptionsRouting.hostId ??
       selectPrimaryHost(hosts, systemConfig.data?.primaryHostId ?? null)?.id ??
@@ -788,14 +799,16 @@ export function useThreadCreationOptions(
     );
   }, [
     executionOptionsRouting.hostId,
+    executionOptionsRouting.projectId,
     hostsQuery.data,
     systemConfig.data?.primaryHostId,
   ]);
   const routedCeiling = executionOptionsQuery.isPlaceholderData
     ? undefined
     : executionOptionsQuery.data?.permissionCeiling;
-  const permissionCeiling: PermissionMode =
-    routedCeiling ?? routedHostCeiling ?? "full";
+  const permissionCeiling: PermissionMode = providerRouting?.newMachine
+    ? "full"
+    : (routedCeiling ?? routedHostCeiling ?? "full");
   const permissionModeIsVerified =
     permissionProvider !== undefined &&
     (catalogPermissionsAreVerified ||

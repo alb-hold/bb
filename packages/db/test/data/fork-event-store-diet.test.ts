@@ -26,6 +26,7 @@ import { listActiveBackgroundTaskCountsByThreadIds } from "../../src/data/events
 import { upsertHost } from "../../src/data/hosts.js";
 import { createProject } from "../../src/data/projects.js";
 import { createThread } from "../../src/data/threads.js";
+import { getOwnerUserId } from "../../src/data/users.js";
 import { events } from "../../src/schema.js";
 import { createMigratedConnection } from "../../src/testing.js";
 
@@ -40,6 +41,7 @@ function setup() {
     source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
     status: "idle",

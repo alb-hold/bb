@@ -13,7 +13,7 @@ interface PageShellProps extends PageShellBaseProps {
   scrollBehavior?: PageShellScrollBehavior;
   scrollAnchorThreadId?: string;
   scrollAnchorMode?: "restore" | "latest";
-  scrollContentInsetEndPx?: number;
+  scrollContentCenteredMinWidthPx?: number;
 }
 
 const SHELL_BLEED_CLASS =
@@ -34,7 +34,7 @@ export function PageShell({
   scrollBehavior = "static",
   scrollAnchorThreadId,
   scrollAnchorMode,
-  scrollContentInsetEndPx,
+  scrollContentCenteredMinWidthPx,
 }: PageShellProps) {
   if (scrollBehavior === "bottom-anchor") {
     const staticFooter = renderPageShellFooter(footer, {
@@ -52,7 +52,7 @@ export function PageShell({
           scrollOverlay={scrollOverlay}
           scrollAnchorThreadId={scrollAnchorThreadId}
           scrollAnchorMode={scrollAnchorMode}
-          contentInsetEndPx={scrollContentInsetEndPx}
+          contentCenteredMinWidthPx={scrollContentCenteredMinWidthPx}
         >
           {children}
         </BottomAnchoredScrollBody>

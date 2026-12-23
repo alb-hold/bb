@@ -53,4 +53,26 @@ describe("file-change row body", () => {
 
     expect(await screen.findByText("No diff available.")).toBeTruthy();
   });
+
+  it("counts a cut diff's header by the row's full line counts", async () => {
+    const view = render(
+      <WorkRowBody
+        row={fileChangeRow({
+          kind: "add",
+          path: "notes.md",
+          diff: "- note 1\n- note 2\n…[46,000 more characters truncated]",
+          diffStats: { added: 1_200, removed: 0 },
+        })}
+        workspaceRootPath={undefined}
+      />,
+    );
+
+    const diff = await waitFor(() => {
+      const element = view.container.querySelector("[data-timeline-file-diff]");
+      if (!element) throw new Error("diff not rendered");
+      return element;
+    });
+    expect(diff.textContent).toMatch(/\+1,?200/);
+    expect(diff.textContent).not.toMatch(/\+3(?!\d)/);
+  });
 });

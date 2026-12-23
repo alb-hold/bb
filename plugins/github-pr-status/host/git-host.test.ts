@@ -1,15 +1,9 @@
 import { execFile } from "node:child_process";
-
 import { randomUUID } from "node:crypto";
-
 import { mkdir, writeFile } from "node:fs/promises";
-
 import { join } from "node:path";
-
 import { promisify } from "node:util";
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 import type { HostPullRequestAction } from "../contract.js";
 
 import { installFakeGh, makeTempDir } from "../test/fake-gh.js";
@@ -85,8 +79,22 @@ function graphqlPr(
   };
 }
 
-function branchGraphqlResponse(pr: object) {
-  return { stdout: branchResponse([pr]) };
+function branchGraphqlLookup(nodes: Record<string, unknown>[]) {
+  return {
+    resources: Object.fromEntries(
+      nodes.flatMap((node) =>
+        typeof node.url === "string" ? [[node.url, { data: node }]] : [],
+      ),
+    ),
+    whenQueryIncludes: {
+      text: "pullRequests(headRefName:",
+      response: { stdout: branchResponse(nodes) },
+    },
+  };
+}
+
+function branchGraphqlResponse(pr: Record<string, unknown>) {
+  return branchGraphqlLookup([pr]);
 }
 
 function graphqlResponse(pr: object) {
@@ -304,7 +312,11 @@ function branchPr(overrides: Record<string, unknown> = {}) {
 function branchResponse(nodes: unknown[]): string {
   return JSON.stringify({
     data: {
-      p0: { defaultBranchRef: { name: "main" }, pullRequests: { nodes } },
+      p0: {
+        defaultBranchRef: { name: "main" },
+        pullRequests: { nodes },
+        newest: { nodes: nodes.slice(0, 1) },
+      },
     },
   });
 }
@@ -398,11 +410,21 @@ const HEAD_OID = "a".repeat(40);
 async function actionGh(
   extra: Record<
     string,
-    { stdout?: string; stderr?: string; exit?: number }
+    {
+      stdout?: string;
+      stderr?: string;
+      exit?: number;
+      resources?: Record<string, { data: object | null; error?: string }>;
+      whenQueryIncludes?: {
+        text: string;
+        response: { stdout?: string; stderr?: string; exit?: number };
+      };
+    }
   > = {},
+  nodes: Record<string, unknown>[] = [branchPr()],
 ) {
   return installFakeGh({
-    "api graphql": { stdout: branchResponse([branchPr()]) },
+    "api graphql": branchGraphqlLookup(nodes),
     ...extra,
   });
 }
@@ -823,6 +845,47 @@ describe("getPullRequestForCurrentBranch", () => {
       await expect(lookup()).resolves.toMatchObject({
         outcome: "unavailable",
       });
+    },
+  );
+
+  it.each(["https://github.com/acme/bb.git", "git@github.com:acme/bb.git"])(
+    "reads the pull request a refs/pull upstream names, even from a fork (origin %s)",
+    async (originUrl) => {
+      const gh = await installFakeGh({
+        "api graphql": {
+          resources: {
+            [PR_URL]: {
+              data: graphqlPr({
+                isCrossRepository: true,
+                headRepositoryOwner: { login: "contributor" },
+              }),
+            },
+          },
+        },
+      });
+      const cwd = await makeTempDir("bb-pr-ref-");
+      const git = promisify(execFile);
+      await git("git", ["init", "-q"], { cwd });
+      for (const [key, value] of [
+        ["remote.origin.url", originUrl],
+        ["branch.bb/pr-lookup.remote", "origin"],
+        ["branch.bb/pr-lookup.merge", "refs/pull/42/head"],
+      ])
+        await git("git", ["config", key, value], { cwd });
+
+      await expect(
+        getPullRequestForCurrentBranch({
+          cwd,
+          localBranch: "bb/pr-lookup",
+          refresh: false,
+        }),
+      ).resolves.toMatchObject({
+        outcome: "found",
+        pullRequest: { url: PR_URL },
+      });
+      expect((await gh.readCalls()).map((call) => call.slice(0, 2))).toEqual([
+        ["api", "graphql"],
+      ]);
     },
   );
 
@@ -1940,5 +2003,32 @@ describe("action selector and routing edge cases", () => {
     expect(
       call!.tokenKeys.filter((key) => /^github_enterprise_token$/iu.test(key)),
     ).toEqual([]);
+  });
+
+  it("action resolves a non-newest branch winner via resource URL lookup", async () => {
+    const gh = await actionGh({}, [
+      branchPr({
+        number: 99,
+        url: "https://github.com/acme/bb/pull/99",
+        isCrossRepository: true,
+        headRepositoryOwner: { login: "stranger" },
+      }),
+      branchPr({
+        number: 42,
+        url: PR_URL,
+        isCrossRepository: false,
+        headRepositoryOwner: { login: "acme" },
+      }),
+    ]);
+    const cwd = await makeGitRepository({ origin: GITHUB_REMOTE });
+
+    await expect(runAction(cwd)).resolves.toEqual({ ok: true });
+    const queries = await gh.readQueries();
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).toContain("pullRequests(headRefName:");
+    expect(queries[1]).toContain(`resource(url: ${JSON.stringify(PR_URL)})`);
+    expect(await actionCalls(gh)).toEqual([
+      ["pr", "ready", "--repo", ACTION_REPO, "--", "42"],
+    ]);
   });
 });

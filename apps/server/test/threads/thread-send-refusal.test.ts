@@ -48,6 +48,7 @@ function seedIdleThread(harness: Harness) {
 
 function send(harness: Harness, thread: ReturnType<typeof seedIdleThread>) {
   return acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     payload: {
       input: textInput("follow-up"),
       mode: "queue-if-active",

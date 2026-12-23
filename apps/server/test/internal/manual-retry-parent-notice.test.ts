@@ -365,8 +365,9 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       expect(getThread(harness.db, scenario.child.id)?.status).toBe("error");
       await new Promise((resolve) => setTimeout(resolve, NOTICE_SETTLE_MS));
       expect(
-        parentNoticeTexts(harness, scenario.parent.id).filter((text) =>
-          text.includes("failed."),
+        parentNoticeTexts(harness, scenario.parent.id).filter(
+          (text) =>
+            text.includes("failed:") && text.includes(UNAUTHORIZED_DETAIL),
         ),
       ).toHaveLength(1);
     });
@@ -405,8 +406,9 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
         expect(getThread(harness.db, scenario.child.id)?.status).toBe("error");
         await parentNotified;
         expect(
-          parentNoticeTexts(harness, scenario.parent.id).filter((text) =>
-            text.includes("failed."),
+          parentNoticeTexts(harness, scenario.parent.id).filter(
+            (text) =>
+              text.includes("failed:") && text.includes(UNAUTHORIZED_DETAIL),
           ),
         ).toHaveLength(1);
       } finally {
@@ -435,8 +437,9 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       expect(getThread(harness.db, scenario.child.id)?.status).toBe("error");
       await new Promise((resolve) => setTimeout(resolve, NOTICE_SETTLE_MS));
       expect(
-        parentNoticeTexts(harness, scenario.parent.id).filter((text) =>
-          text.includes("failed."),
+        parentNoticeTexts(harness, scenario.parent.id).filter(
+          (text) =>
+            text.includes("failed:") && text.includes(UNAUTHORIZED_DETAIL),
         ),
       ).toHaveLength(1);
     });
@@ -506,8 +509,12 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       expect(getThread(harness.db, scenario.child.id)?.status).toBe("error");
       await new Promise((resolve) => setTimeout(resolve, NOTICE_SETTLE_MS));
       expect(
-        parentNoticeTexts(harness, scenario.parent.id).filter((text) =>
-          text.includes("failed."),
+        parentNoticeTexts(harness, scenario.parent.id).filter(
+          (text) =>
+            text.includes("failed:") &&
+            text.includes(
+              "Provider failed after retrying the unauthorized request",
+            ),
         ),
       ).toHaveLength(1);
     });
@@ -574,7 +581,9 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       await failFirstTurn(harness, scenario);
       const afterFirstFailure = parentNoticeTexts(harness, scenario.parent.id);
       expect(afterFirstFailure).toHaveLength(1);
-      expect(afterFirstFailure[0]).toContain("failed.");
+      expect(afterFirstFailure[0]).toContain(
+        `failed: ${UNAUTHORIZED_DETAIL} (unauthorized, HTTP 401).`,
+      );
 
       const child = getThread(harness.db, scenario.child.id);
       if (child === null) throw new Error("expected the child thread");
@@ -610,7 +619,11 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
       const afterFinalFailure = parentNoticeTexts(harness, scenario.parent.id);
       expect(afterFinalFailure).toHaveLength(2);
       expect(
-        afterFinalFailure.filter((text) => text.includes("failed.")),
+        afterFinalFailure.filter((text) =>
+          text.includes(
+            `failed: ${UNAUTHORIZED_DETAIL} (unauthorized, HTTP 401).`,
+          ),
+        ),
       ).toHaveLength(2);
     });
   }, 20_000);
@@ -662,7 +675,7 @@ describe("a child whose turn fails with a non-retryable error and is retried by 
         expect(response.status).toBe(200);
         await new Promise((resolve) => setTimeout(resolve, 500));
 
-        expect(errors).toEqual([UNAUTHORIZED_DETAIL]);
+        expect(errors).toEqual([`${UNAUTHORIZED_DETAIL} (unauthorized, HTTP 401)`]);
       } finally {
         delete globals.__threadFailedErrors;
         await rm(pluginDirectory, { recursive: true, force: true });

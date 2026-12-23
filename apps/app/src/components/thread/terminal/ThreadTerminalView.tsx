@@ -97,8 +97,10 @@ import {
 import { TerminalWebSocketTransport } from "@bb/client-core";
 import {
   useAppCommandHandler,
+  useAppCommandKeyDispatch,
   useAppCommandRunner,
 } from "@/components/commands/AppCommandProvider";
+import { createTerminalAppCommandKeyHandler } from "./terminal-app-command-keys";
 import {
   createTerminalFileLinkProvider,
   parseTerminalReportedCwd,
@@ -1755,6 +1757,11 @@ export function ThreadTerminalView({
     appNavigationRef.current = appNavigation;
   }, [appNavigation]);
   const commandRunner = useAppCommandRunner();
+  const dispatchAppCommandKey = useAppCommandKeyDispatch();
+  const dispatchAppCommandKeyRef = useRef(dispatchAppCommandKey);
+  useLayoutEffect(() => {
+    dispatchAppCommandKeyRef.current = dispatchAppCommandKey;
+  }, [dispatchAppCommandKey]);
   const handleOpenLinkByPreference = useCallback<MarkdownPreviewLinkHandler>(
     ({ href }) => appNavigation.openUrl({ url: href }),
     [appNavigation],
@@ -2656,6 +2663,14 @@ export function ThreadTerminalView({
         onCwdChange: (cwd) => onCwdChangeRef.current?.(cwd),
         terminal: lifecycle.terminal,
       });
+      const handleClipboardKey = createTerminalClipboardKeyHandler({
+        terminal: lifecycle.terminal,
+        copy: (text) => copyTerminalContextValue(text, "Selection copied"),
+        paste: pasteFromClipboard,
+      });
+      const handleAppCommandKey = createTerminalAppCommandKeyHandler((event) =>
+        dispatchAppCommandKeyRef.current(event),
+      );
       lifecycle.terminal.attachCustomKeyEventHandler((event) => {
         if (
           event.type === "keydown" &&
@@ -2667,11 +2682,7 @@ export function ThreadTerminalView({
           jumpToPrompt(event.key === "ArrowUp" ? "previous" : "next");
           return false;
         }
-        return createTerminalClipboardKeyHandler({
-          terminal: activeTerminal,
-          copy: (text) => copyTerminalContextValue(text, "Selection copied"),
-          paste: pasteFromClipboard,
-        })(event);
+        return handleClipboardKey(event) && handleAppCommandKey(event);
       });
       terminalRef.current = lifecycle.terminal;
       lifecycle.osc52Disposable = registerTerminalOsc52Handler(

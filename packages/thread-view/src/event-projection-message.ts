@@ -1,5 +1,6 @@
 import type {
   BackgroundTaskStatus,
+  BackgroundScriptSnapshot,
   BackgroundTaskUsage,
   ExtensionKind,
   JsonObject,
@@ -12,6 +13,7 @@ import type {
   SystemMessageKind,
   SystemMessageSubject,
   Thread,
+  ThreadEventFileChangeTruncation,
   ThreadEventItemPresentation,
   ThreadEventPlanStep,
   ThreadEventScope,
@@ -296,6 +298,7 @@ export interface EventProjectionFileEditChange {
   kind?: string;
   movePath?: string | null;
   diff?: string;
+  truncation?: ThreadEventFileChangeTruncation;
 }
 
 export interface EventProjectionFileEditMessage
@@ -403,6 +406,7 @@ export interface EventProjectionOperationMessage extends EventProjectionMessageB
   completedAt: number | null;
   provisioning?: EventProjectionProvisioningMetadata;
   threadOperation?: EventProjectionThreadOperationMetadata;
+  mcpSignIn?: { server: string };
 }
 
 export interface EventProjectionPermissionGrantLifecycleMessage extends EventProjectionMessageBase {
@@ -454,6 +458,7 @@ export interface EventProjectionDelegationMessage
     EventProjectionPresentedMessage {
   kind: "delegation";
   toolName: string;
+  toolArgs?: JsonObject;
   callId: string;
   childRef: string | null;
   background: boolean;
@@ -480,12 +485,14 @@ export interface EventProjectionWorkflowMessage
     "pending" | "completed" | "error" | "interrupted"
   >;
   taskStatus: BackgroundTaskStatus;
+  stoppable: boolean;
   skipTranscript: boolean;
   foreground: boolean;
   workflow: WorkflowProgressSnapshot | null;
   usage: BackgroundTaskUsage | null;
   summary: string | null;
   error: string | null;
+  script: BackgroundScriptSnapshot | null;
   completedAt: number | null;
 }
 

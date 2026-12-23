@@ -10,7 +10,7 @@ import type {
 import { tokenBreakdownLabels } from "@bb/domain";
 import { estimateCompactionSavings, summarizeTokenWeather } from "@bb/domain";
 import { useThreadSpendSummary } from "@/hooks/queries/thread-queries";
-import { useThreadTimeline } from "@/hooks/queries/thread-panel-queries";
+import { useThreadTimeline } from "@/hooks/queries/thread-detail-queries";
 import { threadCompactionTurnIdsQueryKey } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
 import { useThreadRoutePath } from "./ThreadTitleMentions";

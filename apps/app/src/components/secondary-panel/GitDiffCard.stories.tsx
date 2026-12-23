@@ -728,6 +728,7 @@ function InteractiveDiffPanel({
               <GitDiffCard
                 key={fileKey}
                 fileDiff={fileDiff}
+                lineCounts={summarizeGitDiffFile(fileDiff)}
                 presentation={presentation}
                 stickyHeader
               />

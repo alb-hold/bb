@@ -674,21 +674,16 @@ describe("bb terminal command output", () => {
     });
   });
 
-  it("creates a machine terminal at host home with an explicit host ID", async () => {
-    const hosts = vi.fn(async () => [makeHost()]);
+  it("opens a thread's terminal in the environment it names, and refuses a machine beside it", async () => {
     const create = vi.fn(async () =>
-      makeTerminalSession({
-        threadId: null,
-        environmentId: null,
-        initialCwd: "/Users/test",
-      }),
+      makeTerminalSession({ environmentId: "env-made" }),
     );
-    stubServerApi({
-      "v1.hosts.$get": hosts,
-      "v1.terminals.$post": create,
-    });
+    stubServerApi({ "v1.terminals.$post": create });
 
-    await runCommand(["terminal", "create", "--host", "host-1"], register);
+    await runCommand(
+      ["terminal", "create", "--thread", "thr-1", "--environment", "env-made"],
+      register,
+    );
 
     expect(create).toHaveBeenCalledWith({
       json: {
@@ -697,9 +692,31 @@ describe("bb terminal command output", () => {
         rows: 24,
         title: undefined,
         start: { mode: "shell" },
-        target: { kind: "host_path", hostId: "host-1", cwd: null },
+        target: {
+          kind: "thread",
+          threadId: "thr-1",
+          environmentId: "env-made",
+        },
       },
     });
+
+    create.mockClear();
+    await expect(
+      runCommand(
+        [
+          "terminal",
+          "create",
+          "--thread",
+          "thr-1",
+          "--environment",
+          "env-made",
+          "--host",
+          "host-1",
+        ],
+        register,
+      ),
+    ).rejects.toThrow("process.exit:1");
+    expect(create).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -842,6 +859,26 @@ describe("bb terminal command output", () => {
       param: { terminalId: "term-1" },
       json: { mode: "force", reason: "user" },
     });
+  });
+
+  it("bb terminal close --if-clean fails when the terminal is left open", async () => {
+    const close = vi.fn(async () =>
+      makeTerminalSession({ status: "running", lastUserInputAt: 2 }),
+    );
+    stubServerApi({ "v1.terminals.:terminalId.close.$post": close });
+
+    await expect(
+      runCommand(["terminal", "close", "term-1", "--if-clean"], register),
+    ).rejects.toThrow("process.exit:1");
+
+    expect(close).toHaveBeenCalledWith({
+      param: { terminalId: "term-1" },
+      json: { mode: "if-clean", reason: "user" },
+    });
+    expect(console.log).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(
+      "Error: Terminal term-1 was left open because it received user input",
+    );
   });
 
   it("preserves arbitrary stdin bytes and presses Enter with a carriage return", async () => {

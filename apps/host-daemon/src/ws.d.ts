@@ -11,10 +11,11 @@ declare module "ws" {
   }
 
   export interface ClientOptions {
+    agent?: Agent;
     handshakeTimeout?: number;
     headers?: Record<string, string>;
     maxPayload?: number;
-    perMessageDeflate?: boolean;
+    perMessageDeflate?: boolean | PerMessageDeflateOptions;
   }
 
   export class WebSocket extends EventEmitter {
@@ -28,7 +29,15 @@ declare module "ws" {
     readonly readyState: number;
     readonly bufferedAmount: number;
     readonly protocol: string;
-    send(data: string | Buffer | Uint8Array): void;
+    send(
+      data: string | Buffer | Uint8Array,
+      options?: { compress?: boolean },
+      callback?: (error?: Error) => void,
+    ): void;
+    send(
+      data: string | Buffer | Uint8Array,
+      callback?: (error?: Error) => void,
+    ): void;
     close(code?: number, reason?: string): void;
     terminate(): void;
     ping(): void;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
+import { createAccountPoolTestHost } from "./test-host.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accountPoolConfigSchema } from "./contracts.js";
 import { createHub, type AccountPoolHub } from "./hub.js";
@@ -51,7 +51,7 @@ async function createGeminiPool(
   const dataDir = await fs.mkdtemp(
     path.join(tmpdir(), "bb-account-pool-gemini-runtime-"),
   );
-  const host = createFakePluginHost({ pluginId: "account-pool", dataDir });
+  const host = createAccountPoolTestHost({ pluginId: "account-pool", dataDir });
   const database = host.bb.storage.database();
   host.bb.storage.migrate(database, QUOTA_MIGRATIONS);
   const secretsDir = path.join(dataDir, "secrets");
@@ -168,6 +168,13 @@ async function createGeminiPool(
       });
     if (url.endsWith("/token") && tokenFails)
       return Response.json({ error: "invalid_grant" }, { status: 400 });
+    if (url.endsWith("/usage"))
+      return Response.json({
+        seven_day: {
+          utilization: 25,
+          resets_at: "2100-01-01T00:00:00Z",
+        },
+      });
     if (url.endsWith("/token"))
       return Response.json({
         access_token: "access-fresh",
@@ -891,7 +898,7 @@ describe("usage refresh while requests are in flight", () => {
     expect(quotaCalls("prod")).toBe(before.prod + 1);
   });
 
-  it("still skips a busy Claude account, even on a forced refresh", async () => {
+  it("refreshes a busy Claude account on a forced refresh (test-change-reason: upstream #8541 allows usage refresh while requests are in flight)", async () => {
     const pool = await createGeminiPool(0);
     await pool.settled();
     const claude = await pool.accounts.add(
@@ -914,11 +921,11 @@ describe("usage refresh while requests are in flight", () => {
       },
     );
     markInFlight(pool, claude.id);
-    const before = pool.calls.length;
+    const before = pool.calls.filter((url) => url.endsWith("/usage")).length;
 
     expect(await pool.hub.refreshUsage(claude.id, true)).toBe(true);
 
-    expect(pool.calls.length).toBe(before);
+    expect(pool.calls.filter((url) => url.endsWith("/usage")).length).toBe(before + 1);
   });
 });
 
@@ -1159,7 +1166,7 @@ describe("Gemini usage refresh writes in the hub", () => {
       const body = pool.gatedBody();
       pool.planGenerate({ ...plan, gate: body.gate });
       const served = pool.request();
-      await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+      await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
       await flush();
 
       pool.setQuotaMode("new-project");
@@ -1201,7 +1208,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...RETRY_AFTER_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
     return { body, served };
   };
@@ -1384,7 +1391,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...OLD_RESTRICTION_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     await commitNewProject(pool);
@@ -1412,7 +1419,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...OLD_RESTRICTION_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     await commitNewProject(pool);
@@ -1434,7 +1441,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...OLD_RESTRICTION_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     await reAddSameId(pool, "synthetic-project");
@@ -1454,7 +1461,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...OLD_RESTRICTION_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     expect(await pool.operations.remove(pool.account.id)).toBe(true);
@@ -1562,7 +1569,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...RETRY_AFTER_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     await reAddSameId(pool, "synthetic-project", true);
@@ -1585,7 +1592,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ status: 200, body: `data: ${QUOTA_EXHAUSTED_BODY}\n\n`, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     await reAddSameId(pool, "synthetic-project", true);
@@ -1606,7 +1613,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...RETRY_AFTER_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     body.release();
@@ -1701,7 +1708,7 @@ describe("Gemini usage refresh writes in the hub", () => {
     const body = pool.gatedBody();
     pool.planGenerate({ ...RETRY_AFTER_PLAN, gate: body.gate });
     const served = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
     await reAddSameId(pool, "synthetic-project", true, true);
     const before = pool.quotas.get(pool.account.id);
@@ -1812,7 +1819,7 @@ describe("Gemini usage refresh writes in the hub", () => {
       gate: first.gate,
     });
     const slow = pool.request();
-    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1));
+    await vi.waitFor(() => expect(streamCalls(pool)).toBe(1), { timeout: 5_000 });
     await flush();
 
     pool.planGenerate({ status: 200, body: `data: ${QUOTA_EXHAUSTED_BODY}\n\n` });

@@ -338,7 +338,7 @@ describe("a provider process that exits under a running turn", () => {
         if (input?.type !== "text") {
           throw new Error("expected a parent failure notification");
         }
-        expect(input.text).toContain("failed.");
+        expect(input.text).toContain("failed:");
         expect(input.text).toContain(
           "Review the thread before deciding next steps.",
         );
@@ -650,7 +650,7 @@ describe("a provider process that exits under a running turn", () => {
           if (input?.type !== "text") {
             throw new Error("expected a parent failure notification");
           }
-          expect(input.text).toContain("failed.");
+          expect(input.text).toContain("failed:");
           expect(input.text).toContain(
             "Review the thread before deciding next steps.",
           );

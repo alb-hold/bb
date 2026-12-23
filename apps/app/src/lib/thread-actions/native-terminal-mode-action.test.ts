@@ -25,8 +25,9 @@ function target(
     sectionId: null,
     parentNotifications: "auto",
     isUnread: false,
+    isHidden: false,
     status: "idle",
-    environment: { id: "env_a", path: "/workspace" },
+    environment: { id: "env_a", path: "/workspace", status: "ready", hostLifecycle: "active" },
     ...overrides,
   };
 }
@@ -57,7 +58,9 @@ function itemFor(
     thread,
     data,
     navigate,
-    experimental_panel: {} as never,
+    panel: {} as never,
+    composer: null,
+    threadRequests: {} as never,
     sdk: {} as never,
   });
   return { item, navigate };

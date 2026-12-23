@@ -1,3 +1,4 @@
+import { outputJson, printJsonResult } from "../../command-result.js";
 import { Command } from "commander";
 import { updateThreadTabsRequestSchema } from "@bb/server-contract";
 import {
@@ -17,6 +18,7 @@ import {
   truncateCell,
 } from "../../table.js";
 import { describeQueueWait } from "./actions.js";
+import { resolveSenderThreadId } from "../../context-env.js";
 import { formatQueueSendCountdown, parseSendAt } from "./send-time.js";
 import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
@@ -28,7 +30,6 @@ import {
 import {
   collectOption,
   confirmDestructiveAction,
-  outputJson,
   parseReasoningLevel,
   requireThreadIdOrSelf,
 } from "../helpers.js";
@@ -123,10 +124,6 @@ function parsePositiveInteger(
     throw new Error(`${flag} must be at most ${maximum}.`);
   }
   return value;
-}
-
-function printHumanJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
 }
 
 const MAX_QUEUE_TEXT_WIDTH = 40;
@@ -311,8 +308,7 @@ export function registerOrganizationCommands(
             THREAD_SEARCH_LIMIT_PER_GROUP_MAX,
           ),
         });
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        printJsonResult(result);
       }),
     );
 
@@ -357,8 +353,7 @@ export function registerOrganizationCommands(
           threadId: id,
           limit: parsePositiveInteger(opts.limit, "--limit"),
         });
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        printJsonResult(result);
       }),
     );
 
@@ -477,10 +472,12 @@ export function registerOrganizationCommands(
               (await sdk.threads.get({ threadId })).projectId,
             sdk,
           });
+          const senderThreadId = resolveSenderThreadId(threadId);
           const result = await sdk.threads.queuedMessages.create({
             threadId,
             input,
             ...(opts.model ? { model: opts.model } : {}),
+            ...(senderThreadId !== undefined ? { senderThreadId } : {}),
           });
           if (outputJson(opts, result)) return;
           console.log(
@@ -744,8 +741,7 @@ export function registerOrganizationCommands(
         const result = await createCliBbSdk(getUrl()).threads.tabs.get({
           threadId,
         });
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        printJsonResult(result);
       }),
     );
   tabs

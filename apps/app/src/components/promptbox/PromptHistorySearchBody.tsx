@@ -20,7 +20,9 @@ import {
   type PromptDraftState,
 } from "@bb/client-core";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
+import { isImeComposing, isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { PaletteShortcut } from "@/components/commands/PaletteShortcut";
 import { appToast } from "@/components/ui/app-toast";
@@ -231,7 +233,7 @@ export function PromptHistorySearchBody({
   };
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (isImeComposing(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       moveActive(event.key === "ArrowDown" ? 1 : -1);
@@ -242,7 +244,7 @@ export function PromptHistorySearchBody({
       moveActive(event.key === "PageDown" ? 8 : -8);
       return;
     }
-    if (event.key === "Enter" && active !== undefined) {
+    if (isNonImeKey(event, "Enter") && active !== undefined) {
       event.preventDefault();
       void choose(active);
     }
@@ -307,9 +309,10 @@ export function PromptHistorySearchBody({
           onKeyDown={handleInputKeyDown}
         />
         {search.isFetching && search.data !== undefined ? (
-          <Icon
-            name="Loading"
-            className="size-3.5 shrink-0 animate-spin text-subtle-foreground"
+          <ActivityMotion
+            motion="spin"
+            icon="Loading"
+            iconClassName="size-3.5 shrink-0 text-subtle-foreground"
             aria-hidden
           />
         ) : null}

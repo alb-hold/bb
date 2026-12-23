@@ -11,6 +11,7 @@ const FRESH_FOR_MS = 90_000;
 function confirmedRuntime(lastEvidenceAt: number): ThreadRuntimeState {
   return {
     displayStatus: "active",
+    failure: null,
     nativeActivity: {
       lastEvidenceAt,
       freshForMs: FRESH_FOR_MS,
@@ -76,7 +77,7 @@ describe("useNativeActivityUnconfirmed", () => {
         seen.push(unconfirmed);
         return unconfirmed;
       },
-      { initialProps: { runtime: { displayStatus: "idle" } } },
+      { initialProps: { runtime: { displayStatus: "idle", failure: null } } },
     );
     act(() => {
       vi.advanceTimersByTime(10 * 60_000);
@@ -135,6 +136,7 @@ describe("useNativeActivityUnconfirmed", () => {
     vi.useFakeTimers({ now: START_MS });
     const { result, unmount } = renderUnconfirmed({
       displayStatus: "active",
+      failure: null,
       nativeActivity: {
         lastEvidenceAt: null,
         freshForMs: FRESH_FOR_MS,

@@ -275,17 +275,10 @@ export const BB_MARKETPLACE_URL_ENV = defineEnvVar<string>({
   parse: parseOptionalUrlEnvValue,
 });
 
-export const BB_CONNECT_GATE_KEYS_URL_ENV = defineEnvVar<string>({
+export const BB_TELEMETRY_URL_ENV = defineEnvVar<string>({
   description:
-    "URL of the bb connect next gate public key set the server's tunnel ingress verifies gate assertions with. Point it at a local file server to test the ingress.",
-  name: "BB_CONNECT_GATE_KEYS_URL",
-  parse: parseRequiredUrlEnvValue,
-});
-
-export const BB_POSTHOG_API_KEY_ENV = defineEnvVar<string>({
-  description:
-    "PostHog project API key for anonymous usage telemetry. Telemetry is disabled when empty.",
-  name: "BB_POSTHOG_API_KEY",
+    "Endpoint that anonymous usage telemetry is batched to (bb's telemetry Worker). Telemetry is disabled when empty.",
+  name: "BB_TELEMETRY_URL",
   parse: parseStringEnvValue,
 });
 
@@ -312,7 +305,7 @@ export const BB_SKIP_ONBOARDING_ENV = defineEnvVar<boolean>({
 
 export const BB_TELEMETRY_ENV = defineEnvVar<boolean>({
   description:
-    "Anonymous usage telemetry (app starts, thread creation counts, user message counts, and plugin installs, tagged with app version, install kind, and OS and Node versions). Off by default in this build; set to true, with BB_POSTHOG_API_KEY, to opt in.",
+    "Anonymous usage telemetry (app starts, thread creation counts, user message counts, and plugin installs, tagged with app version, install kind, and OS and Node versions). Off by default in this build; set to true, with BB_TELEMETRY_URL, to opt in.",
   name: "BB_TELEMETRY",
   parse: parseBooleanEnvValue,
 });
@@ -326,7 +319,7 @@ export const BB_FF_PLACEHOLDER_ENV = defineEnvVar<boolean>({
 
 export const BB_FF_INITIATOR_TELEMETRY_ENV = defineEnvVar<boolean>({
   description:
-    "Adds a fixed initiator value (user, agent, automation, plugin or system) to anonymous thread_created and user_message_sent telemetry. On by default; set false to omit it.",
+    "Adds a fixed initiator value (user, agent, automation, plugin or system) to the anonymous daily thread and message counts (usage_counts). On by default; set false to omit it.",
   name: "BB_FF_INITIATOR_TELEMETRY",
   parse: parseBooleanEnvValue,
 });
@@ -428,13 +421,11 @@ export const DEFAULT_BB_APP_SURFACE = APP_SURFACE_WEB;
 export const DEFAULT_BB_APP_URL = "";
 export const DEFAULT_BB_SERVER_BIND_HOST: ServerBindHost = BB_LOOPBACK_HOST;
 export const DEFAULT_BB_EXTERNAL_URL = "";
-export const DEFAULT_BB_POSTHOG_API_KEY = "";
+export const DEFAULT_BB_TELEMETRY_URL = "";
 export const DEFAULT_BB_TELEMETRY = false;
 export const DEFAULT_BB_DEV_APP_HOST = "";
 export const DEFAULT_BB_MARKETPLACE_URL =
   "https://getbb.app/marketplace/v2/marketplace.json";
-export const DEFAULT_BB_CONNECT_GATE_KEYS_URL =
-  "https://getbb.app/.well-known/bb-connect-gate-keys.json";
 export const DEFAULT_BB_FF_PLACEHOLDER = defaultFeatureFlags.placeholder;
 export const DEFAULT_BB_FF_INITIATOR_TELEMETRY =
   defaultFeatureFlags.initiatorTelemetry;

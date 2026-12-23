@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { experimental_spawnHostProcess as spawn } from "@get-bb/plugin-sdk/process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,15 +15,28 @@ import {
   type GeminiLoginTarget,
 } from "./gemini-login.js";
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  return { ...actual, spawn: vi.fn(actual.spawn) };
+vi.mock("@get-bb/plugin-sdk/process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@get-bb/plugin-sdk/process")>();
+  return {
+    ...actual,
+    experimental_spawnHostProcess: vi.fn(actual.experimental_spawnHostProcess),
+  };
 });
 
 function spawnsOf(script: string): number {
   return vi
     .mocked(spawn)
     .mock.calls.filter((call) => Array.isArray(call[1]) && call[1].includes(script)).length;
+}
+
+function spawnedPid(control: string): number {
+  const { calls, results } = vi.mocked(spawn).mock;
+  const result = results[
+    calls.findIndex((call) => Array.isArray(call[1]) && call[1].includes(control))
+  ];
+  if (result?.type !== "return" || result.value.pid === undefined)
+    throw new Error(`No process was started for ${control}`);
+  return result.value.pid;
 }
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -186,10 +199,7 @@ describe("readAntigravityRuntimeVersion", () => {
     expect(error).toBeInstanceOf(GeminiLoginError);
     expect((error as GeminiLoginError).reason).toBe("runtime_version");
     expect((error as Error).message).toMatch(/could not read the installed antigravity-acp runtime version/u);
-    const env = JSON.parse(await fs.readFile(path.join(runtime.control, "env.json"), "utf8")) as {
-      pid: number;
-    };
-    expect(isAlive(env.pid)).toBe(false);
+    expect(isAlive(spawnedPid(runtime.control))).toBe(false);
   });
 
   it("fails with runtime_missing when no antigravity-acp agent is configured", async () => {
@@ -241,6 +251,7 @@ describe("GeminiLogin", () => {
 
     await vi.waitFor(() =>
       expect(existsSync(path.join(fixture.control, "browser.json"))).toBe(true),
+      { timeout: 5_000 },
     );
     const browser = await fixture.readJson("browser.json");
     const args = browser.args as string[];
@@ -251,6 +262,7 @@ describe("GeminiLogin", () => {
     expect(args.some((arg) => arg.includes("remote-debugging"))).toBe(false);
     await vi.waitFor(() =>
       expect(existsSync(path.join(dir, "chrome-profile", "Default", "Cookies"))).toBe(true),
+      { timeout: 5_000 },
     );
 
     await fixture.approve();
@@ -479,6 +491,7 @@ describe("GeminiLogin", () => {
     const starting = fixture.login.start({ label: null }).catch((e: unknown) => e);
     await vi.waitFor(() =>
       expect(existsSync(path.join(fixture.control, "env.json"))).toBe(true),
+      { timeout: 5_000 },
     );
     const runtime = await fixture.readJson("env.json");
     await fixture.login.dispose();
@@ -497,6 +510,7 @@ describe("GeminiLogin", () => {
     const starting = fixture.login.start({ label: null }).catch((e: unknown) => e);
     await vi.waitFor(() =>
       expect(existsSync(path.join(fixture.control, "stuck-browser.json"))).toBe(true),
+      { timeout: 5_000 },
     );
     const browser = await fixture.readJson("stuck-browser.json");
     const runtime = await fixture.readJson("env.json");

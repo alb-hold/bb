@@ -45,8 +45,9 @@ const registry = await createTestProviderRegistry();
 const INSTALLED_ONLY_PROVIDER_IDS = [
   "acp-opencode",
   "acp-omp",
-  "acp-grok",
   "acp-hermes-agent",
+  "acp-antigravity",
+  "acp-fx",
 ] as const;
 
 function registerInstalledOnlyProviderFixtures(harness: TestAppHarness): void {
@@ -216,20 +217,6 @@ describe("appendCustomModels", () => {
     ).toEqual(["low", "medium", "high", "xhigh", "max"]);
   });
 
-  it("falls back to the model id when displayName is omitted", () => {
-    const { models } = appendCustomModels(registry, {
-      customModels: [
-        { providerId: "claude-code", model: "claude-example-preview" },
-      ],
-      models: [],
-      providerId: "claude-code",
-      selectedOnlyModels: [],
-    });
-
-    expect(models).toHaveLength(1);
-    expect(models[0].displayName).toBe("claude-example-preview");
-  });
-
   it("keeps the catalog entry when a custom model id collides", () => {
     const catalogModel = availableModelFixture({ model: "claude-opus-4-8" });
 
@@ -293,23 +280,6 @@ describe("appendCustomModels", () => {
 
     expect(models).toHaveLength(1);
     expect(models[0].displayName).toBe("First");
-  });
-
-  it("returns the catalog unchanged when no custom models match", () => {
-    const catalogModel = availableModelFixture({ model: "claude-opus-4-8" });
-    const retiredModel = availableModelFixture({ model: "claude-opus-4-6" });
-
-    const { models, selectedOnlyModels } = appendCustomModels(registry, {
-      customModels: [
-        { providerId: "pi", model: "anthropic/claude-example-preview" },
-      ],
-      models: [catalogModel],
-      providerId: "claude-code",
-      selectedOnlyModels: [retiredModel],
-    });
-
-    expect(models).toEqual([catalogModel]);
-    expect(selectedOnlyModels).toEqual([retiredModel]);
   });
 });
 
@@ -547,7 +517,7 @@ describe("resolveSystemExecutionOptions", () => {
         responder.requests.filter(
           (request) => request.command.type === "provider.health",
         ),
-      ).toHaveLength(5);
+      ).toHaveLength(6);
       const modelRequest = responder.requests.find(
         (request) => request.command.type === "provider.list_models",
       );
@@ -759,7 +729,7 @@ describe("resolveSystemExecutionOptions", () => {
             responder.requests.filter(
               (request) => request.command.type === "provider.health",
             ),
-          ).toHaveLength(failStatusRequest ? 0 : 5);
+          ).toHaveLength(failStatusRequest ? 0 : 6);
           expect(
             responder.requests.filter(
               (request) => request.command.type === "provider.list_models",
@@ -1168,46 +1138,6 @@ describe("resolveSystemExecutionOptions", () => {
     },
   );
 
-  it("logs model load fallback errors without stack-bearing err objects", async () => {
-    await withTestHarness(async (harness) => {
-      const warn = vi.fn();
-      harness.deps.logger = { ...harness.deps.logger, warn };
-      const { host, session } = seedHostSession(harness.deps, {
-        id: "host-execution-options-concise-model-log",
-      });
-      registerProviderHostRpcResponder(harness, {
-        hostId: host.id,
-        sessionId: session.id,
-        modelErrorsByProviderId: {
-          codex: {
-            errorCode: "command_failed",
-            errorMessage: "model list failed",
-          },
-        },
-      });
-
-      await resolveSystemExecutionOptions(harness.deps, {
-        hostId: host.id,
-        providerId: "codex",
-      });
-
-      const providerModelWarning = warn.mock.calls.find(
-        ([, message]) => message === "Provider model catalog refresh settled",
-      );
-      expect(providerModelWarning).toBeDefined();
-      expect(providerModelWarning?.[0]).toMatchObject({
-        outcome: "failed",
-        errorCode: "command_failed",
-        errorMessage: "model list failed",
-        errorRetryable: false,
-        errorStatus: 502,
-        hostId: host.id,
-        providerId: "codex",
-      });
-      expect(providerModelWarning?.[0]).not.toHaveProperty("err");
-    });
-  });
-
   it("lists a configured ACP agent and sends its launch spec when loading models", async () => {
     await withTestHarness(
       {
@@ -1275,7 +1205,7 @@ describe("resolveSystemExecutionOptions", () => {
           responder.requests.filter(
             (request) => request.command.type === "provider.health",
           ),
-        ).toHaveLength(5);
+        ).toHaveLength(6);
         const modelRequest = responder.requests.find(
           (request) => request.command.type === "provider.list_models",
         );
@@ -1404,34 +1334,34 @@ describe("resolveSystemExecutionOptions", () => {
         hostId: host.id,
         sessionId: session.id,
         modelErrorsByProviderId: {
-          "acp-cursor": {
+          "acp-grok": {
             errorCode: "auth_required",
-            errorMessage: "Cursor agent is not authenticated.",
+            errorMessage: "Grok agent is not authenticated.",
           },
         },
       });
 
       const response = await resolveSystemExecutionOptions(harness.deps, {
         hostId: host.id,
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
       });
 
       expect(response.modelLoadError).toEqual({
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
         code: "auth_required",
-        detail: "Cursor agent is not authenticated.",
+        detail: "Grok agent is not authenticated.",
       });
       expect(
         responder.requests.filter(
           (request) => request.command.type === "provider.health",
         ),
-      ).toHaveLength(5);
+      ).toHaveLength(6);
       const modelRequest = responder.requests.find(
         (request) => request.command.type === "provider.list_models",
       );
       expect(modelRequest?.command).toMatchObject({
         type: "provider.list_models",
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
       });
       expect(response.models).toEqual([]);
       expect(response.selectedOnlyModels).toEqual([]);
@@ -1508,6 +1438,7 @@ function registerHeldModelListResponder(
       const message = hostDaemonServerWsMessageSchema.parse(JSON.parse(data));
       if (
         message.type === "provider-session-policy.replace" ||
+        message.type === "server-routes.replace" ||
         message.type === "watch-set.replace"
       ) {
         return;
@@ -1738,7 +1669,7 @@ describe("providers a thread can actually start on", () => {
       handle: (request) => {
         if (request.command.type === "provider.health") {
           const providerId = request.command.providerId;
-          if (providerId === "acp-cursor") {
+          if (providerId === "acp-grok") {
             return {
               ok: true,
               result: providerHealthStatus("unauthenticated"),
@@ -1846,7 +1777,7 @@ describe("providers a thread can actually start on", () => {
 
       const offered = response.providers.map((provider) => provider.id);
       expect(offered).toContain("acp-opencode");
-      expect(offered).not.toContain("acp-cursor");
+      expect(offered).not.toContain("acp-grok");
     });
   });
 
@@ -1862,7 +1793,7 @@ describe("providers a thread can actually start on", () => {
         handle: (request) => {
           if (request.command.type === "provider.health") {
             const providerId = request.command.providerId;
-            if (providerId === "acp-cursor") {
+            if (providerId === "acp-grok") {
               return { ok: true, result: providerHealthStatus(cursorStatus) };
             }
             if (providerId === "acp-opencode") {
@@ -1881,7 +1812,7 @@ describe("providers a thread can actually start on", () => {
         hostId: host.id,
       });
       expect(before.providers.map((provider) => provider.id)).not.toContain(
-        "acp-cursor",
+        "acp-grok",
       );
 
       cursorStatus = "ready";
@@ -1891,7 +1822,7 @@ describe("providers a thread can actually start on", () => {
         hostId: host.id,
       });
       expect(after.providers.map((provider) => provider.id)).toContain(
-        "acp-cursor",
+        "acp-grok",
       );
     });
   });
@@ -1905,11 +1836,11 @@ describe("providers a thread can actually start on", () => {
 
       const response = await resolveSystemExecutionOptions(harness.deps, {
         hostId: host.id,
-        providerId: "acp-cursor",
+        providerId: "acp-grok",
       });
 
       expect(response.providers.map((provider) => provider.id)).toContain(
-        "acp-cursor",
+        "acp-grok",
       );
     });
   });

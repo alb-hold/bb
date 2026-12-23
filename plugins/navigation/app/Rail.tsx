@@ -130,7 +130,9 @@ function RailItem({ item }: { item: ExperimentalSidebarNavigationItem }) {
 export function Rail() {
   const { items, isHomeActive, actions } = experimental_useSidebarNavigation();
   const isPrefixItem = (item: ExperimentalSidebarNavigationItem) =>
-    SIDEBAR_NAVIGATION_PLACEMENT[item.pluginId === null ? "builtin" : "plugin"] === "before-more";
+    SIDEBAR_NAVIGATION_PLACEMENT[
+      item.action.kind === "open-plugin-panel" ? "plugin" : "builtin"
+    ] === "before-more";
 
   const destinations = items.filter(
     (item) => item.action.kind !== "new-thread",

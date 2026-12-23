@@ -4,6 +4,7 @@ import {
   buildBridgeToolCallContent as experimental_buildBridgeToolCallContent,
   providerToolCallCancellationSchema,
   PROVIDER_TOOL_CALL_CANCELLED_METHOD,
+  readBoundedLines,
 } from "@bb/provider-bridge-protocol/bridge-kit";
 import { createConnection } from "node:net";
 import {
@@ -16,8 +17,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { createInterface } from "node:readline";
 import { z } from "zod";
+import {
+  BRIDGE_CALL_TOOL_NAME,
+  BRIDGE_SEARCH_TOOL_NAME,
+  planBridgeToolListing,
+  readProxiedToolCall,
+  searchDeferredTools,
+  type BridgeToolListing,
+} from "./deferred-tools.js";
 
 export const ACP_BRIDGE_MCP_SERVER_NAME = "bb-bridge";
 
@@ -27,6 +35,7 @@ const ENV_TOKEN = "BB_ACP_DYNAMIC_TOOL_TOKEN";
 const ENV_THREAD_ID = "BB_ACP_DYNAMIC_TOOL_THREAD_ID";
 const ENV_TOOLS_FILE = "BB_ACP_DYNAMIC_TOOLS_FILE";
 const ENV_PROGRESS_INTERVAL_MS = "BB_ACP_DYNAMIC_TOOL_PROGRESS_INTERVAL_MS";
+const ENV_DEFER_TOOLS = "BB_ACP_DYNAMIC_TOOLS_DEFERRED";
 
 export interface AcpMcpServerConfig {
   name: string;
@@ -38,6 +47,7 @@ export interface AcpMcpServerConfig {
 interface BuildAcpMcpServerConfigArgs {
   bridgeArgs: string[];
   command: string;
+  deferTools: boolean;
   dynamicTools: readonly DynamicTool[];
   host: string;
   port: number;
@@ -105,6 +115,7 @@ type JsonRpcMessage = z.infer<typeof jsonRpcMessageSchema>;
 
 interface McpServerEnvironment {
   host: string;
+  listing: BridgeToolListing;
   port: number;
   progressIntervalMs: number | undefined;
   threadId: string;
@@ -150,6 +161,7 @@ export function buildAcpMcpServerConfig(
       { name: ENV_TOKEN, value: args.token },
       { name: ENV_THREAD_ID, value: args.threadId },
       { name: ENV_TOOLS_FILE, value: writeToolsFile(args.dynamicTools) },
+      ...(args.deferTools ? [{ name: ENV_DEFER_TOOLS, value: "1" }] : []),
     ],
   };
 }
@@ -175,6 +187,7 @@ function readEnvironment(): McpServerEnvironment {
       : undefined;
   return {
     host,
+    listing: planBridgeToolListing(tools, process.env[ENV_DEFER_TOOLS] === "1"),
     port,
     progressIntervalMs,
     threadId,
@@ -314,7 +327,7 @@ async function handleRequest(
 
     case "tools/list":
       writeResult(message.id, {
-        tools: env.tools.map((tool) => ({
+        tools: env.listing.listed.map((tool) => ({
           name: tool.name,
           description: tool.description,
           inputSchema: tool.inputSchema,
@@ -326,18 +339,50 @@ async function handleRequest(
       if (pending.has(message.id)) return;
       const params = objectParams(message.params);
       const name = typeof params.name === "string" ? params.name : "";
-      const tool = env.tools.find((candidate) => candidate.name === name);
-      if (!tool) {
-        writeError(message.id, -32602, `Unknown tool: ${name}`);
+      const rawArguments = params.arguments;
+      const deferring = env.listing.deferred.length > 0;
+      if (deferring && name === BRIDGE_SEARCH_TOOL_NAME) {
+        const found = searchDeferredTools(env.listing, rawArguments ?? {});
+        writeResult(message.id, {
+          content: [{ type: "text", text: found.text }],
+          ...(found.isError ? { isError: true } : {}),
+        });
         return;
       }
-      const rawArguments = params.arguments;
-      const toolArguments =
+      let toolName = name;
+      let toolArguments: Record<string, unknown> =
         rawArguments &&
         typeof rawArguments === "object" &&
         !Array.isArray(rawArguments)
           ? (rawArguments as Record<string, unknown>)
           : {};
+      if (deferring && name === BRIDGE_CALL_TOOL_NAME) {
+        const proxied = readProxiedToolCall(rawArguments);
+        const known =
+          proxied.ok &&
+          env.tools.some((candidate) => candidate.name === proxied.name);
+        if (!known) {
+          writeResult(message.id, {
+            content: [
+              {
+                type: "text",
+                text: proxied.ok
+                  ? `No bb tool is named "${proxied.name}". Find tools with ${BRIDGE_SEARCH_TOOL_NAME}.`
+                  : proxied.error,
+              },
+            ],
+            isError: true,
+          });
+          return;
+        }
+        toolName = proxied.name;
+        toolArguments = proxied.arguments;
+      }
+      const tool = env.tools.find((candidate) => candidate.name === toolName);
+      if (!tool) {
+        writeError(message.id, -32602, `Unknown tool: ${name}`);
+        return;
+      }
       const controller = new AbortController();
       pending.set(message.id, controller);
       const progressToken = readProgressToken(message.params);
@@ -405,21 +450,28 @@ async function handleRequest(
 export function runAcpDynamicToolMcpServer(): void {
   const env = readEnvironment();
   const pending = new Map<string | number, AbortController>();
-  const rl = createInterface({ input: process.stdin, terminal: false });
-  rl.on("close", () => {
-    for (const controller of pending.values()) controller.abort();
-  });
-  rl.on("line", (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      return;
-    }
-    let message: JsonRpcMessage;
-    try {
-      message = jsonRpcMessageSchema.parse(JSON.parse(trimmed));
-    } catch {
-      return;
-    }
-    void handleRequest(env, message, pending);
+  readBoundedLines({
+    input: process.stdin,
+    onLine(line) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        return;
+      }
+      let message: JsonRpcMessage;
+      try {
+        message = jsonRpcMessageSchema.parse(JSON.parse(trimmed));
+      } catch {
+        return;
+      }
+      void handleRequest(env, message, pending);
+    },
+    onOverflow(bytes) {
+      process.stderr.write(
+        `bb-bridge MCP: dropped a ${bytes}-byte stdin line\n`,
+      );
+    },
+    onClose() {
+      for (const controller of pending.values()) controller.abort();
+    },
   });
 }

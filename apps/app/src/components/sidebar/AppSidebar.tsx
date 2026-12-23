@@ -1,3 +1,4 @@
+import { BUG_REPORT_NEW_ISSUE_URL } from "@/lib/bug-report-url";
 import {
   useCallback,
   useEffect,
@@ -9,11 +10,11 @@ import { flushSync } from "react-dom";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { THREAD_JUMP_APP_COMMAND_IDS } from "@bb/domain";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { OverflowFade } from "@bb/shared-ui/overflow-fade";
 import {
   Sidebar,
   SidebarCollapsibleBody,
-  SidebarContent,
   SidebarFooter,
   SidebarMenu,
   useCloseMobileSidebar,
@@ -21,7 +22,7 @@ import {
   useIsSidebarFramed,
 } from "@/components/ui/sidebar.js";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import { PluginThreadList } from "./PluginThreadList";
+import { SidebarThreadListContent } from "./PluginThreadList";
 import { useThreadListReplacement } from "./threadListProvider";
 import {
   PluginSidebarFooterDisclosure,
@@ -29,10 +30,10 @@ import {
   usePluginSidebarFooterDisclosure,
 } from "@/components/plugin/PluginSidebarFooterItems";
 import { SidebarPluginAttentionGlyph } from "./SidebarPluginAttentionGlyph";
-import { defineSplit } from "@/lib/define-split";
+import { LazySidebarUpdatesBadge } from "./LazySidebarUpdatesBadge";
 import { SidebarResizeHandle, SidebarTopReserveRow } from "./SidebarChrome";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@bb/shared-ui/sidebar-row-classes";
-import { getRootComposeRoutePath, getThreadRoutePath } from "@/lib/route-paths";
+import { useOpenNewThread } from "@/hooks/useOpenNewThread";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 import {
   EMPTY_SIDEBAR_THREAD_SHORTCUT_KEYS,
@@ -49,7 +50,9 @@ import {
   useIsAppCommandModifierHeld,
   useIndexedAppCommandHandlers,
 } from "@/components/commands/AppCommandProvider";
-import { useRouteState } from "@/hooks/useRouteState";
+import { useRouteNavigate } from "@/components/ui/app-route-anchor";
+import { getThreadRouteThreadId } from "@/lib/route-paths";
+import { lookupCachedThread } from "@/lib/cached-thread";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
 import { SidebarOpenBesideCommandHandler } from "./SidebarOpenBesideCommandHandler";
 import { SIDEBAR_FOOTER_MORE_ID } from "./sidebarFooterPreferences";
@@ -73,8 +76,8 @@ import {
 } from "./sidebarNavigationProvider";
 
 import { NAV_RAIL_WIDTH_CLASS } from "./navRailWidth";
-
-const BUG_REPORT_NEW_ISSUE_URL = "https://github.com/get-bb/bb/issues/new";
+import { openThread } from "@/lib/split-layout/openThread";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
 interface ThreadShortcuts {
   targets: readonly SidebarThreadShortcutTarget[];
@@ -96,14 +99,6 @@ interface AppSidebarProps {
   alternateBody: ReactNode;
 }
 
-const SidebarUpdatesBadge = defineSplit<{ onNavigate?: () => void }>({
-  id: "sidebar-updates-badge",
-  load: () =>
-    import("./SidebarUpdatesBadge").then((module) => module.SidebarUpdatesBadge),
-  loading: () => null,
-  tier: "preload",
-});
-
 export function AppSidebar({
   onResizeMouseDown,
   isResizing,
@@ -117,8 +112,10 @@ export function AppSidebar({
   const [desktopInfo] = useState(getBbDesktopInfo);
   const isFramed = useIsSidebarFramed();
   const threadListReplacement = useThreadListReplacement();
-  const { threadId: activeThreadId } = useRouteState();
   const navigate = useNavigate();
+  const navigateRoute = useRouteNavigate();
+  const queryClient = useQueryClient();
+  const openNewThread = useOpenNewThread();
   const closeOnMobile = useCloseMobileSidebar();
   const { isCompactViewport, open, openMobile } = useSidebar();
   const isThreadListVisible =
@@ -141,10 +138,8 @@ export function AppSidebar({
 
   const handleNewChat = useCallback(() => {
     closeOnMobile();
-    void navigate(getRootComposeRoutePath(), {
-      state: { focusPrompt: true },
-    });
-  }, [closeOnMobile, navigate]);
+    openNewThread({ focusPrompt: true });
+  }, [closeOnMobile, openNewThread]);
 
   const showThreadShortcuts = useCallback(() => {
     const targets = getSidebarThreadShortcutTargets(sidebarRef.current);
@@ -166,23 +161,39 @@ export function AppSidebar({
     setThreadShortcuts(EMPTY_THREAD_SHORTCUTS);
   }
 
+  const openSidebarThread = useCallback(
+    (target: SidebarThreadShortcutTarget): boolean => {
+      const projectId =
+        target.projectId ??
+        lookupCachedThread(queryClient, target.threadId)?.projectId;
+      if (projectId === undefined) return false;
+      closeOnMobile();
+      openThread({
+        navigate: navigateRoute,
+        projectId,
+        threadId: target.threadId,
+      });
+      return true;
+    },
+    [closeOnMobile, navigateRoute, queryClient],
+  );
+
   const shortcutTargets = threadShortcuts.targets;
   const activateThreadShortcut = useCallback(
     (index: number): boolean => {
       const target =
         shortcutTargets[index] ??
         getSidebarThreadShortcutTargets(sidebarRef.current)[index];
-      if (!target?.element) return false;
-      target.element.click();
-      return true;
+      return target !== undefined && openSidebarThread(target);
     },
-    [shortcutTargets],
+    [openSidebarThread, shortcutTargets],
   );
 
   const activateAdjacentThread = useCallback(
     (offset: -1 | 1): boolean => {
       const targets = getSidebarThreadNavigationTargets(sidebarRef.current);
       if (targets.length === 0) return false;
+      const activeThreadId = getThreadRouteThreadId(window.location.pathname);
       const activeIndex = targets.findIndex(
         (target) => target.threadId === activeThreadId,
       );
@@ -193,22 +204,9 @@ export function AppSidebar({
             : targets.length - 1
           : (activeIndex + offset + targets.length) % targets.length;
       const target = targets[nextIndex];
-      if (!target) return false;
-      if (target.element) {
-        target.element.click();
-        return true;
-      }
-      if (!target.projectId) return false;
-      closeOnMobile();
-      void navigate(
-        getThreadRoutePath({
-          projectId: target.projectId,
-          threadId: target.threadId,
-        }),
-      );
-      return true;
+      return target !== undefined && openSidebarThread(target);
     },
-    [activeThreadId, closeOnMobile, navigate],
+    [openSidebarThread],
   );
 
   const [customizeVisibility, setCustomizeVisibility] = useState({
@@ -323,10 +321,10 @@ export function AppSidebar({
               : []),
             {
               id: "mobile",
-              href: "/settings/mobile",
+              href: getSettingsTargetPath({ section: "mobile" }),
               onActivate: () => {
                 closeOnMobile();
-                void navigate("/settings/mobile");
+                void navigate(getSettingsTargetPath({ section: "mobile" }));
               },
             },
             {
@@ -342,7 +340,7 @@ export function AppSidebar({
           className={SIDEBAR_FOOTER_ACTION_CLASS}
           onNavigate={closeOnMobile}
         />
-        <SidebarUpdatesBadge onNavigate={closeOnMobile} />
+        <LazySidebarUpdatesBadge onNavigate={closeOnMobile} />
       </SidebarMenu>
     </SidebarFooter>
   );
@@ -359,14 +357,12 @@ export function AppSidebar({
         }
       />
       {placement === "list" ? navigationRegion("shrink-0") : null}
-      <SidebarContent className="overflow-x-clip">
-        <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
-          <PluginThreadList
-            replacement={threadListReplacement}
-            onNavigate={closeOnMobile}
-          />
-        </ThreadActionSurfaceVisibility>
-      </SidebarContent>
+      <ThreadActionSurfaceVisibility visible={isThreadListVisible}>
+        <SidebarThreadListContent
+          replacement={threadListReplacement}
+          onNavigate={closeOnMobile}
+        />
+      </ThreadActionSurfaceVisibility>
       <div
         className={cn(
           "relative flex max-h-[calc(100%_-_var(--bb-app-chrome-row-height))] min-h-0 shrink-0 flex-col gap-2",
@@ -425,7 +421,7 @@ export function AppSidebar({
             <SidebarCollapsibleBody
               data-testid="nav-rail-sidebar-body"
               className={cn(
-                "col-start-2 row-start-1",
+                "col-start-2 row-start-1 overflow-x-clip",
                 (isBodyHidden || placement === "list") && "row-span-2",
                 isFramed &&
                   !isBodyHidden &&

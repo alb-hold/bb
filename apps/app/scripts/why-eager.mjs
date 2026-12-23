@@ -66,6 +66,7 @@ const dumpGraph = {
 
 await build({
   ...sharedViteConfig,
+  configFile: false,
   root: appDir,
   logLevel: "error",
   plugins: [...sharedViteConfig.plugins, dumpGraph],

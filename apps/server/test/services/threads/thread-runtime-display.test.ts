@@ -37,6 +37,7 @@ import {
   updateThread,
   type DbConnection,
   type ThreadWithPendingInteractionState,
+  getOwnerUserId,
 } from "@bb/db";
 import { createMigratedConnection } from "@bb/db/testing";
 import {
@@ -54,10 +55,13 @@ import type {
   Thread,
   ThreadRuntimeState,
 } from "@bb/domain";
+import { moveThreadStatus } from "../../helpers/thread-status.js";
 import { HOST_RECONNECT_GRACE_MS } from "../../../src/constants.js";
 import {
   listPromptBannerActivityCandidateRows,
   resolveThreadRuntimeState,
+  buildThreadStatusChangeMetadata,
+  buildThreadStatusChangeMetadataByThreadId,
   toPluginThreadDtoFromThread,
   toThreadResponseFromThread,
   toThreadListEntryResponses,
@@ -76,19 +80,36 @@ interface SetupResult {
   hub: NotificationHub;
 }
 
+const nativeActivityLookupCounters = new WeakMap<
+  DbConnection,
+  { count: number }
+>();
+
 function countNativeActivityLookupStatements(
   db: DbConnection,
   work: () => void,
 ): number {
-  const prepare = vi.spyOn(db.$client, "prepare");
-  try {
-    work();
-    return prepare.mock.calls.filter(([query]) =>
-      String(query).includes("last_evidence_at AS lastEvidenceAt"),
-    ).length;
-  } finally {
-    prepare.mockRestore();
+  let counter = nativeActivityLookupCounters.get(db);
+  if (counter === undefined) {
+    counter = { count: 0 };
+    nativeActivityLookupCounters.set(db, counter);
+    const originalPrepare = db.$client.prepare.bind(db.$client);
+    const activeCounter = counter;
+    vi.spyOn(db.$client, "prepare").mockImplementation((source) => {
+      const statement = originalPrepare(source);
+      if (source.includes("last_evidence_at AS lastEvidenceAt")) {
+        const originalAll = statement.all.bind(statement);
+        vi.spyOn(statement, "all").mockImplementation((...allArgs) => {
+          activeCounter.count += 1;
+          return originalAll(...allArgs);
+        });
+      }
+      return statement;
+    });
   }
+  const before = counter.count;
+  work();
+  return counter.count - before;
 }
 
 interface OpenTestSessionArgs {
@@ -257,6 +278,7 @@ function createThreadWithEnvironment(args: CreateThreadWithEnvironmentArgs) {
           },
   });
   const thread = createThread(args.db, noopNotifier, {
+    createdByUserId: getOwnerUserId(args.db),
     projectId: project.id,
     environmentId: environment.id,
     providerId: args.providerId ?? "codex",
@@ -313,14 +335,18 @@ function createThreadListEntry(
 ): ThreadWithPendingInteractionState {
   return {
     ...args.thread,
-    statusChangedAt: 0,
+    createdByUserId: "usr_owner",
     ...splitParentNotificationsChoice(args.thread.parentNotifications),
     modelOverride: null,
     reasoningLevelOverride: null,
     storageDeletedAt: null,
     storageDeleteSeq: null,
+    failureKind: null,
+    statusChangedAt: args.thread.updatedAt,
     environmentBranchName: null,
     environmentPath: null,
+    environmentStatus: null,
+    environmentHostLifecycle: null,
     environmentProviderId: null,
     environmentIsWorktree: null,
     environmentHostId: args.environmentHostId,
@@ -444,6 +470,7 @@ describe("thread runtime display", () => {
       },
     ]);
     createQueuedThreadMessage(db, noopNotifier, {
+      senderUserId: null,
       threadId: visible.thread.id,
       content: [{ type: "text", text: "queued", mentions: [] }],
       model: "gpt-5",
@@ -699,6 +726,62 @@ describe("thread runtime display", () => {
     expect(withRegistry.canEditMessages).toBe(true);
   });
 
+  it("preserves child completion activity in list and realtime payloads after reading and renaming", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const { db, hostId, hub } = setup();
+      const { thread: parent } = createThreadWithEnvironment({
+        db,
+        hostId,
+        status: "idle",
+      });
+      const child = createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
+        projectId: parent.projectId,
+        environmentId: parent.environmentId,
+        parentThreadId: parent.id,
+        providerId: parent.providerId,
+        status: "active",
+      });
+      const deps = { db, hub, providerRegistry };
+      vi.setSystemTime(2_000);
+      expect(
+        moveThreadStatus(deps, { threadId: child.id, move: "run.succeeded" })
+          .applied,
+      ).toBe(true);
+      vi.setSystemTime(3_000);
+      const renamed = updateThread(db, noopNotifier, child.id, {
+        title: "Renamed",
+        lastReadAt: 3_000,
+      });
+      if (renamed === null) throw new Error("thread missing after rename");
+      const expected = {
+        statusChangedAt: 2_000,
+        latestAttentionAt: 1_000,
+        updatedAt: 3_000,
+      };
+      const entries = toThreadListEntryResponsesForTest(deps, {
+        threads: listThreadsWithPendingInteractionState(db, {
+          projectId: parent.projectId,
+        }),
+      });
+      expect(entries.find((entry) => entry.id === child.id)).toMatchObject(
+        expected,
+      );
+      expect(
+        buildThreadStatusChangeMetadata(deps, renamed).statusChange,
+      ).toMatchObject(expected);
+      expect(
+        buildThreadStatusChangeMetadataByThreadId(deps, {
+          environmentHostId: hostId,
+          threads: [renamed],
+        }).get(child.id)?.statusChange,
+      ).toMatchObject(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("keeps active threads active while the host daemon websocket is registered", () => {
     const { db, hostId, hub } = setup();
     const now = 1_000;
@@ -712,10 +795,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "active",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -731,10 +815,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "waiting-for-host",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -751,10 +836,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "active",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -772,10 +858,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "active",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -793,10 +880,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "waiting-for-host",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -813,27 +901,11 @@ describe("thread runtime display", () => {
     expect(
       resolveThreadRuntimeState(
         { db, hub },
-        { environmentHostId: hostId, now, status: "active" },
+        { environmentHostId: hostId, failure: null, now, status: "active" },
       ),
     ).toEqual({
       displayStatus: "waiting-for-host",
-    } satisfies ThreadRuntimeState);
-  });
-
-  it("uses the thread status directly for non-active statuses", () => {
-    const { db, hostId, hub } = setup();
-
-    expect(
-      resolveThreadRuntimeState(
-        { db, hub },
-        {
-          environmentHostId: hostId,
-          now: 1_000,
-          status: "idle",
-        },
-      ),
-    ).toEqual({
-      displayStatus: "idle",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -845,12 +917,14 @@ describe("thread runtime display", () => {
         { db, hub },
         {
           environmentHostId: null,
+          failure: null,
           now: 1_000,
           status: "active",
         },
       ),
     ).toEqual({
       displayStatus: "active",
+      failure: null,
     } satisfies ThreadRuntimeState);
   });
 
@@ -880,11 +954,11 @@ describe("thread runtime display", () => {
     expect(providerIdByThreadId.get(provided.thread.id)).toBe("git-worktree");
     expect(providerIdByThreadId.get(checkout.thread.id)).toBeNull();
   });
-
   it("reports the selected machine before a new thread has an environment", () => {
     const { db, hostId, hub } = setup();
     const { project } = createThreadWithEnvironment({ db, hostId });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       environmentId: null,
       providerId: "codex",
@@ -958,12 +1032,15 @@ describe("thread runtime display", () => {
     expect(entries.map((entry) => entry.runtime)).toEqual([
       {
         displayStatus: "active",
+        failure: null,
       },
       {
         displayStatus: "active",
+        failure: null,
       },
       {
         displayStatus: "active",
+        failure: null,
       },
     ] satisfies ThreadRuntimeState[]);
   });
@@ -993,6 +1070,7 @@ describe("thread runtime display", () => {
     ]) {
       for (let index = 0; index < count; index += 1) {
         createQueuedThreadMessage(db, noopNotifier, {
+          senderUserId: null,
           threadId: thread.id,
           content: [{ type: "text", text: `queued ${index}`, mentions: [] }],
           model: "gpt-5",

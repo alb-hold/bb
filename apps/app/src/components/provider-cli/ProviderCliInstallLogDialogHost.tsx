@@ -1,6 +1,11 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { ProviderCliInstallLogDialogProps } from "@/components/dialogs/ProviderCliInstallLogDialog";
 import { defineSplit } from "@/lib/define-split";
+import {
+  closeProviderCliInstallLog as closeProviderCliInstallLogChannel,
+  getProviderCliInstallLogState,
+  subscribeProviderCliInstallLog,
+} from "./provider-cli-install-log";
 import {
   closeProviderCliInstallLog,
   getProviderCliInstallSnapshot,
@@ -25,11 +30,19 @@ export function ProviderCliInstallLogDialogHost() {
     subscribeProviderCliInstalls,
     getProviderCliInstallSnapshot,
   );
+  const logState = useSyncExternalStore(
+    subscribeProviderCliInstallLog,
+    getProviderCliInstallLogState,
+  );
+  const handleClose = useCallback(() => {
+    closeProviderCliInstallLogChannel();
+    closeProviderCliInstallLog();
+  }, []);
 
   return (
     <ProviderCliInstallLogDialogSplit
-      state={snapshot.logDialogState}
-      onClose={closeProviderCliInstallLog}
+      state={logState ?? snapshot.logDialogState}
+      onClose={handleClose}
     />
   );
 }

@@ -17,7 +17,7 @@ import { Textarea } from "@bb/shared-ui/textarea";
 import {
   SettingsSection,
   SettingsWithControl,
-} from "@/components/ui/settings-section";
+} from "@bb/shared-ui/settings-section";
 import {
   useEditWritingVocabulary,
   useUpdateWritingAssistanceSettings,

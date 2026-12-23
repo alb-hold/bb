@@ -12,7 +12,8 @@ import { sdk } from "@/lib/sdk";
 import { ThreadTimelineRows } from "./ThreadTimelineRows";
 import { LazyTerminalOutputBlock } from "./LazyTerminalOutputBlock";
 
-vi.mock("@/lib/sdk", () => ({
+vi.mock("@/lib/sdk", async () => ({
+  BbHttpError: (await import("@bb/sdk/browser")).BbHttpError,
   sdk: { threads: { timelineTurnSummaryDetails: vi.fn() } },
 }));
 

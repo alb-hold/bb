@@ -23,7 +23,7 @@ export type TerminalDataSocketOutputMessage = Extract<
 
 export type TerminalDataSocketInboundMessage = Extract<
   HostDaemonServerWsMessage,
-  { type: "terminal.input" | "terminal.ack" | "terminal.flow-control" }
+  { type: "terminal.input" | "terminal.ack" | "terminal.stream" }
 >;
 
 export interface TerminalDataSocketOptions {
@@ -45,7 +45,7 @@ function isInboundMessage(
   return (
     message.type === "terminal.input" ||
     message.type === "terminal.ack" ||
-    message.type === "terminal.flow-control"
+    message.type === "terminal.stream"
   );
 }
 

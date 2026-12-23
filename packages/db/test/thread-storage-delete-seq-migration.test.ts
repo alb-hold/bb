@@ -3,6 +3,7 @@ import { PERSONAL_PROJECT_ID } from "@bb/domain";
 import {
   createConnection,
   createThread,
+  getOwnerUserId,
   listPendingThreadStorageDeletions,
   markThreadDeleted,
   markThreadStorageDeleted,
@@ -20,6 +21,7 @@ const STORAGE_DELETE_SEQ_MIGRATION_TIMESTAMP = 1794762191729;
 
 function seedThreadId(db: DbConnection): string {
   return createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: PERSONAL_PROJECT_ID,
     providerId: "test-provider",
     status: "idle",

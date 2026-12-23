@@ -36,7 +36,7 @@ const CLI_PATTERNS: Record<string, RegExp> = {
   codex: /codex.*app-server/,
   "claude-code": /claude/,
   pi: /\bpi\b|pi-coding-agent/,
-  "acp-cursor": /cursor-agent|\bagent\b.*acp|index\.js.*acp/,
+  "acp-grok": /\bgrok\b.*agent.*stdio|agent-host/,
   "acp-opencode": /opencode/,
 };
 
@@ -154,6 +154,7 @@ function contributed(value: string): AgentRuntimeContributedEnvEntry[] {
       value,
       reason: "Conformance settings probe",
       source: { core: "machine-environment" },
+      recordValue: false,
     },
   ];
 }
@@ -213,6 +214,7 @@ async function pickModels(
 ): Promise<{ first: AvailableModel; second: AvailableModel }> {
   const { models } = await ctx.runtime.listModels({
     providerId: ctx.providerId,
+    contributedEnv: [],
   });
   const preferred = process.env.BB_SCENARIO_RECORD_MODELS?.split(",");
   const byModel = (id: string) => models.find((model) => model.model === id);
@@ -236,7 +238,8 @@ function supportedLevel(
   const levels = model.supportedReasoningEfforts.map(
     (effort) => effort.reasoningEffort,
   );
-  return (levels.includes(wanted) ? wanted : levels[0]) as ReasoningLevel;
+  if (levels.length === 0 || levels.includes(wanted)) return wanted;
+  return levels[0] as ReasoningLevel;
 }
 
 async function startThread(ctx: Ctx, settings: Settings): Promise<string> {
@@ -262,6 +265,8 @@ async function runTurn(
 ): Promise<void> {
   note(ctx, `turn/start ${JSON.stringify(settings)}: ${text}`);
   await ctx.runtime.runTurn({
+    additionalDirectories: [],
+    additionalWorkspaceWriteRoots: [],
     threadId,
     clientRequestId: nextClientRequestId(),
     input: [promptTextInput({ text })],
@@ -285,6 +290,9 @@ async function steer(
   const clientRequestId = nextClientRequestId();
   note(ctx, `turn/steer ${JSON.stringify(settings)}: ${text}`);
   const result = await ctx.runtime.steerTurn({
+    interrupt: true,
+    additionalDirectories: [],
+    additionalWorkspaceWriteRoots: [],
     threadId,
     expectedTurnId,
     clientRequestId,
@@ -297,6 +305,9 @@ async function steer(
     if (result.activeTurnId !== null) {
       note(ctx, `re-steering into ${result.activeTurnId}`);
       const second = await ctx.runtime.steerTurn({
+        interrupt: true,
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         threadId,
         expectedTurnId: result.activeTurnId,
         clientRequestId,
@@ -308,6 +319,8 @@ async function steer(
       return;
     }
     await ctx.runtime.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       threadId,
       clientRequestId,
       input: [promptTextInput({ text })],

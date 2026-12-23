@@ -104,6 +104,12 @@ const opaqueLoaderAllowlist: { file: string; count: number; reason: string }[] =
         "loads a built plugin or provider artifact by path at run time; the artifact is bundled from scanned sources",
     },
     {
+      file: "packages/provider-bridge-protocol/src/contract-tests/record-provider-cli-env.mjs",
+      count: 1,
+      reason:
+        "contract-test CLI wrapper that logs argv and env before importing the target test script; never runs in the daemon or the server",
+    },
+    {
       file: "packages/provider-parity/src/leg.ts",
       count: 1,
       reason: "parity harness loading a module from a recorded checkout",

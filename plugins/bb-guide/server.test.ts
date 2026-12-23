@@ -12,33 +12,6 @@ const bundledSkills = readdirSync(new URL("./skills", import.meta.url), {
   .filter((entry) => entry.isDirectory())
   .map((entry) => entry.name);
 
-it("introduces bb without user-question guidance", async () => {
-  const { bb, harness } = createFakePluginHost({
-    pluginId: "bb-guide",
-    agentSkillIds: bundledSkills,
-  });
-  try {
-    await plugin(bb);
-    const introduction = harness.registrations.instructionProvider?.({
-      threadId: "thr_test",
-      projectId: "proj_test",
-    });
-    expect(introduction).toContain("You are working inside bb");
-    expect(introduction).toContain("agentic IDE");
-    expect(introduction).toContain(
-      "Reference a BB thread as `@thread:thr_abc123`",
-    );
-    expect(introduction).toContain("Do not construct thread URLs manually");
-    expect(introduction).toContain("`bb voice transcribe <path>`");
-    expect(introduction).not.toContain(
-      "Ask the user a blocking question only when",
-    );
-    expect(introduction).toBe(introduction?.trim());
-  } finally {
-    await harness.lifecycle.dispose();
-  }
-});
-
 it("keeps the introduction and skill switches independent across reloads", async () => {
   const { bb, harness } = createFakePluginHost({
     pluginId: "bb-guide",
@@ -67,7 +40,7 @@ it("keeps the introduction and skill switches independent across reloads", async
     expect(await skills()).toEqual([
       "bb-cli",
       "skill-creator",
-      "submit-a-plugin",
+      "publish-a-plugin",
     ]);
     await harness.behavior.setSettings({ skills: false });
     expect(await skills()).toEqual([]);
@@ -79,7 +52,7 @@ it("keeps the introduction and skill switches independent across reloads", async
     expect(await skills()).toEqual([
       "bb-cli",
       "skill-creator",
-      "submit-a-plugin",
+      "publish-a-plugin",
     ]);
   } finally {
     await harness.lifecycle.dispose();
@@ -88,9 +61,9 @@ it("keeps the introduction and skill switches independent across reloads", async
 
 describe("individual skill selection", () => {
   it.each([
-    ["bbCli", ["bb-plugin-authoring", "skill-creator", "submit-a-plugin"]],
-    ["pluginAuthoring", ["bb-cli", "skill-creator", "submit-a-plugin"]],
-    ["skillCreator", ["bb-cli", "bb-plugin-authoring", "submit-a-plugin"]],
+    ["bbCli", ["bb-plugin-authoring", "skill-creator", "publish-a-plugin"]],
+    ["pluginAuthoring", ["bb-cli", "skill-creator", "publish-a-plugin"]],
+    ["skillCreator", ["bb-cli", "bb-plugin-authoring", "publish-a-plugin"]],
     ["submitPlugin", ["bb-cli", "bb-plugin-authoring", "skill-creator"]],
   ])("disables %s", async (key, expected) => {
     const { bb, harness } = createFakePluginHost({

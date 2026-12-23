@@ -77,6 +77,7 @@ async function sendToDestroyedEnvironment(
   fixture: DestroyedEnvironmentFixture,
 ) {
   return acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     thread: fixture.thread,
     payload: {
       input: textInput("resume after retirement"),

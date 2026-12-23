@@ -40,20 +40,47 @@ export function openPaneContentInSplit({
     void navigate(route);
     return "navigated";
   }
-  const existing = findReusablePaneByContent(layout.root, content);
-  if (existing !== null) {
-    const next = setFocus(layout, existing.paneId);
-    if (next !== layout) store.set(splitLayoutAtom, next);
-    void navigate(route, { replace: true });
-    return "focused-existing";
-  }
-  if (isAtPaneLimit(layout)) {
+  const placed = placePaneContentInSplit(layout, content, side);
+  if (placed.result === "at-pane-limit") {
     return "at-pane-limit";
   }
-  const next = splitPane(layout, layout.focusedPaneId, side, content);
-  if (next !== layout) store.set(splitLayoutAtom, next);
-  void navigate(route);
-  return "opened";
+  if (placed.layout !== layout) store.set(splitLayoutAtom, placed.layout);
+  void navigate(route, placed.alreadyOpen ? { replace: true } : undefined);
+  return placed.result;
+}
+
+export function placePaneContentInSplit(
+  layout: SplitLayout,
+  content: PaneContent,
+  side: SplitSide = "right",
+): {
+  layout: SplitLayout;
+  alreadyOpen: boolean;
+  result: Exclude<SplitOpenResult, "navigated">;
+} {
+  const existing = findReusablePaneByContent(layout.root, content);
+  if (existing !== null) {
+    return {
+      layout:
+        layout.focusedPaneId === existing.paneId
+          ? layout
+          : setFocus(layout, existing.paneId),
+      alreadyOpen: true,
+      result: "focused-existing",
+    };
+  }
+  if (isAtPaneLimit(layout)) {
+    return {
+      layout,
+      alreadyOpen: false,
+      result: "at-pane-limit",
+    };
+  }
+  return {
+    layout: splitPane(layout, layout.focusedPaneId, side, content),
+    alreadyOpen: false,
+    result: "opened",
+  };
 }
 
 export function holdsPluginDetailPane(

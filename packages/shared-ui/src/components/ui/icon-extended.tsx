@@ -42,6 +42,7 @@ import FileEmpty02Icon from "@hugeicons/core-free-icons/FileEmpty02Icon";
 import FileQuestionMarkIcon from "@hugeicons/core-free-icons/FileQuestionMarkIcon";
 import Folder02Icon from "@hugeicons/core-free-icons/Folder02Icon";
 import FolderEditIcon from "@hugeicons/core-free-icons/FolderEditIcon";
+import FolderSearchIcon from "@hugeicons/core-free-icons/FolderSearchIcon";
 import GitForkIcon from "@hugeicons/core-free-icons/GitForkIcon";
 import GitMergeIcon from "@hugeicons/core-free-icons/GitMergeIcon";
 import GitPullRequestClosedIcon from "@hugeicons/core-free-icons/GitPullRequestClosedIcon";
@@ -256,6 +257,7 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   FileText: File01Icon,
   FolderOpen: Folder02Icon,
   FolderEdit: FolderEditIcon,
+  FolderSearch: FolderSearchIcon,
   Fork: GitForkIcon,
   GitMerge: GitMergeIcon,
   GitPullRequest: GitPullRequestIcon,

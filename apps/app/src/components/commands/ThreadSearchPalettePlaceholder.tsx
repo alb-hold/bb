@@ -5,6 +5,7 @@ import { cn } from "@bb/shared-ui/lib/utils";
 import { TooltipProvider } from "@bb/shared-ui/tooltip";
 import { PaletteModeChip } from "./PaletteModeChip";
 import { PALETTE_INPUT_CLASS, PaletteInputBand } from "./PaletteInputBand";
+import { isImeComposing, isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 export const THREAD_SEARCH_INPUT = {
   label: "Search threads",
@@ -56,8 +57,8 @@ export function ThreadSearchPalettePlaceholder({
           className={cn(PALETTE_INPUT_CLASS, isCompact && "text-base")}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") {
+            if (isImeComposing(event)) return;
+            if (isNonImeKey(event, "Escape")) {
               event.preventDefault();
               event.stopPropagation();
               onClose();

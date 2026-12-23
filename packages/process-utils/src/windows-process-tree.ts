@@ -72,7 +72,7 @@ export function terminateWindowsProcessTrees(
           "taskkill.exe",
         ),
         [...pids.flatMap((pid) => ["/pid", String(pid)]), "/T", "/F"],
-        { windowsHide: true },
+        {},
         (error) => finish(error === null),
       );
       timer = setTimeout(() => {
@@ -97,7 +97,7 @@ function waitForRootExit(child: ProcessGroupChildHandle): Promise<void> {
     const timer = setTimeout(() => {
       child.off("exit", onExit);
       reject(new Error(`Process did not exit after termination: ${child.pid}`));
-    }, 1_000);
+    }, 5_000);
     child.once("exit", onExit);
   });
 }

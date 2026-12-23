@@ -14,9 +14,9 @@ import {
 } from "@bb/domain";
 import type { RealtimeSubscriptionTarget } from "@bb/server-contract";
 import {
+  createResumeRealtimeQueryRefetch,
   invalidateRealtimeQueriesAfterServerReconnect,
   invalidateRealtimeQueriesFetchedBeforeInitialConnect,
-  refetchActiveRealtimeQueriesOnResume,
   refetchErroredRealtimeQueriesOnInitialConnect,
 } from "./cache-owners/system-cache-effects";
 import { createBufferedEnvironmentInvalidator } from "./buffered-environment-invalidator";
@@ -60,13 +60,16 @@ type RealtimeConnectedEvent =
   | { reconnected: false }
   | { reconnected: true; disconnectedAt: number };
 
+interface RealtimeResumedEvent {
+  releasedTargets: readonly RealtimeSubscriptionTarget[];
+  wakeEpisode: number;
+}
+
 interface RealtimeCacheEffects {
   dispose: () => void;
   handleChanged: (message: ChangedMessage) => void;
   handleConnected: (event: RealtimeConnectedEvent) => void;
-  handleResumed: (
-    releasedTargets: readonly RealtimeSubscriptionTarget[],
-  ) => void;
+  handleResumed: (event: RealtimeResumedEvent) => void;
 }
 
 export interface RealtimeCacheEffectsVisibility {
@@ -79,6 +82,8 @@ interface RealtimeCacheEffectsOptions {
   refreshSidebarWhileHidden?: boolean;
   visibility?: RealtimeCacheEffectsVisibility;
 }
+
+type TagsByScope = Map<string, Set<string> | null>;
 
 interface DeferredNonThreadChanges {
   environmentKindsById: Map<string, Set<EnvironmentChangeKind>>;
@@ -377,6 +382,20 @@ function mergeInto<K, V>(
   addAll(entry, values);
 }
 
+function mergeTags(
+  target: TagsByScope,
+  scope: string,
+  tags: Iterable<string> | null,
+): void {
+  const previous = target.get(scope);
+  target.set(
+    scope,
+    previous === null || tags === null
+      ? null
+      : new Set([...(previous ?? []), ...tags]),
+  );
+}
+
 function hasDeferredNonThreadChanges(
   deferred: DeferredNonThreadChanges,
 ): boolean {
@@ -494,20 +513,37 @@ export function createRealtimeCacheEffects({
     applySystemChanges(changeKinds);
   };
 
-  const deferredTags = new Map<string, Set<string> | null>();
+  const deferredTags: TagsByScope = new Map();
+  const wakeTags: TagsByScope = new Map();
+  let wakeTagsQueued = false;
   const applyTags = (scope: string, tags: readonly string[] | null): void => {
     if (visibility.isDocumentVisible()) {
       void invalidateTags(queryClient, scope, tags);
       return;
     }
-    const previous = deferredTags.get(scope);
-    deferredTags.set(
-      scope,
-      previous === null || tags === null
-        ? null
-        : new Set([...(previous ?? []), ...tags]),
-    );
+    mergeTags(deferredTags, scope, tags);
   };
+  const catchUpTags = (scope: string, tags: Iterable<string> | null): void => {
+    mergeTags(wakeTags, scope, tags);
+    if (wakeTagsQueued) {
+      return;
+    }
+    wakeTagsQueued = true;
+    queueMicrotask(() => {
+      wakeTagsQueued = false;
+      for (const [wakeScope, scopeTags] of wakeTags) {
+        void invalidateTags(
+          queryClient,
+          wakeScope,
+          scopeTags === null ? null : [...scopeTags],
+        );
+      }
+      wakeTags.clear();
+    });
+  };
+  const refetchActiveRealtimeQueriesOnResume = createResumeRealtimeQueryRefetch(
+    { queryClient },
+  );
   const catchUpReleasedWatch = (target: RealtimeSubscriptionTarget): void => {
     switch (target.kind) {
       case "environment-detail":
@@ -536,7 +572,7 @@ export function createRealtimeCacheEffects({
         return;
       }
       case "plugin-read":
-        applyTags(pluginTagScope(target.pluginId), null);
+        catchUpTags(pluginTagScope(target.pluginId), null);
         return;
       case "thread-timeline":
       case "thread-list":
@@ -553,8 +589,9 @@ export function createRealtimeCacheEffects({
     }
   };
   const flushDeferredChanges = (): void => {
-    for (const [scope, tags] of deferredTags)
-      void invalidateTags(queryClient, scope, tags === null ? null : [...tags]);
+    for (const [scope, tags] of deferredTags) {
+      catchUpTags(scope, tags);
+    }
     deferredTags.clear();
     if (hasDeferredNonThreadChanges(deferredNonThreadChanges)) {
       const {
@@ -595,6 +632,7 @@ export function createRealtimeCacheEffects({
   return {
     dispose: () => {
       unsubscribeVisibility();
+      wakeTags.clear();
       invalidationScheduler.dispose();
       hiddenSidebarRefreshScheduler.dispose();
       environmentInvalidator.dispose();
@@ -739,11 +777,11 @@ export function createRealtimeCacheEffects({
         queryClient,
       });
     },
-    handleResumed: (releasedTargets) => {
+    handleResumed: ({ releasedTargets, wakeEpisode }) => {
       if (!visibility.isDocumentVisible()) {
         return;
       }
-      refetchActiveRealtimeQueriesOnResume({ queryClient });
+      refetchActiveRealtimeQueriesOnResume(wakeEpisode);
       for (const target of releasedTargets) {
         catchUpReleasedWatch(target);
       }

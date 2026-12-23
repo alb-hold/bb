@@ -1129,24 +1129,26 @@ export class TerminalDataPlaneChild {
 
   private syncFlowClient(attach: BrowserAttach): void {
     const route = this.routes.get(attach.terminalId);
-    const governs =
+    const daemonSessionId =
       !attach.closed &&
       attach.attachedFrameSent &&
-      attach.outputAcks &&
       route !== undefined &&
       route.mode === "data-socket" &&
-      this.daemonSockets.has(route.daemonSessionId);
-    if (governs === attach.flowClient) {
+      this.daemonSockets.has(route.daemonSessionId)
+        ? route.daemonSessionId
+        : null;
+    const subscribed = daemonSessionId !== null;
+    if (subscribed === attach.flowClient) {
       return;
     }
-    attach.flowClient = governs;
-    if (governs) {
-      this.flow.addClient(
-        attach.terminalId,
-        attach,
-        Math.max(0, attach.nextSeq - attach.sequenceBase),
-        attach.visible,
-      );
+    attach.flowClient = subscribed;
+    if (daemonSessionId !== null) {
+      this.flow.subscribe(attach.terminalId, attach, daemonSessionId);
+      this.flow.setClientState(attach.terminalId, attach, {
+        acknowledgesOutput: attach.outputAcks,
+        nextSeq: Math.max(0, attach.nextSeq - attach.sequenceBase),
+        visible: attach.visible,
+      });
     } else {
       this.flow.removeClient(attach.terminalId, attach);
     }

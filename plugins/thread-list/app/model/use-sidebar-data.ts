@@ -1,6 +1,14 @@
 import { createContext, useContext, useMemo } from "react";
 import { useAtomValue } from "jotai";
-import { sidebarThreadLifecyclesAtom } from "../preferences/atoms.js";
+import {
+  sidebarThreadLifecyclesAtom,
+  sidebarOrganizationModeAtom,
+  sidebarGroupThreadsByEnvironmentAtom,
+  sidebarGroupByReadStatusAtom,
+  sidebarChronologicalSortAtom,
+  sidebarSortDirectionAtom,
+} from "../preferences/atoms.js";
+import { usePreferencesReady } from "../preferences/PreferencesSync.js";
 import {
   experimental_useSidebarThreads,
   type PluginSidebarProject,
@@ -237,8 +245,24 @@ export function useSidebarProjectName(
 
 export function useSidebarData(previewRows = false) {
   const lifecycles = useAtomValue(sidebarThreadLifecyclesAtom);
+  const preferencesReady = usePreferencesReady();
+  const mode = useAtomValue(sidebarOrganizationModeAtom);
+  const groupEnvironments = useAtomValue(sidebarGroupThreadsByEnvironmentAtom);
+  const groupUnread = useAtomValue(sidebarGroupByReadStatusAtom);
+  const sort = useAtomValue(sidebarChronologicalSortAtom);
+  const direction = useAtomValue(sidebarSortDirectionAtom);
+  const paginate =
+    mode === "chronological" &&
+    (sort === "updated" || sort === "none") &&
+    direction !== "ascending" &&
+    !groupEnvironments &&
+    !groupUnread &&
+    lifecycles.length === 1 &&
+    lifecycles[0] === "active";
   const state = experimental_useSidebarThreads({
     experimental_lifecycles: lifecycles,
+    experimental_enabled: preferencesReady,
+    experimental_paginateActive: paginate,
     ...(previewRows ? { experimental_previewRows: true } : {}),
   });
   return useMemo(
@@ -246,6 +270,7 @@ export function useSidebarData(previewRows = false) {
       ...getSidebarData(state),
       archived: state.experimental_archived,
       activePages: state.experimental_activePages,
+      page: state.experimental_page,
     }),
     [state],
   );

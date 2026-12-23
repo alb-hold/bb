@@ -11,10 +11,12 @@ import {
   type ImportedClaudeCredentials,
 } from "./credentials.js";
 import type {
-  ProviderAdapter,
   AdapterUsageContext,
+  ProviderAdapter,
+  UsageRefreshResult,
 } from "./provider-adapter.js";
 import {
+  failedUsageRefresh,
   fetchOAuthRefresh,
   filterRequestHeaders,
   mountedUpstreamUrl,
@@ -406,10 +408,10 @@ export function createClaudeAdapter(options: {
     },
     async refreshUsage(context) {
       context.signal?.throwIfAborted();
-      if (context.account.kind !== "oauth") return;
+      if (context.account.kind !== "oauth") return { kind: "done" };
       const secret = await context.freshSecret(context.signal);
       context.signal?.throwIfAborted();
-      if (secret.kind !== "oauth") return;
+      if (secret.kind !== "oauth") return { kind: "done" };
       const signal = AbortSignal.any([
         AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS),
         ...(context.signal === undefined ? [] : [context.signal]),
@@ -424,40 +426,51 @@ export function createClaudeAdapter(options: {
         signal,
       });
       signal.throwIfAborted();
+      let result: UsageRefreshResult = { kind: "done" };
+      let stored = false;
       if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error("Usage refresh failed.");
+        result = await failedUsageRefresh(response, context.now());
+      } else {
+        const payload: unknown = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        if (typeof payload !== "object" || payload === null) {
+          result = { kind: "failed" };
+        } else {
+          const quota = quotaFromUsage(
+            context.account.id,
+            payload,
+            context.quotas.get(context.account.id),
+            context.now(),
+          );
+          if (quota === null) {
+            result = { kind: "failed" };
+          } else {
+            const models = modelWeeklyFromUsage(payload, context.now());
+            stored = await writeQuotaIfCurrent(
+              context.accounts,
+              { id: context.account.id, generation: context.account.generation },
+              () => {
+                signal.throwIfAborted();
+                context.quotas.put(quota);
+                if (models !== null)
+                  context.quotas.putModelWeekly(context.account.id, models);
+              },
+            );
+            context.signal?.throwIfAborted();
+          }
+        }
       }
-      const payload: unknown = await response.json().catch(() => null);
-      signal.throwIfAborted();
-      if (typeof payload !== "object" || payload === null)
-        throw new Error("Usage refresh returned unreadable data.");
-      const quota = quotaFromUsage(
-        context.account.id,
-        payload,
-        context.quotas.get(context.account.id),
-        context.now(),
-      );
-      if (quota === null)
-        throw new Error("Usage refresh returned unreadable data.");
-      const models = modelWeeklyFromUsage(payload, context.now());
-      const stored = await writeQuotaIfCurrent(
-        context.accounts,
-        { id: context.account.id, generation: context.account.generation },
-        () => {
-          signal.throwIfAborted();
-          context.quotas.put(quota);
-          if (models !== null)
-            context.quotas.putModelWeekly(context.account.id, models);
-        },
-      );
-      context.signal?.throwIfAborted();
-      if (!stored) return;
-      if (profileRunning)
-        void refreshProfile(context).catch(() =>
-          context.accounts.profileRefreshFailed(context.account.id),
-        );
-      else await refreshProfile(context);
+      if (
+        stored ||
+        (result.kind !== "done" && context.account.accountUuid === null)
+      ) {
+        if (profileRunning)
+          void refreshProfile(context).catch(() =>
+            context.accounts.profileRefreshFailed(context.account.id),
+          );
+        else await refreshProfile(context);
+      }
+      return result;
     },
     errorResponse(status, message, headers) {
       const type =
@@ -470,6 +483,9 @@ export function createClaudeAdapter(options: {
         { type: "error", error: { type, message } },
         { status, headers },
       );
+    },
+    quotaExhaustedResponse(message, _resetAt, headers) {
+      return this.errorResponse(429, message, headers);
     },
   };
 }

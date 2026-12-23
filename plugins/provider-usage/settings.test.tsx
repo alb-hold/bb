@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { providerUsageRpcContract } from "./server.js";
 import type { UsageMachine, UsageProvider } from "./usage-schema.js";
-import pluginApp from "./app.js";
 
 afterEach(() => {
   cleanup();
@@ -59,7 +58,7 @@ const machine = (
 });
 
 it("fetches all providers only in the selected source and keeps grouped accounts, icons, labels and reset times", async () => {
-  const app = await loadPluginApp(pluginApp);
+  const app = await loadPluginApp(() => import("./app"));
   const result = {
     machines: [
       machine("host", [account("local")]),
@@ -651,7 +650,7 @@ it("keeps authentication and plans without limits distinct from loading and erro
 });
 
 it("keeps the Ultra badge whole beside a long pooled account title", async () => {
-  const app = await loadPluginApp(pluginApp);
+  const app = await loadPluginApp(() => import("./app"));
   const provider = account("long", "claude-code");
   provider.accountLabel =
     "Alexandre with a very long account title that must truncate";

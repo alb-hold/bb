@@ -21,7 +21,7 @@ beforeEach(() => {
   preloads.mockReset();
   preloads.mockResolvedValue(true);
   vi.useFakeTimers();
-  vi.stubGlobal("performance", { mark: vi.fn() });
+  vi.stubGlobal("performance", { mark: vi.fn(), now: () => Date.now() });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({
@@ -78,12 +78,18 @@ async function start(
       sdkVersion: "0.1.0",
       compatible: true,
       runtimeSlots: pluginId === "git" ? runtimeSlots : [],
+      staticChunkUrls: [],
+      lazyChunkUrls: [],
+      lazyRuntimeSlots: [],
     },
   });
   const imports = vi.fn(async (_url: string) => module);
   const prefetch = vi.fn();
   const deps: PluginFrontendReconcileDeps = {
-    fetchCandidates: async () => candidateIds.map(candidate),
+    fetchCandidates: async () => ({
+      candidates: candidateIds.map(candidate),
+      startingPluginIds: [],
+    }),
     importModule: imports,
     importRetryDelaysMs: [],
     applyCss: vi.fn(),
@@ -93,8 +99,12 @@ async function start(
     resetCrashedSlots: vi.fn(),
     setRegistrations: vi.fn(),
     removeRegistrations: vi.fn(),
+    setLoadingPlugins: vi.fn(),
+    settlePluginLoad: vi.fn(),
     warn: vi.fn(),
     priorityPluginIds: () => ["thread-list"],
+    restoredLazyParts: () => [],
+    whenScreenPainted: () => Promise.resolve(),
     beginSlotBatch: () => () => {},
     flushSlotBatch: () => {},
     ...schedule,

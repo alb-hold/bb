@@ -17,6 +17,13 @@ export type ParcelAsyncSubscription = Awaited<
 >;
 export type ParcelWatcherError = Parameters<ParcelWatcherCallback>[0];
 
+export function withNativeParcelBackend(
+  options: ParcelWatcherSubscribeOptions,
+  platform: NodeJS.Platform,
+): ParcelWatcherSubscribeOptions {
+  return platform === "win32" ? { ...options, backend: "windows" } : options;
+}
+
 export interface ParcelWatcherBackend {
   subscribe(
     dir: string,

@@ -1,4 +1,6 @@
+import type { OperationResponse } from "@bb/server-contract";
 import type {
+  NewThreadExecution,
   MachineEnvironmentReplace,
   MachineEnvironmentSet,
   ProjectMachineEnvironmentList,
@@ -6,6 +8,8 @@ import type {
   CopyProjectAttachmentsRequest,
   CreateProjectRequest,
   CreateProjectSourceRequest,
+  CreateProjectSourceFolderRequest,
+  UpdateProjectSourceFolderRequest,
   ProjectBranchesResponse,
   ProjectBranchesQuery,
   ProjectCommandsQuery,
@@ -21,15 +25,24 @@ import type {
   UpdateProjectRequest,
   UpdateProjectSourceRequest,
   UploadedPromptAttachment,
-  WorkspacePathListResponse,
+  WorkspaceSearchPathListResponse,
   WorkspaceFileListResponse,
 } from "@bb/server-contract";
 import {
   mergeSidebarBootstrapPages,
   uploadedPromptAttachmentSchema,
 } from "@bb/server-contract";
-import type { ProjectExecutionDefaults, ProjectSource } from "@bb/domain";
-import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
+import type {
+  ProjectExecutionDefaults,
+  ProjectSource,
+  ProjectSourceFolder,
+} from "@bb/domain";
+import {
+  booleanQueryValue,
+  decimalQueryValue,
+  signalRequestArgs,
+  type CreateSdkAreaArgs,
+} from "./common.js";
 
 export interface ProjectListArgs {
   include?: ProjectListQuery["include"];
@@ -56,7 +69,11 @@ export interface ProjectReorderArgs extends ReorderProjectRequest {
   projectId: string;
 }
 
-export interface ProjectPromptHistoryArgs extends PromptHistoryQuery {
+export interface ProjectPromptHistoryArgs extends Omit<
+  PromptHistoryQuery,
+  "limit"
+> {
+  limit?: number | string;
   projectId: string;
   signal?: AbortSignal;
 }
@@ -67,13 +84,20 @@ export type ProjectWorkspaceRoutingArgs =
   | { environmentId?: never; hostId?: never };
 
 export type ProjectFilesArgs = ProjectWorkspaceRoutingArgs &
-  Omit<ProjectFilesQuery, "environmentId" | "hostId"> & {
+  Omit<ProjectFilesQuery, "environmentId" | "hostId" | "limit"> & {
+    limit?: number | string;
     projectId: string;
     signal?: AbortSignal;
   };
 
 export type ProjectPathsArgs = ProjectWorkspaceRoutingArgs &
-  Omit<ProjectPathsQuery, "environmentId" | "hostId"> & {
+  Omit<
+    ProjectPathsQuery,
+    "environmentId" | "hostId" | "includeDirectories" | "includeFiles" | "limit"
+  > & {
+    includeDirectories: boolean | "true" | "false";
+    includeFiles: boolean | "true" | "false";
+    limit?: number | string;
     projectId: string;
     signal?: AbortSignal;
   };
@@ -90,7 +114,11 @@ export type ProjectFileContentArgs = ProjectWorkspaceRoutingArgs & {
   signal?: AbortSignal;
 };
 
-export interface ProjectBranchesArgs extends ProjectBranchesQuery {
+export interface ProjectBranchesArgs extends Omit<
+  ProjectBranchesQuery,
+  "limit"
+> {
+  limit?: number | string;
   projectId: string;
   signal?: AbortSignal;
 }
@@ -101,7 +129,22 @@ export interface ProjectDefaultExecutionOptionsArgs {
   signal?: AbortSignal;
 }
 
+export type ProjectNewThreadExecutionArgs = (
+  | { environmentId: string; hostId?: never }
+  | { environmentId?: never; hostId: string }
+  | { environmentId?: never; hostId?: never }
+) & {
+  projectId: string;
+  parentThreadId?: string;
+  providerId?: string;
+  model?: string;
+  signal?: AbortSignal;
+};
+
 export interface ProjectSidebarBootstrapArgs {
+  view?: "compact";
+  attention?: "ids";
+  limit?: number;
   signal?: AbortSignal;
 }
 
@@ -158,6 +201,29 @@ export interface ProjectSourceDeleteArgs {
   sourceId: string;
 }
 
+export interface ProjectSourceFolderListArgs {
+  projectId: string;
+  sourceId: string;
+  signal?: AbortSignal;
+}
+
+export interface ProjectSourceFolderAddArgs extends CreateProjectSourceFolderRequest {
+  projectId: string;
+  sourceId: string;
+}
+
+export interface ProjectSourceFolderUpdateArgs extends UpdateProjectSourceFolderRequest {
+  folderId: string;
+  projectId: string;
+  sourceId: string;
+}
+
+export interface ProjectSourceFolderRemoveArgs {
+  folderId: string;
+  projectId: string;
+  sourceId: string;
+}
+
 export type ProjectBranchesResult = ProjectBranchesResponse;
 export interface ProjectAttachmentReadResult {
   bytes: Uint8Array;
@@ -167,8 +233,10 @@ export interface ProjectAttachmentReadResult {
 export type ProjectAttachmentUploadResult = UploadedPromptAttachment;
 export type ProjectCommandsResult = CommandListResponse;
 export type ProjectCreateResult = ProjectResponse;
-export type ProjectDefaultExecutionOptionsResult = ProjectExecutionDefaults | null;
-export type ProjectDeleteResult = { ok: true };
+export type ProjectDefaultExecutionOptionsResult =
+  ProjectExecutionDefaults | null;
+export type ProjectNewThreadExecutionResult = NewThreadExecution;
+export type ProjectDeleteResult = OperationResponse;
 export interface ProjectFileContentResult {
   content: string;
   contentEncoding: "utf8" | "base64";
@@ -180,23 +248,31 @@ export type ProjectGetResult = ProjectResponse;
 export type ProjectListResult =
   | ProjectResponse[]
   | ProjectWithThreadsResponse[];
-export type ProjectPathsResult = WorkspacePathListResponse;
+export type ProjectPathsResult = WorkspaceSearchPathListResponse;
 export type ProjectPromptHistoryResult = PromptHistoryResponse;
 export type ProjectReorderResult = ProjectResponse[];
 export type ProjectSidebarBootstrapResult = SidebarBootstrapResponse;
 export type ProjectSourceAddResult = ProjectSource;
-export type ProjectSourceDeleteResult = { ok: true };
+export type ProjectSourceDeleteResult = OperationResponse;
 export type ProjectSourceUpdateResult = ProjectSource;
 export type ProjectUpdateResult = ProjectResponse;
 
+export interface ProjectSourceFoldersArea {
+  add(args: ProjectSourceFolderAddArgs): Promise<ProjectSourceFolder>;
+  list(args: ProjectSourceFolderListArgs): Promise<ProjectSourceFolder[]>;
+  remove(args: ProjectSourceFolderRemoveArgs): Promise<OperationResponse>;
+  update(args: ProjectSourceFolderUpdateArgs): Promise<ProjectSourceFolder>;
+}
+
 export interface ProjectSourcesArea {
   add(args: ProjectSourceAddArgs): Promise<ProjectSourceAddResult>;
+  experimental_folders: ProjectSourceFoldersArea;
   delete(args: ProjectSourceDeleteArgs): Promise<ProjectSourceDeleteResult>;
   update(args: ProjectSourceUpdateArgs): Promise<ProjectSourceUpdateResult>;
 }
 
 export interface ProjectAttachmentsArea {
-  copy(args: ProjectAttachmentCopyArgs): Promise<void>;
+  copy(args: ProjectAttachmentCopyArgs): Promise<OperationResponse>;
   read(args: ProjectAttachmentReadArgs): Promise<ProjectAttachmentReadResult>;
   upload(
     args: ProjectAttachmentUploadArgs,
@@ -229,6 +305,16 @@ export interface ProjectsArea {
   files(args: ProjectFilesArgs): Promise<ProjectFilesResult>;
   get(args: ProjectGetArgs): Promise<ProjectGetResult>;
   list(args?: ProjectListArgs): Promise<ProjectListResult>;
+  /**
+   * The provider and model a new thread in the project would start with.
+   * Omitted `providerId` and `model` resolve the way thread creation does:
+   * the parent thread's, then the project's remembered defaults, then the
+   * user's default provider and its catalog default model on the host the
+   * thread would run on (`environmentId`, `hostId`, or the project's default).
+   */
+  newThreadExecution(
+    args: ProjectNewThreadExecutionArgs,
+  ): Promise<ProjectNewThreadExecutionResult>;
   paths(args: ProjectPathsArgs): Promise<ProjectPathsResult>;
   promptHistory(
     args: ProjectPromptHistoryArgs,
@@ -376,7 +462,7 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
   const attachments: ProjectAttachmentsArea = {
     async copy(input) {
       const { projectId, ...json } = input;
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.projects[":id"].attachments.copy.$post({
           param: { id: projectId },
           json,
@@ -423,7 +509,53 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       return uploadedPromptAttachmentSchema.parse(await response.json());
     },
   };
+  const folders: ProjectSourceFoldersArea = {
+    async add(input) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"].sources[":sourceId"].folders.$post({
+          param: { id: input.projectId, sourceId: input.sourceId },
+          json: { path: input.path },
+        }),
+      );
+    },
+    async list(input) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"].sources[":sourceId"].folders.$get(
+          { param: { id: input.projectId, sourceId: input.sourceId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async update(input) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"].sources[":sourceId"].folders[
+          ":folderId"
+        ].$patch({
+          param: {
+            id: input.projectId,
+            sourceId: input.sourceId,
+            folderId: input.folderId,
+          },
+          json: { path: input.path },
+        }),
+      );
+    },
+    async remove(input) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"].sources[":sourceId"].folders[
+          ":folderId"
+        ].$delete({
+          param: {
+            id: input.projectId,
+            sourceId: input.sourceId,
+            folderId: input.folderId,
+          },
+        }),
+      );
+    },
+  };
   const sources: ProjectSourcesArea = {
+    experimental_folders: folders,
     async add(input) {
       return transport.readJson(
         transport.api.v1.projects[":id"].sources.$post({
@@ -433,12 +565,11 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       );
     },
     async delete(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.projects[":id"].sources[":sourceId"].$delete({
           param: { id: input.projectId, sourceId: input.sourceId },
         }),
       );
-      return { ok: true };
     },
     async update(input) {
       return transport.readJson(
@@ -453,12 +584,12 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
   return {
     attachments,
     async branches(input) {
-      const { projectId, signal, ...query } = input;
+      const { limit, projectId, signal, ...query } = input;
       return transport.readJson(
         transport.api.v1.projects[":id"].branches.$get(
           {
             param: { id: projectId },
-            query,
+            query: { ...query, limit: decimalQueryValue(limit) },
           },
           ...signalRequestArgs(signal),
         ),
@@ -484,12 +615,11 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       );
     },
     async delete(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.projects[":id"].$delete({
           param: { id: input.projectId },
         }),
       );
-      return { ok: true };
     },
     async defaultExecutionOptions(input) {
       return transport.readJson(
@@ -500,6 +630,23 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
               input.providerId === undefined
                 ? {}
                 : { providerId: input.providerId },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async newThreadExecution(input) {
+      return transport.readJson(
+        transport.api.v1.projects[":id"]["new-thread-execution"].$get(
+          {
+            param: { id: input.projectId },
+            query: {
+              environmentId: input.environmentId,
+              hostId: input.hostId,
+              model: input.model,
+              parentThreadId: input.parentThreadId,
+              providerId: input.providerId,
+            },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -537,12 +684,12 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       };
     },
     async files(input) {
-      const { projectId, signal, ...query } = input;
+      const { limit, projectId, signal, ...query } = input;
       return transport.readJson(
         transport.api.v1.projects[":id"].files.$get(
           {
             param: { id: projectId },
-            query,
+            query: { ...query, limit: decimalQueryValue(limit) },
           },
           ...signalRequestArgs(signal),
         ),
@@ -601,12 +748,24 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       );
     },
     async paths(input) {
-      const { projectId, signal, ...query } = input;
+      const {
+        includeDirectories,
+        includeFiles,
+        limit,
+        projectId,
+        signal,
+        ...query
+      } = input;
       return transport.readJson(
         transport.api.v1.projects[":id"].paths.$get(
           {
             param: { id: projectId },
-            query,
+            query: {
+              ...query,
+              includeDirectories: booleanQueryValue(includeDirectories),
+              includeFiles: booleanQueryValue(includeFiles),
+              limit: decimalQueryValue(limit),
+            },
           },
           ...signalRequestArgs(signal),
         ),
@@ -617,7 +776,7 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
         transport.api.v1.projects[":id"]["prompt-history"].$get(
           {
             param: { id: input.projectId },
-            query: { limit: input.limit },
+            query: { limit: decimalQueryValue(input.limit) },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -635,9 +794,26 @@ export function createProjectsArea(args: CreateSdkAreaArgs): ProjectsArea {
       );
     },
     async sidebarBootstrap(input = {}) {
+      const hasCompactOptions =
+        input.view !== undefined ||
+        input.attention !== undefined ||
+        input.limit !== undefined;
       const read = (cursor?: string) =>
         transport.api.v1["sidebar-bootstrap"].$get(
-          { query: { limit: "100", cursor } },
+          hasCompactOptions
+            ? {
+                query: {
+                  view: "compact",
+                  ...(input.limit === undefined
+                    ? {}
+                    : { limit: String(input.limit) }),
+                  ...(input.attention === undefined
+                    ? {}
+                    : { attention: input.attention }),
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
+              }
+            : { query: { limit: "100", cursor } },
           ...signalRequestArgs(input.signal),
         );
       let snapshot: SidebarBootstrapResponse | undefined;

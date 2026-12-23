@@ -42,6 +42,7 @@ function registerInstallationProviders(
   for (const providerId of providerIds) {
     const pluginId = `provider-${providerId}`;
     harness.deps.providerRegistry.register({
+      reportBridgeFailure: () => undefined,
       ...buildPluginProviderRegistration({
         iconHash: null,
         available: true,
@@ -80,8 +81,8 @@ function installationStatus(providerId: string) {
   const executableName =
     providerId === "claude-code"
       ? "claude"
-      : providerId === "acp-cursor"
-        ? "cursor-agent"
+      : providerId === "acp-grok"
+        ? "grok"
         : providerId === "pi"
           ? "pi"
           : "codex";
@@ -278,7 +279,7 @@ describe("public provider installation routes", () => {
               ? request.command.providerId
               : null,
           ),
-      ).toEqual(["acp-cursor"]);
+      ).toEqual(["acp-grok"]);
       expect(
         responder.requests
           .filter(
@@ -315,9 +316,9 @@ describe("public provider installation routes", () => {
         "codex",
         "claude-code",
         "pi",
-        "acp-cursor",
+        "acp-grok",
       ]);
-      expect(body["acp-cursor"]?.displayName).toBe("Cursor");
+      expect(body["acp-grok"]?.displayName).toBe("Grok Build");
     });
   });
 

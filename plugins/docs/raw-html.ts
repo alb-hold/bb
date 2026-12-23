@@ -73,12 +73,9 @@ export const HtmlSource = Mark.create({
         serialize: { open: "", close: "", escape: false },
         parse: {
           setup(markdown) {
-            type HtmlInlineRule = NonNullable<
-              typeof markdown.renderer.rules.html_inline
-            >;
             markdown.renderer.rules.html_inline = (
-              tokens: Parameters<HtmlInlineRule>[0],
-              index: Parameters<HtmlInlineRule>[1],
+              tokens: InlineToken[],
+              index: number,
             ) => {
               const source = tokens[index]!.content;
               let rendered = renderedByTokens.get(tokens);
@@ -125,12 +122,9 @@ export const HtmlBlock = Node.create({
         },
         parse: {
           setup(markdown) {
-            type HtmlBlockRule = NonNullable<
-              typeof markdown.renderer.rules.html_block
-            >;
             markdown.renderer.rules.html_block = (
-              tokens: Parameters<HtmlBlockRule>[0],
-              index: Parameters<HtmlBlockRule>[1],
+              tokens: InlineToken[],
+              index: number,
             ) => {
               const source = tokens[index]!.content;
               if (
@@ -139,6 +133,10 @@ export const HtmlBlock = Node.create({
                 )
               )
                 return source;
+              if (/^<br\s*\/?>\s*$/i.test(source))
+                return tokens[index - 1]?.type === "list_item_open"
+                  ? "<br>"
+                  : "<p><br></p>";
               const escaped = markdown.utils.escapeHtml(
                 source.replace(/\n$/, ""),
               );

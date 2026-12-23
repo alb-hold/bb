@@ -6,26 +6,20 @@ import type {
 } from "@bb/server-contract";
 import { BbHttpError, BbRequestTimeoutError } from "@bb/sdk/browser";
 import { describe, expect, it } from "vitest";
+import type { HostProviderCheck } from "@/hooks/queries/host-provider-state-queries";
 import {
   agentRowSetup,
-  agentCheckFailedMessage,
-  agentListFailedMessage,
   agentListFailure,
   failedAgentProviderIds,
   resolveAgentRows,
-  type AgentCheck,
   agentSignInView,
   connectAccessUrl,
-  devicesShowMachines,
   connectFlowFailed,
   defaultSelectedRepoPaths,
   skippedStepIds,
-  hasReadyAgent,
-  operationFailureReason,
   parseSignInOutput,
   projectsPrimaryAction,
   resolveAgentSetupState,
-  setupGuidePlanHealth,
   resolveSignInCommand,
   signInBrowserIsOnMachine,
   shortRemoteName,
@@ -89,24 +83,6 @@ const idle = {
 };
 
 describe("resolveAgentSetupState", () => {
-  it("shows the setup guide's plan label, falling back to the agent's plan", () => {
-    const codex = health({
-      providerId: "codex",
-      accountEmail: "a@b.dev",
-      internal_DO_NOT_USE_setupGuidePlanLabel: "Plus",
-    });
-    expect(
-      resolveAgentSetupState({
-        ...idle,
-        health: setupGuidePlanHealth(codex),
-        cliStatus: undefined,
-      }),
-    ).toEqual({ status: "ready", detail: "a@b.dev · Plus" });
-    expect(
-      setupGuidePlanHealth(health({ planLabel: "Max (20x)" })).planLabel,
-    ).toBe("Max (20x)");
-  });
-
   it("shows the account and plan for a ready agent, even while a stale install job lingers", () => {
     expect(
       resolveAgentSetupState({
@@ -300,33 +276,6 @@ describe("resolveSignInCommand", () => {
       "codex login --device-auth",
     );
   });
-
-  it("falls back to the one login an agent declares, wherever the browser is", () => {
-    const claude = {
-      loginCommand: "claude auth login",
-      localLoginCommand: null,
-    };
-
-    expect(resolveSignInCommand(claude, true)).toBe("claude auth login");
-    expect(resolveSignInCommand(claude, false)).toBe("claude auth login");
-    expect(
-      resolveSignInCommand(
-        { loginCommand: null, localLoginCommand: null },
-        true,
-      ),
-    ).toBeNull();
-  });
-});
-
-describe("agent readiness summaries", () => {
-  it("reports readiness only when an agent is ready", () => {
-    const signedOut = health({ status: "unauthenticated" });
-    const unknown = health({ providerId: "pi", status: "unknown" });
-
-    expect(hasReadyAgent([signedOut, health()])).toBe(true);
-    expect(hasReadyAgent([signedOut, unknown])).toBe(false);
-    expect(hasReadyAgent(undefined)).toBe(false);
-  });
 });
 
 function repo(overrides: Partial<HostDiscoveredRepo>): HostDiscoveredRepo {
@@ -416,9 +365,13 @@ describe("connectAccessUrl", () => {
   ): ServerAccessStatus {
     return {
       providers,
-      defaultProviderId: "connect",
       effectiveUrl: null,
       urlSource: null,
+      localNetwork: {
+        bindHost: "127.0.0.1",
+        addresses: [],
+        listenerError: null,
+      },
     };
   }
   const connect = {
@@ -426,6 +379,8 @@ describe("connectAccessUrl", () => {
     displayName: "bb connect",
     description: "",
     pluginId: "connect",
+    routeKind: "relay" as const,
+    urls: [],
   };
 
   it("is on only when bb connect is available with an address", () => {
@@ -468,6 +423,8 @@ describe("connectAccessUrl", () => {
             displayName: "Direct",
             description: "",
             pluginId: null,
+            routeKind: "custom",
+            urls: ["https://bb.example.com"],
             availability: {
               status: "available",
               serverUrl: "https://bb.example.com",
@@ -566,40 +523,6 @@ describe("parseSignInOutput", () => {
       userCode: null,
       acceptsPastedCode: false,
     });
-  });
-});
-
-describe("operationFailureReason", () => {
-  it.each([
-    ["host_unavailable", 502, "host_unavailable"],
-    ["command_timeout", 502, "timed_out"],
-    [null, 504, "timed_out"],
-    ["project_not_found", 404, "not_found"],
-    ["unauthorized", 401, "permission"],
-    ["forbidden", 403, "permission"],
-    ["project_not_found", 502, "other"],
-    [null, 500, "other"],
-  ] as const)(
-    "maps the %s error code with status %s to %s",
-    (code, status, reason) => {
-      expect(
-        operationFailureReason(
-          new BbHttpError({ body: null, code, message: "failed", status }),
-        ),
-      ).toBe(reason);
-    },
-  );
-
-  it("reports a request that ran out of time as timed out", () => {
-    expect(operationFailureReason(new BbRequestTimeoutError(30_000))).toBe(
-      "timed_out",
-    );
-  });
-
-  it("reports errors without an HTTP status as other", () => {
-    expect(operationFailureReason(new TypeError("Failed to fetch"))).toBe(
-      "other",
-    );
   });
 });
 
@@ -713,11 +636,14 @@ describe("resolveAgentRows", () => {
     ["pi", "Pi"],
   ]);
   const timedOut = new BbRequestTimeoutError(75_000);
-  const pending = (providerId: string): AgentCheck => ({
+  const pending = (providerId: string): HostProviderCheck => ({
     providerId,
     kind: "pending",
   });
-  const answered = (state: SystemProviderState, settledAt = 1): AgentCheck => ({
+  const answered = (
+    state: SystemProviderState,
+    settledAt = 1,
+  ): HostProviderCheck => ({
     providerId: state.providerId,
     kind: "answered",
     state,
@@ -727,14 +653,14 @@ describe("resolveAgentRows", () => {
     providerId: string,
     error: unknown = new Error("boom"),
     settledAt = 1,
-  ): AgentCheck => ({ providerId, kind: "failed", error, settledAt });
-  const absent = (providerId: string): AgentCheck => ({
+  ): HostProviderCheck => ({ providerId, kind: "failed", error, settledAt });
+  const absent = (providerId: string): HostProviderCheck => ({
     providerId,
     kind: "absent",
     settledAt: 1,
   });
   const resolve = (
-    checks: AgentCheck[],
+    checks: HostProviderCheck[],
     states?: SystemProviderState[],
     statesSettledAt = 0,
   ) => resolveAgentRows({ states, statesSettledAt, checks, names });
@@ -850,14 +776,7 @@ describe("resolveAgentRows", () => {
   });
 });
 
-describe("agent check failure copy", () => {
-  it.each([
-    ["timed_out", "Didn't respond in time."],
-    ["other", "Couldn't load agent"],
-  ] as const)("says %s for one agent", (failure, message) => {
-    expect(agentCheckFailedMessage(failure)).toBe(message);
-  });
-
+describe("agentListFailure", () => {
   it("says the machine can't be reached when it is offline or the server says so", () => {
     expect(agentListFailure({ hostConnected: false, errors: [] })).toBe(
       "host_unavailable",
@@ -878,25 +797,6 @@ describe("agent check failure copy", () => {
     expect(
       agentListFailure({ hostConnected: true, errors: [null, new Error("x")] }),
     ).toBe("other");
-    expect(
-      agentListFailedMessage({
-        failure: "host_unavailable",
-        machineName: "dev-laptop",
-      }),
-    ).toBe(
-      "Can't reach dev-laptop. Make sure bb is running there, then retry.",
-    );
-    expect(
-      agentListFailedMessage({ failure: "other", machineName: "dev-laptop" }),
-    ).toBe("Couldn't load agents");
-  });
-});
-
-describe("devicesShowMachines", () => {
-  it("offers other machines only once bb connect is on", () => {
-    expect(devicesShowMachines({ status: "on", url: "https://x" })).toBe(true);
-    expect(devicesShowMachines({ status: "off" })).toBe(false);
-    expect(devicesShowMachines({ status: "unavailable" })).toBe(false);
   });
 });
 

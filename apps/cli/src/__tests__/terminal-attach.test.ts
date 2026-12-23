@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TERMINAL_RESIZE_ECHO_WEBSOCKET_PROTOCOL,
@@ -29,6 +31,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   socket.bufferedAmount = 0;
   socket.send.mockReset();
+  vi.stubEnv(
+    "BB_DATA_DIR",
+    join(tmpdir(), "bb-cli-terminal-attach-test-no-auth"),
+  );
   vi.stubGlobal(
     "WebSocket",
     vi.fn(function () {
@@ -50,6 +56,7 @@ afterEach(() => {
   stdoutDescriptors.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 

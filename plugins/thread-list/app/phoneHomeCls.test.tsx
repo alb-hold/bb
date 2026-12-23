@@ -202,9 +202,13 @@ interface RanPhoneThreadAction {
 }
 
 function createPhoneThreadActions(
+  threads: readonly PluginSidebarThread[],
   ran: RanPhoneThreadAction[] = [],
 ): TestThreadActionsResolver {
-  return (thread, { requestRename }) => {
+  const threadsById = new Map(threads.map((item) => [item.id, item]));
+  return ({ id }, { requestRename }) => {
+    const thread = threadsById.get(id);
+    if (thread === undefined) return [];
     const entry = (
       key: string,
       label: string,
@@ -340,8 +344,15 @@ async function renderPhoneHomeSidebar({
   setPreferencesMirrorStorageForTest(null);
   const deferredPr = createDeferredPullRequestRpc(pullRequestsByEnv);
   const preferences = phoneHomePreferences();
+  const threads = [
+    PALLIUM_PARENT,
+    PALLIUM_CHILD_1,
+    PALLIUM_CHILD_2,
+    SEAHAVEN_THREAD,
+    ...extraThreads,
+  ];
   const ranActions: RanPhoneThreadAction[] = [];
-  const threadActions = createPhoneThreadActions(ranActions);
+  const threadActions = createPhoneThreadActions(threads, ranActions);
   const callRpc = vi.fn().mockResolvedValue({
     automations: [],
   }) as PluginBrowserBbSdk["plugins"]["callRpc"];
@@ -354,6 +365,7 @@ async function renderPhoneHomeSidebar({
         activeProjectId: null,
         isCompactViewport,
         experimental_isVisible: true,
+        experimental_scrollElement: document.createElement("div"),
         onNavigate: vi.fn(),
         searchQuery: "",
       },
@@ -361,13 +373,7 @@ async function renderPhoneHomeSidebar({
         providers,
         sidebarThreads: {
           projects: [PALLIUM_PROJECT, SEAHAVEN_PROJECT],
-          threads: [
-            PALLIUM_PARENT,
-            PALLIUM_CHILD_1,
-            PALLIUM_CHILD_2,
-            SEAHAVEN_THREAD,
-            ...extraThreads,
-          ],
+          threads,
         },
         threadActions,
         sdk: { plugins: { callRpc } },

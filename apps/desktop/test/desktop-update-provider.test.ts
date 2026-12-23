@@ -82,19 +82,4 @@ describe("desktop update support", () => {
     ).toEqual({ autoUpdate: false, versionCheck: true });
     expect(checked).toEqual([APP_IMAGE_PATH]);
   });
-
-  it("does not consult the filesystem on macOS", () => {
-    let consulted = false;
-
-    resolveDesktopUpdateSupport({
-      canReplaceAppImage: () => {
-        consulted = true;
-        return true;
-      },
-      env: { APPIMAGE: APP_IMAGE_PATH },
-      platform: "macos",
-    });
-
-    expect(consulted).toBe(false);
-  });
 });

@@ -22,15 +22,17 @@ import {
   DropdownMenuTrigger,
 } from "@bb/shared-ui/dropdown-menu";
 import { EmptyState } from "@bb/shared-ui/empty-state";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
 import { Input } from "@bb/shared-ui/input";
 import { invalidateHostDirectoryListing } from "@/hooks/cache-owners/host-directory-cache-owner";
-import { useHostDirectory } from "@/hooks/queries/host-queries";
+import { useHostDirectory } from "@/hooks/queries/host-browse-queries";
 import { useCompilerSafeVirtualizer } from "@/hooks/useCompilerSafeVirtualizer";
 import { sdk } from "@/lib/sdk";
 import { getMutationErrorMessage } from "@/lib/mutation-errors";
 import { cn } from "@bb/shared-ui/lib/utils";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 interface Crumb {
   label: string;
@@ -246,7 +248,7 @@ export function RemotePathBrowser({
     body = (
       <EmptyState
         icon="Spinner"
-        iconClassName="animate-spin"
+        iconMotion="spin"
         message="Loading…"
         className="px-2 py-3"
       />
@@ -322,10 +324,10 @@ export function RemotePathBrowser({
               placeholder="/path/to/project"
               onChange={(event) => setEditValue(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (isNonImeKey(event, "Enter")) {
                   event.preventDefault();
                   commitEditor();
-                } else if (event.key === "Escape") {
+                } else if (isNonImeKey(event, "Escape")) {
                   event.preventDefault();
                   setIsEditing(false);
                 }
@@ -478,10 +480,10 @@ export function RemotePathBrowser({
                   setNewFolderError(null);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+                  if (isNonImeKey(event, "Enter")) {
                     event.preventDefault();
                     commitNewFolder();
-                  } else if (event.key === "Escape") {
+                  } else if (isNonImeKey(event, "Escape")) {
                     event.preventDefault();
                     cancelCreatingFolder();
                   }
@@ -497,9 +499,10 @@ export function RemotePathBrowser({
                   disabled={interactionDisabled}
                   onClick={commitNewFolder}
                 >
-                  <Icon
-                    name={createFolder.isPending ? "Spinner" : "Check"}
-                    className={cn(createFolder.isPending && "animate-spin")}
+                  <ActivityMotion
+                    motion="spin"
+                    active={createFolder.isPending}
+                    icon={createFolder.isPending ? "Spinner" : "Check"}
                   />
                 </Button>
                 <Button

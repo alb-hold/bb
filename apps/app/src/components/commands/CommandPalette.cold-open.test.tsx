@@ -12,11 +12,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   defaultAppSettings,
+  defaultExperiments,
   type AppCommandId,
   type AppKeybinding,
 } from "@bb/domain";
 import { AppCommandProvider, useAppCommandHandler } from "./AppCommandProvider";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette, preloadCommandPaletteDialog } from "./CommandPalette";
 import { startSplitPreloading } from "@/lib/split-prefetch";
 import { settleLazyModules } from "@/test/lazy-modules";
 
@@ -63,6 +64,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
   useSystemConfig: () => ({
     data: {
       generalSettings: defaultAppSettings,
+      experiments: defaultExperiments,
       keybindingOverrides: [],
       keybindings: KEYBINDINGS,
       defaultKeybindings: KEYBINDINGS,
@@ -107,7 +109,7 @@ function press(key: string) {
 const loadingInput = () =>
   vi.waitFor(() => screen.getByRole("textbox", { name: "Search commands" }));
 
-it("stays usable before its body downloads on first open and keeps typed text", async () => {
+function renderPalette() {
   render(
     <MemoryRouter>
       <AppCommandProvider>
@@ -119,6 +121,12 @@ it("stays usable before its body downloads on first open and keeps typed text", 
   );
   const origin = screen.getByRole("button", { name: "origin" });
   origin.focus();
+  return origin;
+}
+
+it("stays usable before its body downloads on first open and keeps typed text", async () => {
+  const origin = renderPalette();
+  await settleLazyModules(preloadCommandPaletteDialog());
   startSplitPreloading();
   await act(async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 1200));

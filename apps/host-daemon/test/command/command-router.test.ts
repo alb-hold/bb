@@ -125,8 +125,11 @@ function createTurnSubmitCommand(
       projectId: "project-router",
       providerId: args.providerId ?? "fake",
       providerThreadId: args.providerThreadId ?? "provider-thread-router",
+      providerThreadPrompted: true,
       instructions: "Be a helpful coding agent.",
+      additionalWorkspaceFolders: [],
       dynamicTools: [],
+      mcpServers: [],
       contributedEnv: [],
       injectedSkillSources: [],
       instructionMode: "append",
@@ -159,7 +162,9 @@ function createThreadStartCommand(): ThreadStartCommand {
       permissionEscalation: null,
     },
     instructions: "Be a helpful coding agent.",
+    additionalWorkspaceFolders: [],
     dynamicTools: [],
+    mcpServers: [],
     contributedEnv: [],
     injectedSkillSources: [],
     instructionMode: "append",
@@ -186,12 +191,9 @@ function textPromptInput(text: string): TextPromptInput {
 function createEnvironmentProvisionCommand(): EnvironmentProvisionCommand {
   return {
     type: "environment.attach",
-    contributedEnv: [],
     environmentId: "env-router",
     initiator: null,
     path: "/tmp/env-router",
-    setupScriptTimeoutMs: null,
-    setupOperation: null,
   };
 }
 
@@ -226,7 +228,7 @@ describe("CommandRouter", () => {
       provisionWorkspace: async () => {
         throw new WorkspaceError(
           "provision_cancelled",
-          "Workspace provisioning was cancelled",
+          "Environment setup was cancelled",
         );
       },
     });
@@ -241,7 +243,7 @@ describe("CommandRouter", () => {
     expect(response).toMatchObject({
       ok: false,
       errorCode: "provision_cancelled",
-      errorMessage: "Workspace provisioning was cancelled",
+      errorMessage: "Environment setup was cancelled",
     });
     expect(logger.warn).not.toHaveBeenCalled();
   });
@@ -322,7 +324,8 @@ describe("CommandRouter", () => {
         requestId: "paths-cancelled",
         command: {
           type: "host.list_paths",
-          path: root,
+          rootPaths: [root],
+          followRootSymlink: false,
           query: "alpha",
           limit: 5,
           includeFiles: true,
@@ -360,7 +363,8 @@ describe("CommandRouter", () => {
         requestId: "paths-kept",
         command: {
           type: "host.list_paths",
-          path: root,
+          rootPaths: [root],
+          followRootSymlink: false,
           query: "alpha",
           limit: 5,
           includeFiles: true,

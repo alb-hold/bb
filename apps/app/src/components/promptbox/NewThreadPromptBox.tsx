@@ -80,6 +80,7 @@ import { useHostDaemon } from "@/hooks/useHostDaemon";
 const NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80;
 
 export interface NewThreadEnvironmentConfig {
+  hidden?: boolean;
   value: string;
   sources: readonly ProjectSource[];
   host: EnvironmentPickerUIProps["host"];
@@ -110,6 +111,8 @@ export interface NewThreadProjectConfig {
   value: string | null;
   onChange: (projectId: string | null) => void;
   allowNoProject?: boolean;
+  noProjectLabel?: string;
+  noProjectIcon?: string;
   createProject?: ProjectSelectorCreateProjectConfig;
   disabled?: boolean;
   isLoading?: boolean;
@@ -366,6 +369,8 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
               value={project.value}
               onChange={project.onChange}
               allowNoProject={project.allowNoProject ?? false}
+              noProjectLabel={project.noProjectLabel}
+              noProjectIcon={project.noProjectIcon}
               createProject={project.createProject}
               disabled={project.disabled}
               isLoading={project.isLoading}
@@ -373,19 +378,21 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
               className="shrink-0"
             />
           ) : null}
-          <EnvironmentSlot
-            projectless={project?.value === null}
-            environment={modeConfig.environment}
-            worktree={modeConfig.worktree}
-            environmentProviderInputsSlot={
-              modeConfig.environmentProviderInputsSlot
-            }
-            machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
-          />
+          {modeConfig.environment.hidden === true ? null : (
+            <EnvironmentSlot
+              projectless={project?.value === null}
+              environment={modeConfig.environment}
+              worktree={modeConfig.worktree}
+              environmentProviderInputsSlot={
+                modeConfig.environmentProviderInputsSlot
+              }
+              machineProviderInputsSlot={modeConfig.machineProviderInputsSlot}
+            />
+          )}
         </div>
         <div
           className={cn(
-            "flex shrink-0 items-center gap-2",
+            "flex shrink-0 items-center gap-2 max-md:ml-auto",
             reservesFooterActionsRow &&
               "max-md:min-h-8 max-md:pointer-coarse:min-h-11",
           )}

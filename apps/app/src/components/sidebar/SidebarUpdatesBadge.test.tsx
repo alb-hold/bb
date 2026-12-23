@@ -22,7 +22,7 @@ import type {
   UpdateInventoryMachine,
 } from "@/hooks/useUpdateInventory";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { makePluginListItem } from "@/test/fixtures/plugins";
+import { makePluginShellSummary } from "@/test/fixtures/plugins";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
 
@@ -182,7 +182,7 @@ function machine(
 }
 
 function plugin(id: string) {
-  return makePluginListItem({
+  return makePluginShellSummary({
     id,
     name: id,
     version: "1.0.0",
@@ -227,6 +227,7 @@ function inventory(overrides: Partial<UpdateInventory>): UpdateInventory {
     desktopInfo: null,
     appUpdateAvailable: false,
     desktopUpdateReady: false,
+    mobileApp: null,
     machines: [],
     plugins: NO_PLUGIN_UPDATES,
     pluginAttentionCount: 0,
@@ -389,7 +390,9 @@ describe("SidebarUpdatesBadge", () => {
       "Claude Code update available",
     );
     const providerSpinner = providerChip.querySelector('[data-icon="Loading"]');
-    expect(providerSpinner?.classList.contains("animate-spin")).toBe(true);
+    expect(
+      providerSpinner?.closest("[data-motion]")?.getAttribute("data-motion"),
+    ).toBe("spin");
     expect(pluginChip.querySelector('[data-icon="Loading"]')).toBeTruthy();
     expect(screen.queryByTestId("sidebar-updates-badge-bb")).toBeNull();
 

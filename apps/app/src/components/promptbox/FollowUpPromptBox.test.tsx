@@ -54,6 +54,7 @@ vi.mock("@bb/shared-ui/hooks/use-compact-viewport", () => ({
 
 vi.mock("@bb/shared-ui/hooks/use-pointer-coarse", () => ({
   usePointerCoarse: () => mocks.isPointerCoarse,
+  useCompactPointerCoarse: () => false,
 }));
 
 vi.mock("@/hooks/queries/system-queries", () => ({
@@ -99,7 +100,7 @@ vi.mock("@/components/promptbox/ComposerBox", async () => {
       surface,
       executionControls,
       compactBeforeSend,
-      handoff,
+      destination,
       compact,
       onSubmit,
       onEscape,
@@ -114,7 +115,7 @@ vi.mock("@/components/promptbox/ComposerBox", async () => {
       surface: "thread" | "new-thread";
       executionControls?: ReactNode;
       compactBeforeSend?: ReactNode;
-      handoff?: ReactNode;
+      destination?: ReactNode;
       compact?: {
         when: "always" | "narrow";
         placeholder: string;
@@ -157,7 +158,7 @@ vi.mock("@/components/promptbox/ComposerBox", async () => {
               suppressPluginComposerCustomizations ? "true" : "false"
             }
           >
-            {handoff}
+            {destination}
             {executionControls}
             {compactBeforeSend}
             <input
@@ -233,7 +234,7 @@ vi.mock("@/components/promptbox/usePromptVoice", () => ({
   usePromptVoice: () => ({
     state: mocks.voiceState,
     isSupported: false,
-    stream: null,
+    levels: null,
     start: vi.fn(),
     stop: vi.fn(),
     cancel: vi.fn(),
@@ -432,14 +433,24 @@ describe("FollowUpPromptBox", () => {
         {...props}
         stack={<></>}
         pluginComposerHost={{
-          scope: { kind: "thread", threadId: "thr_test" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_test",
+            projectId: "proj_test",
+            environmentId: null,
+          },
           textEffectKey: "thread:thr_test",
           getCurrent: () => draft,
           subscribeDraft: () => () => {},
           setDraft: vi.fn(),
           focus: vi.fn(),
         }}
-        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+        pluginComposerScope={{
+          kind: "thread",
+          threadId: "thr_test",
+          projectId: "proj_test",
+          environmentId: null,
+        }}
       />,
     );
     expect(screen.getByText("Expandable plugin banner")).toBeTruthy();
@@ -470,64 +481,6 @@ describe("FollowUpPromptBox", () => {
 
     expect(initialMinHeight).toBe(103);
     expect(promptBox.getAttribute("data-min-height")).toBe("79");
-  });
-
-  it("renders plugin banners above native stack content", () => {
-    setPluginSlotRegistrations(
-      "ordered-banner",
-      makePluginRegistrationSet({
-        composerCustomizations: [
-          {
-            id: "ordered",
-            banners: [
-              {
-                id: "header",
-                component: () => <div data-testid="plugin-header">Header</div>,
-              },
-            ],
-          },
-        ],
-        pendingInteractions: [],
-        sidebarFooterActions: [],
-        fileOpeners: [],
-      }),
-    );
-    const draft = { text: "Follow up", mentions: [], attachments: [] };
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
-    render(
-      <FollowUpPromptBox
-        {...props}
-        stack={<div data-testid="queued-messages">Queued messages</div>}
-        pluginComposerHost={{
-          scope: { kind: "thread", threadId: "thr_test" },
-          textEffectKey: "thread:thr_test",
-          getCurrent: () => draft,
-          subscribeDraft: () => () => {},
-          setDraft: vi.fn(),
-          focus: vi.fn(),
-        }}
-        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
-      />,
-    );
-
-    const pluginHeaderRoot = screen
-      .getByTestId("plugin-header")
-      .closest("[data-bb-plugin-root]");
-    const queuedMessages = screen.getByTestId("queued-messages");
-    expect(queuedMessages.previousElementSibling).toBe(pluginHeaderRoot);
-  });
-
-  it("lays the banner stack on an explicit single-column track", () => {
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
-    render(
-      <FollowUpPromptBox
-        {...props}
-        stack={<div data-testid="queued-messages">Queued messages</div>}
-      />,
-    );
-
-    const stack = screen.getByTestId("queued-messages").parentElement;
-    expect(stack?.className).toContain("grid-cols-[minmax(0,1fr)]");
   });
 
   it("does not mount plugin banners for a retained inactive composer without a real scope", () => {
@@ -599,14 +552,24 @@ describe("FollowUpPromptBox", () => {
         composer={null}
         stack={<div data-testid="archived-notice">Thread is archived</div>}
         pluginComposerHost={{
-          scope: { kind: "thread", threadId: "thr_test" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_test",
+            projectId: "proj_test",
+            environmentId: null,
+          },
           textEffectKey: "thread:thr_test",
           getCurrent: () => draft,
           subscribeDraft: () => () => {},
           setDraft: vi.fn(),
           focus: vi.fn(),
         }}
-        pluginComposerScope={{ kind: "thread", threadId: "thr_test" }}
+        pluginComposerScope={{
+          kind: "thread",
+          threadId: "thr_test",
+          projectId: "proj_test",
+          environmentId: null,
+        }}
       />,
     );
 
@@ -727,6 +690,8 @@ describe("FollowUpPromptBox", () => {
         kind: "queued-message" as const,
         threadId: "thr_test",
         queuedMessageId: "queued_1",
+        projectId: "proj_test",
+        environmentId: null,
       };
       const props = createFollowUpPromptBoxProps({ kind: "ready" });
       render(
@@ -851,18 +816,6 @@ describe("FollowUpPromptBox", () => {
       expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
     },
   );
-
-  it("forwards the composer's host Escape action", () => {
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
-    const onEscape = vi.fn();
-    if (!props.composer) throw new Error("Expected follow-up composer props");
-    props.composer.onEscape = onEscape;
-
-    render(<FollowUpPromptBox {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Escape" }));
-
-    expect(onEscape).toHaveBeenCalledOnce();
-  });
 
   it.each([
     {

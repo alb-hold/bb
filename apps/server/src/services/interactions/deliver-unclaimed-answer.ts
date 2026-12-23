@@ -83,6 +83,7 @@ export function handleUnclaimedPluginAnswer(
     payload: {
       input: [{ type: "text", text: delivery.text, mentions: [] }],
     } as never,
+    senderUserId: null,
     thread,
   })
     .then(() => {

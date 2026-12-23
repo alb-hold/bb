@@ -121,7 +121,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     const { container } = render(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "active" }}
+        runtime={{ displayStatus: "active", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={baseView}
@@ -152,7 +152,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     const { container } = render(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "active" }}
+        runtime={{ displayStatus: "active", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={{ ...baseView, hasOutput: true }}
@@ -175,7 +175,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     const { container } = render(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={{
@@ -209,7 +209,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     const { container } = render(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={{
@@ -251,7 +251,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     const { rerender } = render(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "active" }}
+        runtime={{ displayStatus: "active", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={{ ...baseView, hasOutput: false }}
@@ -278,7 +278,7 @@ describe("NativeThreadTerminalMain mirror states", () => {
     rerender(
       <NativeThreadTerminalMain
         projectId="proj_mirror"
-        runtime={{ displayStatus: "active" }}
+        runtime={{ displayStatus: "active", failure: null }}
         threadId="thr_mirror"
         threadIsProvisioning={false}
         view={{ ...baseView, hasOutput: false }}

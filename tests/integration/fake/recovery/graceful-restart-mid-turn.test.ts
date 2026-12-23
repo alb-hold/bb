@@ -22,7 +22,7 @@ import {
 
 const MID_TURN_TEXT = "delay:6000 stream:2 survives the daemon";
 
-describe.sequential("fake provider graceful restart mid-turn", () => {
+describe("fake provider graceful restart mid-turn", () => {
   it(
     "keeps a running turn across a graceful daemon restart and completes it on the same turn",
     () =>

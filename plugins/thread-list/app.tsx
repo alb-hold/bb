@@ -11,31 +11,40 @@ import { useSidebarThreadReveal } from "./app/list/useSidebarThreadReveal.js";
 import { moveThreadAction } from "./app/rows/moveThreadAction.js";
 import { ThreadSelectionProvider } from "./app/selection/threadSelection.js";
 import { SidebarRowMetadataExperiment } from "./app/list/SidebarRowMetadataExperiment.js";
+import { SidebarScrollAreaProvider } from "./app/ui/sidebar.js";
 
 function ThreadList({
   activeThreadId,
   isCompactViewport,
   experimental_isVisible,
   onNavigate,
+  experimental_scrollElement,
 }: PluginThreadListProps) {
-  useSidebarThreadReveal();
   return (
     <SidebarListVisibleContext.Provider value={experimental_isVisible}>
       <CompactViewportOverrideProvider isCompactViewport={isCompactViewport}>
-        <TooltipProvider>
-          <PreferencesSync />
-          <SidebarRowMetadataExperiment>
-            <ThreadSelectionProvider activeThreadId={activeThreadId}>
-              <ProjectList
-                activeThreadId={activeThreadId}
-                onProjectSelect={onNavigate}
-              />
-            </ThreadSelectionProvider>
-          </SidebarRowMetadataExperiment>
-        </TooltipProvider>
+        <SidebarScrollAreaProvider scrollElement={experimental_scrollElement}>
+          <TooltipProvider>
+            <PreferencesSync />
+            <ThreadListReveal />
+            <SidebarRowMetadataExperiment>
+              <ThreadSelectionProvider activeThreadId={activeThreadId}>
+                <ProjectList
+                  activeThreadId={activeThreadId}
+                  onProjectSelect={onNavigate}
+                />
+              </ThreadSelectionProvider>
+            </SidebarRowMetadataExperiment>
+          </TooltipProvider>
+        </SidebarScrollAreaProvider>
       </CompactViewportOverrideProvider>
     </SidebarListVisibleContext.Provider>
   );
+}
+
+function ThreadListReveal() {
+  useSidebarThreadReveal();
+  return null;
 }
 
 export default definePluginApp((app) => {

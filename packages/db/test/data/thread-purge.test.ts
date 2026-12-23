@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { noopNotifier } from "../../src/notifier.js";
 import { createProject } from "../../src/data/projects.js";
 import { upsertHost } from "../../src/data/hosts.js";
+import { getOwnerUserId } from "../../src/data/users.js";
 import {
   createThread,
   deleteThread,
@@ -21,6 +22,7 @@ function setup() {
     source: { type: "local_path", hostId: host.id, path: "/tmp/purge" },
   });
   const thread = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "test",
     status: "idle",

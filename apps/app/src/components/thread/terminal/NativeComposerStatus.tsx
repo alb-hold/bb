@@ -1,9 +1,11 @@
 import type { ThreadListIndicatorKind } from "@bb/client-core";
 import { ThreadActivityLabel } from "../ThreadActivityLabel";
 import { useEffect, useState } from "react";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { WaveformVisualizer } from "@/components/promptbox/WaveformVisualizer";
+import { useStreamVoiceLevels } from "@/lib/voice-levels";
 import { formatElapsed } from "./composer-text-ops";
 import type {
   RecentCorrections,
@@ -45,6 +47,7 @@ export function DictationStrip({
   onDiscard,
 }: DictationStripProps) {
   const recording = phase === "recording";
+  const levels = useStreamVoiceLevels(recording ? stream : null);
   const label =
     failure !== null
       ? "A part of your dictation could not be transcribed"
@@ -60,13 +63,13 @@ export function DictationStrip({
       className="flex h-8 items-center gap-2 px-1"
       data-native-composer-dictation={phase}
     >
-      <span
+      <ActivityMotion
+        motion="pulse"
+        active={recording}
         aria-hidden
         className={cn(
           "size-2 shrink-0 rounded-full",
-          recording
-            ? "bg-destructive motion-safe:animate-pulse"
-            : "bg-muted-foreground/50",
+          recording ? "bg-destructive" : "bg-muted-foreground/50",
         )}
       />
       {startedAt !== null && recording ? (
@@ -74,18 +77,18 @@ export function DictationStrip({
       ) : null}
       <div className="h-5 min-w-0 flex-1 text-muted-foreground">
         {recording ? (
-          <WaveformVisualizer stream={stream} active />
+          <WaveformVisualizer levels={levels} active />
         ) : (
-          <span
+          <ActivityMotion
+            motion="shine"
+            active={failure === null}
             className={cn(
               "block truncate text-xs",
-              failure === null
-                ? "motion-safe:animate-shine-icon"
-                : "text-destructive",
+              failure !== null && "text-destructive",
             )}
           >
             {label}
-          </span>
+          </ActivityMotion>
         )}
       </div>
       <span className="sr-only" aria-live="polite">
@@ -147,9 +150,10 @@ export function AssistStrip({
     >
       {refining ? (
         <span className="flex items-center gap-1 text-muted-foreground">
-          <Icon
-            name="AiContentGenerator01"
-            className="size-3.5 motion-safe:animate-pulse"
+          <ActivityMotion
+            motion="pulse"
+            icon="AiContentGenerator01"
+            iconClassName="size-3.5"
           />
           <span>Refining</span>
         </span>

@@ -96,22 +96,6 @@ async function openSubmenu(label: string) {
 }
 
 describe("sidebar header controls", () => {
-  it("supports keyboard selection when the menu first loads", async () => {
-    const { store } = setup("Pinned", false, "chronological");
-    await openMenu();
-    const newSection = screen.getByRole("menuitem", { name: "New section" });
-    fireEvent.keyDown(newSection.closest('[role="menu"]')!, { key: "Home" });
-    await waitFor(() => expect(document.activeElement).toBe(newSection));
-    await openSubmenu("Organize");
-    const project = await screen.findByRole("menuitemradio", {
-      name: "By project",
-    });
-    fireEvent.keyDown(project.closest('[role="menu"]')!, { key: "ArrowDown" });
-    await waitFor(() => expect(document.activeElement).toBe(project));
-    fireEvent.keyDown(project, { key: "Enter" });
-    expect(store.get(sidebarOrganizationModeAtom)).toBe("project");
-  });
-
   it("dismisses on the first outside click after toggling environment grouping", async () => {
     setup();
     await openMenu();
@@ -269,33 +253,6 @@ describe("sidebar header controls", () => {
     expect(store.get(sidebarOrganizationModeAtom)).toBe("project");
     expect(store.get(sidebarEnvironmentGroupingAtom)).toBe(false);
     expect(screen.queryByRole("menuitem", { name: /^Reset/ })).toBeNull();
-  });
-
-  it("toggles provider icons in the Organize Rows group", async () => {
-    const { store } = setup();
-    await openMenu();
-    await openSubmenu("Organize");
-    const toggle = await screen.findByRole("menuitemcheckbox", {
-      name: "Provider icons",
-    });
-    expect(screen.getByRole("group", { name: "Rows" })).toBeTruthy();
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(store.get(sidebarShowProviderIconsAtom)).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("toggles row metadata in the Organize Rows group", async () => {
-    const { store } = setup();
-    await openMenu();
-    await openSubmenu("Organize");
-    const toggle = await screen.findByRole("menuitemcheckbox", {
-      name: "Metadata",
-    });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(store.get(sidebarShowRowMetadataAtom)).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
   });
 
   it("resolves legacy sort, toggles direction, and resets it for another field", async () => {

@@ -61,9 +61,12 @@ export type WebSocketConnectedEvent =
     };
 type ConnectedCallback = (event: WebSocketConnectedEvent) => void;
 type ConnectionStateCallback = () => void;
-type ResumedCallback = (
-  releasedTargets: readonly RealtimeSubscriptionTarget[],
-) => void;
+type SocketLostCallback = () => void;
+export interface WebSocketResumedEvent {
+  releasedTargets: readonly RealtimeSubscriptionTarget[];
+  wakeEpisode: number;
+}
+type ResumedCallback = (event: WebSocketResumedEvent) => void;
 export type WebSocketConnectionState =
   | "connecting"
   | "connected"
@@ -80,21 +83,29 @@ export interface WebSocketManagerBrowserEvents {
   subscribeToVisibility: (listener: () => void) => () => void;
   isDocumentVisible: () => boolean;
   subscribeToOnline: (listener: () => void) => () => void;
+  subscribeToOffline: (listener: () => void) => () => void;
+}
+
+function subscribeToWindowEvent(
+  type: "online" | "offline",
+  listener: () => void,
+): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  window.addEventListener(type, listener);
+  return () => {
+    window.removeEventListener(type, listener);
+  };
 }
 
 function createDefaultBrowserEvents(): WebSocketManagerBrowserEvents {
   return {
     subscribeToVisibility: subscribeToDocumentVisibility,
     isDocumentVisible,
-    subscribeToOnline: (listener) => {
-      if (typeof window === "undefined") {
-        return () => {};
-      }
-      window.addEventListener("online", listener);
-      return () => {
-        window.removeEventListener("online", listener);
-      };
-    },
+    subscribeToOnline: (listener) => subscribeToWindowEvent("online", listener),
+    subscribeToOffline: (listener) =>
+      subscribeToWindowEvent("offline", listener),
   };
 }
 
@@ -105,6 +116,36 @@ type HeldThreadTimelineTagSource = (
 interface ActiveSubscription {
   count: number;
   target: RealtimeSubscriptionTarget;
+}
+
+function parseRealtimeMessage(parsed: unknown) {
+  if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) {
+    return null;
+  }
+  switch (parsed.type) {
+    case "pong":
+      return pongMessageLenientSchema.safeParse(parsed);
+    case "thread-timeline":
+      return threadTimelineSignalLenientSchema.safeParse(parsed);
+    case "thread-open":
+      return threadOpenSignalLenientSchema.safeParse(parsed);
+    case "thread-pane-action":
+      return threadPaneActionSignalLenientSchema.safeParse(parsed);
+    case "plugin-signal":
+      return pluginSignalLenientSchema.safeParse(parsed);
+    case "device-handoff-client-token":
+      return deviceHandoffClientTokenSignalLenientSchema.safeParse(parsed);
+    case "device-handoff":
+      return deviceHandoffSignalLenientSchema.safeParse(parsed);
+    case "device-handoff-expired":
+      return deviceHandoffExpiredSignalLenientSchema.safeParse(parsed);
+    case "device-handoff-acknowledged":
+      return deviceHandoffAcknowledgedSignalLenientSchema.safeParse(parsed);
+    case "changed":
+      return changedMessageLenientSchema.safeParse(parsed);
+    default:
+      return null;
+  }
 }
 
 export class WebSocketManager {
@@ -129,6 +170,7 @@ export class WebSocketManager {
   private pendingOpenFileByThreadId = new Map<string, ThreadOpenFile>();
   private connectedCallbacks = new Set<ConnectedCallback>();
   private connectionStateCallbacks = new Set<ConnectionStateCallback>();
+  private socketLostCallbacks = new Set<SocketLostCallback>();
   private resumedCallbacks = new Set<ResumedCallback>();
   private hasConnected = false;
   private connectionState: WebSocketConnectionState = "connecting";
@@ -139,9 +181,13 @@ export class WebSocketManager {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private pongDeadline = 0;
+  private pingInFlight = false;
+  private probeQueued = false;
   private hiddenAt: number | null = null;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private watchesReleased = false;
+  private wakeEpisodeCount = 0;
+  private wakeEpisode: number | null = null;
   private readonly minReconnectionDelay =
     REALTIME_MIN_RECONNECTION_DELAY_MS +
     Math.random() * REALTIME_RECONNECTION_DELAY_JITTER_MS;
@@ -168,6 +214,7 @@ export class WebSocketManager {
       const disconnectedAt = this.disconnectedAt;
       this.disconnectedAt = null;
       this.lastServerActivityAt = Date.now();
+      this.pingInFlight = false;
       const reconnected = this.hasConnected;
       this.hasConnected = true;
       this.setConnectionState("connected");
@@ -264,15 +311,20 @@ export class WebSocketManager {
     const unsubscribeOnline = this.browserEvents.subscribeToOnline(() => {
       this.handleOnline();
     });
+    const unsubscribeOffline = this.browserEvents.subscribeToOffline(() => {
+      this.wakeEpisode = null;
+    });
     this.unsubscribeBrowserEvents = () => {
       unsubscribeVisibility();
       unsubscribeOnline();
+      unsubscribeOffline();
     };
   }
 
   private handleVisibilityChange(): void {
     if (!this.browserEvents.isDocumentVisible()) {
       this.hiddenAt ??= Date.now();
+      this.wakeEpisode = null;
       this.stopPingLoop();
       this.scheduleWatchRelease();
       return;
@@ -337,8 +389,16 @@ export class WebSocketManager {
     if (!this.socket) {
       return;
     }
+    if (this.wakeEpisode === null) {
+      this.wakeEpisodeCount += 1;
+      this.wakeEpisode = this.wakeEpisodeCount;
+    }
+    const event: WebSocketResumedEvent = {
+      releasedTargets,
+      wakeEpisode: this.wakeEpisode,
+    };
     for (const callback of this.resumedCallbacks) {
-      callback(releasedTargets);
+      callback(event);
     }
   }
 
@@ -400,12 +460,16 @@ export class WebSocketManager {
     ) {
       return;
     }
-    this.sendMessage({ type: "ping" });
     const deadline = now + timeoutMs;
-    if (this.pongTimer !== null) {
-      if (this.pongDeadline <= deadline) {
-        return;
+    if (this.pongTimer === null) {
+      if (this.pingInFlight) {
+        this.probeQueued = true;
+      } else {
+        this.sendProbe();
       }
+    } else if (this.pongDeadline <= deadline) {
+      return;
+    } else {
       clearTimeout(this.pongTimer);
     }
     this.pongDeadline = deadline;
@@ -415,7 +479,13 @@ export class WebSocketManager {
     }, timeoutMs);
   }
 
+  private sendProbe(): void {
+    this.sendMessage({ type: "ping" });
+    this.pingInFlight = true;
+  }
+
   private clearPongTimer(): void {
+    this.probeQueued = false;
     if (this.pongTimer !== null) {
       clearTimeout(this.pongTimer);
       this.pongTimer = null;
@@ -432,6 +502,9 @@ export class WebSocketManager {
       this.disconnectedAt = at;
     }
     this.setConnectionState(this.hasConnected ? "reconnecting" : "connecting");
+    for (const callback of this.socketLostCallbacks) {
+      callback();
+    }
   }
 
   handleIncomingMessage(data: string): void {
@@ -442,110 +515,93 @@ export class WebSocketManager {
       return;
     }
 
-    if (pongMessageLenientSchema.safeParse(parsed).success) {
-      this.clearPongTimer();
+    const result = parseRealtimeMessage(parsed);
+    if (result === null) {
+      console.error("Ignored invalid realtime message", parsed);
       return;
     }
-
-    const clientToken =
-      deviceHandoffClientTokenSignalLenientSchema.safeParse(parsed);
-    if (clientToken.success) {
-      const tokenChanged =
-        this.deviceHandoffClientToken !== clientToken.data.token;
-      this.deviceHandoffClientToken = clientToken.data.token;
-      rememberDeviceHandoffId(clientToken.data.token);
-      try {
-        window.localStorage.setItem(
-          DEVICE_HANDOFF_DEVICE_STORAGE_KEY,
-          clientToken.data.token,
-        );
-      } catch {
-        rememberDeviceHandoffId(clientToken.data.token);
-      }
-      if (tokenChanged) {
-        for (const callback of this.deviceHandoffClientTokenCallbacks)
-          callback(clientToken.data.token);
-      }
+    if (!result.success) {
+      console.error("Ignored invalid realtime message", result.error);
       return;
     }
-
-    const threadTimeline = threadTimelineSignalLenientSchema.safeParse(parsed);
-    if (threadTimeline.success) {
-      const { target, timeline } = threadTimeline.data;
-      const key = realtimeSubscriptionTargetKey(target);
-      if (timeline !== null && this.subscriptions.has(key)) {
-        this.timelineTags.set(key, timeline.tag);
+    const message = result.data;
+    switch (message.type) {
+      case "pong":
+        this.pingInFlight = false;
+        if (this.probeQueued) {
+          this.probeQueued = false;
+          this.sendProbe();
+          return;
+        }
+        this.clearPongTimer();
+        return;
+      case "device-handoff-client-token": {
+        const tokenChanged = this.deviceHandoffClientToken !== message.token;
+        this.deviceHandoffClientToken = message.token;
+        rememberDeviceHandoffId(message.token);
+        try {
+          window.localStorage.setItem(
+            DEVICE_HANDOFF_DEVICE_STORAGE_KEY,
+            message.token,
+          );
+        } catch {
+          rememberDeviceHandoffId(message.token);
+        }
+        if (tokenChanged) {
+          for (const callback of this.deviceHandoffClientTokenCallbacks) {
+            callback(message.token);
+          }
+        }
+        return;
       }
-      for (const cb of this.threadTimelineCallbacks) {
-        cb(threadTimeline.data);
+      case "device-handoff":
+        if (message.expiresAt > Date.now()) {
+          for (const cb of this.deviceHandoffCallbacks) cb(message);
+        }
+        return;
+      case "device-handoff-expired":
+        for (const cb of this.deviceHandoffCallbacks) {
+          cb(message);
+        }
+        return;
+      case "device-handoff-acknowledged":
+        for (const cb of this.deviceHandoffCallbacks) {
+          cb(message);
+        }
+        return;
+      case "thread-timeline": {
+        const { target, timeline } = message;
+        const key = realtimeSubscriptionTargetKey(target);
+        if (timeline !== null && this.subscriptions.has(key)) {
+          this.timelineTags.set(key, timeline.tag);
+        }
+        for (const cb of this.threadTimelineCallbacks) {
+          cb(message);
+        }
+        return;
       }
-      return;
-    }
-
-    const deviceHandoff = deviceHandoffSignalLenientSchema.safeParse(parsed);
-    if (deviceHandoff.success) {
-      if (deviceHandoff.data.expiresAt > Date.now()) {
-        for (const cb of this.deviceHandoffCallbacks) cb(deviceHandoff.data);
-      }
-      return;
-    }
-
-    const deviceHandoffExpired =
-      deviceHandoffExpiredSignalLenientSchema.safeParse(parsed);
-    if (deviceHandoffExpired.success) {
-      for (const cb of this.deviceHandoffCallbacks) {
-        cb(deviceHandoffExpired.data);
-      }
-      return;
-    }
-
-    const deviceHandoffAcknowledged =
-      deviceHandoffAcknowledgedSignalLenientSchema.safeParse(parsed);
-    if (deviceHandoffAcknowledged.success) {
-      for (const cb of this.deviceHandoffCallbacks) {
-        cb(deviceHandoffAcknowledged.data);
-      }
-      return;
-    }
-
-    const threadOpen = threadOpenSignalLenientSchema.safeParse(parsed);
-    if (threadOpen.success) {
-      if (threadOpen.data.file !== null) {
-        this.pendingOpenFileByThreadId.set(
-          threadOpen.data.threadId,
-          threadOpen.data.file,
-        );
-      }
-      for (const cb of this.threadOpenCallbacks) {
-        cb(threadOpen.data);
-      }
-      return;
-    }
-
-    const threadPaneAction =
-      threadPaneActionSignalLenientSchema.safeParse(parsed);
-    if (threadPaneAction.success) {
-      for (const cb of this.threadPaneActionCallbacks) {
-        cb(threadPaneAction.data);
-      }
-      return;
-    }
-
-    const pluginSignal = pluginSignalLenientSchema.safeParse(parsed);
-    if (pluginSignal.success) {
-      for (const cb of this.pluginSignalCallbacks) {
-        cb(pluginSignal.data);
-      }
-      return;
-    }
-
-    const msg = changedMessageLenientSchema.safeParse(parsed);
-    if (msg.success) {
-      for (const cb of this.callbacks) {
-        cb(msg.data);
-      }
-    } else {
-      console.error("Ignored invalid realtime message", msg.error);
+      case "thread-open":
+        if (message.file !== null) {
+          this.pendingOpenFileByThreadId.set(message.threadId, message.file);
+        }
+        for (const cb of this.threadOpenCallbacks) {
+          cb(message);
+        }
+        return;
+      case "thread-pane-action":
+        for (const cb of this.threadPaneActionCallbacks) {
+          cb(message);
+        }
+        return;
+      case "plugin-signal":
+        for (const cb of this.pluginSignalCallbacks) {
+          cb(message);
+        }
+        return;
+      case "changed":
+        for (const cb of this.callbacks) {
+          cb(message);
+        }
     }
   }
 
@@ -559,6 +615,7 @@ export class WebSocketManager {
       this.unsubscribeBrowserEvents = null;
     }
     this.hiddenAt = null;
+    this.wakeEpisode = null;
     if (this.releaseTimer !== null) {
       clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
@@ -784,6 +841,13 @@ export class WebSocketManager {
     this.connectionStateCallbacks.add(callback);
     return () => {
       this.connectionStateCallbacks.delete(callback);
+    };
+  }
+
+  onSocketLost(callback: SocketLostCallback): () => void {
+    this.socketLostCallbacks.add(callback);
+    return () => {
+      this.socketLostCallbacks.delete(callback);
     };
   }
 

@@ -26,6 +26,7 @@ import {
   updateCachedThreadListStatusState,
   updateCachedThreadStatusState,
 } from "./query-cache";
+import { markPluginShellSummaryChanged } from "./plugin-shell-summary-order";
 import { invalidateSystemExecutionOptions } from "./system-cache-effects";
 import { markThreadTimelineUnseenEvents } from "./thread-timeline-unseen-events";
 import {
@@ -41,6 +42,7 @@ import {
   allPluginSettingsQueryKeyPrefix,
   allPluginSettingsViewQueryKeyPrefix,
   allPluginSourceQueryKeyPrefix,
+  pluginMarketplacesQueryKey,
   pluginSafeModeQueryKey,
   allProjectCommandsQueryKeyPrefix,
   allThreadStorageFilePreviewQueryKeyPrefix,
@@ -64,6 +66,7 @@ import {
   writingAssistanceQueryKey,
   allSystemProvidersQueryKeyPrefix,
   threadDefaultExecutionOptionsQueryKey,
+  threadTimelineTurnSummaryDetailsQueryKeyPrefix,
   threadQueryKey,
   threadTabsQueryKey,
   threadSearchQueryKeyPrefix,
@@ -372,6 +375,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
       dirtyThreadTimelineQueriesForAppendedEvents,
       dirtyThreadCompactionTurnIdsQueriesForCompletedTurn,
       dirtyThreadSpendSummaryQueriesForUsageUpdate,
+      dirtyThreadTurnDetailsForSettledBackgroundTask,
       dirtyThreadTurnRequestQueries,
     ],
   },
@@ -413,6 +417,7 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
     dirty: [
       getThreadQueueContentInvalidationQueryKeys,
       dirtyActiveThreadListQueries,
+      dirtyFailedThreadDetailQueries,
     ],
   },
   "archived-changed": {
@@ -483,6 +488,7 @@ export const REALTIME_ENVIRONMENT_CHANGE_REGISTRY = {
     dirty: [
       dirtyEnvironmentRecordQueries,
       dirtyEnvironmentWorkspaceStateQueries,
+      dirtyEnvironmentThreadListQueries,
     ],
   },
   "work-status-changed": {
@@ -544,7 +550,11 @@ export const REALTIME_HOST_CHANGE_REGISTRY = {
     dirty: [dirtyProjectCommandCatalogQueries],
   },
   "provider-cli-status-changed": {
-    dirty: [dirtyHostProviderCliStatusQueries],
+    dirty: [
+      dirtyHostProviderCliStatusQueries,
+      dirtySystemProviderQueries,
+      dirtyHostSystemExecutionOptionQueries,
+    ],
   },
   "provider-cli-install-jobs-changed": {
     dirty: [dirtyHostProviderCliInstallJobQueries],
@@ -902,6 +912,21 @@ function dirtyThreadCompactionTurnIdsQueriesForCompletedTurn({
   return [threadCompactionTurnIdsQueryKey(threadId)];
 }
 
+function dirtyFailedThreadDetailQueries({
+  queryClient,
+  threadId,
+}: ThreadRealtimeDirtyContext): QueryKey[] {
+  if (!threadId) {
+    return [];
+  }
+  const cached = queryClient.getQueryData<ThreadWithRuntime>(
+    threadQueryKey(threadId),
+  );
+  return cached?.status === "error"
+    ? getThreadDetailInvalidationQueryKeys({ threadId })
+    : [];
+}
+
 function dirtyThreadDefaultExecutionOptionsQueries({
   threadId,
 }: ThreadRealtimeDirtyContext): QueryKey[] {
@@ -1008,6 +1033,16 @@ function dirtyThreadTimelineQueriesForAppendedEvents(
       queryKeys: outlineQueryKeys,
     });
   }
+}
+
+function dirtyThreadTurnDetailsForSettledBackgroundTask({
+  eventTypes,
+  threadId,
+}: ThreadRealtimeDirtyContext): QueryKey[] {
+  if (!threadId || !eventTypes?.includes("item/backgroundTask/completed")) {
+    return [];
+  }
+  return [threadTimelineTurnSummaryDetailsQueryKeyPrefix(threadId)];
 }
 
 function dirtyThreadTurnRequestQueries({
@@ -1335,13 +1370,17 @@ function dirtyProjectCommandCatalogQueries(): QueryKey[] {
   return [allProjectCommandsQueryKeyPrefix()];
 }
 
-function dirtyPluginManagementQueries(): QueryKey[] {
+function dirtyPluginManagementQueries({
+  queryClient,
+}: RealtimeDirtyContext): QueryKey[] {
+  markPluginShellSummaryChanged(queryClient);
   return [
     allPluginListQueryKeyPrefix(),
     allPluginSettingsViewQueryKeyPrefix(),
     allPluginSettingsQueryKeyPrefix(),
     allPluginSourceQueryKeyPrefix(),
     allPluginCatalogSearchQueryKeyPrefix(),
+    pluginMarketplacesQueryKey(),
     pluginSafeModeQueryKey(),
   ];
 }

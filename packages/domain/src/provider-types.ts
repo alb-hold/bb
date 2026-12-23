@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { activeTurnDisplaySchema } from "./active-turn-display.js";
 import { completedTurnDisplaySchema } from "./completed-turn-display.js";
 import {
   permissionModeSchema,
@@ -137,7 +138,9 @@ export const providerInfoSchema = z.object({
   capabilities: providerCapabilitiesSchema,
   composerActions: z.array(providerComposerActionSchema),
   completedTurnDisplay: completedTurnDisplaySchema,
+  activeTurnDisplay: activeTurnDisplaySchema.optional(),
   available: z.boolean(),
+  placement: z.enum(["host", "server"]).optional(),
   strings: providerStringsSchema.optional(),
   serviceTiers: z.array(providerOptionDescriptorSchema).optional(),
   reasoningLevels: z.array(providerOptionDescriptorSchema).optional(),
@@ -190,5 +193,6 @@ export const dynamicToolSchema = z.object({
   presentation: threadEventItemPresentationSchema.optional(),
   /** A tool awaiting a user-owned interaction may outlive turn completion. */
   waitsForUserInput: z.boolean().optional(),
+  alwaysListed: z.literal(true).optional(),
 });
 export type DynamicTool = z.infer<typeof dynamicToolSchema>;

@@ -8,6 +8,7 @@ import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { countPanes, findPaneByThread, listPanes } from "@/lib/split-layout";
 import type { LayoutNode, PaneContent, SplitLayout } from "@/lib/split-layout";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
+import { TestQueryClientProvider } from "@/test/queryClientTestHarness";
 import { useThreadRowSplitDrag } from "./useThreadRowSplitDrag";
 
 const { navigateSpy, compactState, warnToastSpy } = vi.hoisted(() => ({
@@ -80,9 +81,11 @@ function renderOpenInSplit(threadId: string, layout: SplitLayout | null) {
   const store = createStore();
   store.set(splitLayoutAtom, layout);
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <Provider store={store}>
-      <RouteNavigationProvider>{children}</RouteNavigationProvider>
-    </Provider>
+    <TestQueryClientProvider>
+      <Provider store={store}>
+        <RouteNavigationProvider>{children}</RouteNavigationProvider>
+      </Provider>
+    </TestQueryClientProvider>
   );
   const { result } = renderHook(
     () => useThreadRowSplitDrag({ projectId: "p1", threadId, getTitle: () => "Thread" }),

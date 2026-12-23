@@ -6,7 +6,7 @@ import {
   isNativeTerminalThread,
   type DbQueryConnection,
 } from "@bb/db";
-import { clientTurnRequestIdSchema, type Thread } from "@bb/domain";
+import { clientTurnRequestIdSchema } from "@bb/domain";
 import type { ThreadStopAim } from "@bb/host-daemon-contract";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../../types.js";
 import {
@@ -34,6 +34,10 @@ import {
 } from "../thread-commands.js";
 import { buildThreadStatusChangeMetadata } from "../thread-runtime-display.js";
 import { runReleasedTurnFollowUps } from "../turn-end-follow-ups.js";
+import {
+  isServerPlacedProvider,
+  stopServerPlacedThread,
+} from "../server-placed-thread.js";
 import type { ThreadLifecycleEffect, ThreadLifecycleInput } from "./machine.js";
 import {
   environmentForThread,
@@ -171,6 +175,14 @@ async function runEffect(
       const thread = getThread(deps.db, threadId);
       const environment =
         thread === null ? null : environmentForThread(deps.db, thread);
+      if (
+        thread !== null &&
+        environment === null &&
+        isServerPlacedProvider(deps, thread.providerId)
+      ) {
+        await stopServerPlacedThread(deps, thread);
+        return;
+      }
       if (environment === null) {
         await runThreadLifecycle(deps, threadId, {
           type: "stop.answered",
@@ -211,7 +223,7 @@ async function runEffect(
 
 export function announceThreadStatusChange(
   deps: Pick<FinishDeps, "db" | "hub" | "providerRegistry">,
-  thread: Thread,
+  thread: NonNullable<ReturnType<typeof getThread>>,
 ): void {
   resetActiveThreadEventPruningState(deps, thread.id);
   if (thread.status === "idle" || thread.status === "error") {

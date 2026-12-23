@@ -1,11 +1,16 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, placeholder } from "drizzle-orm";
 import type {
   ProjectExecutionDefaults,
   PermissionMode,
   ReasoningLevel,
   ServiceTier,
 } from "@bb/domain";
-import type { DbConnection } from "../connection.js";
+import {
+  prepareCachedQuery,
+  rootConnectionOf,
+  type DbConnection,
+  type DbQueryConnection,
+} from "../connection.js";
 import { projectExecutionDefaults } from "../schema.js";
 
 export interface GetProjectExecutionDefaultsArgs {
@@ -56,23 +61,35 @@ function ensurePerProviderTable(db: DbConnection): void {
   perProviderTableReady.add(db.$client);
 }
 
+const prepareGetPerProviderExecutionDefaults = (db: DbQueryConnection) => {
+  const root = rootConnectionOf(db);
+  if (root === undefined) {
+    throw new Error(
+      "Cached per-provider execution defaults need a root database connection",
+    );
+  }
+  ensurePerProviderTable(root);
+  return root.$client.prepare<[string, string], PerProviderRow>(
+    `
+      SELECT provider_id AS providerId, model,
+        reasoning_level AS reasoningLevel,
+        permission_mode AS permissionMode,
+        service_tier AS serviceTier
+      FROM ${PER_PROVIDER_TABLE}
+      WHERE project_id = ? AND provider_id = ?
+    `,
+  );
+};
+
 function getPerProviderExecutionDefaults(
   db: DbConnection,
   args: { projectId: string; providerId: string },
 ): ProjectExecutionDefaults | null {
   ensurePerProviderTable(db);
-  const row = db.$client
-    .prepare<[string, string], PerProviderRow>(
-      `
-        SELECT provider_id AS providerId, model,
-          reasoning_level AS reasoningLevel,
-          permission_mode AS permissionMode,
-          service_tier AS serviceTier
-        FROM ${PER_PROVIDER_TABLE}
-        WHERE project_id = ? AND provider_id = ?
-      `,
-    )
-    .get(args.projectId, args.providerId);
+  const row = prepareCachedQuery(
+    db,
+    prepareGetPerProviderExecutionDefaults,
+  ).get(args.projectId, args.providerId);
   return row === undefined ? null : { ...row };
 }
 
@@ -106,25 +123,8 @@ function upsertPerProviderExecutionDefaults(
     );
 }
 
-export function getProjectExecutionDefaults(
-  db: DbConnection,
-  args: GetProjectExecutionDefaultsArgs,
-): ProjectExecutionDefaults | null {
-  const latest = getLatestProjectExecutionDefaults(db, args.projectId);
-  if (args.providerId === undefined || latest?.providerId === args.providerId) {
-    return latest;
-  }
-  return getPerProviderExecutionDefaults(db, {
-    projectId: args.projectId,
-    providerId: args.providerId,
-  });
-}
-
-function getLatestProjectExecutionDefaults(
-  db: DbConnection,
-  projectId: string,
-): ProjectExecutionDefaults | null {
-  const row = db
+const prepareProjectExecutionDefaults = (db: DbQueryConnection) =>
+  db
     .select({
       providerId: projectExecutionDefaults.providerId,
       model: projectExecutionDefaults.model,
@@ -133,10 +133,24 @@ function getLatestProjectExecutionDefaults(
       serviceTier: projectExecutionDefaults.serviceTier,
     })
     .from(projectExecutionDefaults)
-    .where(eq(projectExecutionDefaults.projectId, projectId))
-    .get();
+    .where(eq(projectExecutionDefaults.projectId, placeholder("projectId")))
+    .prepare();
 
-  return row ?? null;
+export function getProjectExecutionDefaults(
+  db: DbConnection,
+  args: GetProjectExecutionDefaultsArgs,
+): ProjectExecutionDefaults | null {
+  const latest =
+    prepareCachedQuery(db, prepareProjectExecutionDefaults).get({
+      projectId: args.projectId,
+    }) ?? null;
+  if (args.providerId === undefined || latest?.providerId === args.providerId) {
+    return latest;
+  }
+  return getPerProviderExecutionDefaults(db, {
+    projectId: args.projectId,
+    providerId: args.providerId,
+  });
 }
 
 export function listProjectExecutionDefaultsByProjectIds(

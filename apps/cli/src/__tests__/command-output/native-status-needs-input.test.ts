@@ -29,7 +29,7 @@ describe("V5 CLI: shared native terminal status contract", () => {
         title: `Thread ${contractCase.name}`,
       });
       const detailPayload = {
-        ...baseThread,
+        ...fixtures.makeThreadResponse(baseThread),
         hasPendingInteraction: false,
         nativeTerminal: true,
         runtime: contractCase.expectedRuntime,
@@ -45,6 +45,9 @@ describe("V5 CLI: shared native terminal status contract", () => {
 
       stubServerApi({
         "v1.threads.:id.$get": async () => detailPayload,
+        "v1.threads.:id.default-execution-options.$get":
+          fixtures.makeDefaultExecutionOptionsGetMock(),
+        "v1.threads.:id.head-state.$get": fixtures.makeEmptyHeadStateGetMock(),
         "v1.threads.:id.events.$get": async () => [],
         "v1.threads.:id.timeline.$get": fixtures.makeEmptyTimelineGetMock(),
         "v1.threads.:id.child-summary.$get": async () => ({

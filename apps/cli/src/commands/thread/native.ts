@@ -66,7 +66,7 @@ import {
   startNativeHolderAsApp,
   type NativeHolderAppDeps,
 } from "../../native-holder-app.js";
-import { outputJson } from "../helpers.js";
+import { outputJson, passThroughExitCode, printJsonLine } from "../../command-result.js";
 import { attachTerminal } from "../terminal.js";
 
 const SESSION_DISCOVERY_INTERVAL_MS = 2_000;
@@ -861,13 +861,11 @@ export function registerNativeCommands(
     .action(
       action(async (threadId: string, opts: NativeRunOptions) => {
         if (opts.probe) {
-          if (opts.json) console.log(JSON.stringify({ supported: true }));
+          if (opts.json) printJsonLine({ supported: true });
           return;
         }
-        process.exitCode = await runNativeHarness(
-          getUrl(),
-          threadId,
-          opts.reattach === true,
+        passThroughExitCode(
+          await runNativeHarness(getUrl(), threadId, opts.reattach === true),
         );
       }),
     );
@@ -936,8 +934,8 @@ export function registerNativeCommands(
           markerGeneration === null ||
           !isValidMarkerToken(opts.markerToken)
         ) {
-          if (opts.json) console.log(JSON.stringify({ exitCode: 1 }));
-          process.exitCode = 1;
+          if (opts.json) printJsonLine({ exitCode: 1 });
+          passThroughExitCode(1);
           return;
         }
         const exitCode = await holdNativeHarness(
@@ -946,8 +944,8 @@ export function registerNativeCommands(
           opts.socket,
           { markerGeneration, markerToken: opts.markerToken },
         );
-        if (opts.json) console.log(JSON.stringify({ exitCode }));
-        process.exitCode = exitCode;
+        if (opts.json) printJsonLine({ exitCode });
+        passThroughExitCode(exitCode);
       }),
     );
 }

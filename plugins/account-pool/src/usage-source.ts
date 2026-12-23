@@ -1,5 +1,6 @@
 import { type BbPluginApi } from "@get-bb/plugin-sdk";
-import type { AccountSummary } from "./contracts.js";
+import { accountPlan, type AccountSummary } from "./contracts.js";
+import { displayPlanLabel, modelWeeklyRows } from "./display.js";
 import type { AccountPoolHub } from "./hub.js";
 import { foldSubscriptions } from "./subscriptions.js";
 import {
@@ -8,6 +9,9 @@ import {
   usageFetchMethod,
   type UsageResource,
 } from "./usage-contract.js";
+
+export { accountPlan as usagePlan };
+export { displayPlanLabel as usagePlanLabel } from "./display.js";
 
 export function usageWindowLabel(
   minutes: number | null,
@@ -59,21 +63,6 @@ export function accountUsageWindows(
   ];
 }
 
-export function usagePlan(
-  account: Pick<AccountSummary, "subscriptionType" | "rateLimitTier">,
-): { id: string; label: string } | null {
-  const tier = account.rateLimitTier ?? "";
-  if (/max_20x/u.test(tier)) return { id: "ultra", label: "Ultra" };
-  if (/max_\d+x/u.test(tier)) return { id: "max", label: "Max" };
-  const subscription = account.subscriptionType;
-  return subscription
-    ? {
-        id: subscription.toLowerCase(),
-        label: subscription.charAt(0).toUpperCase() + subscription.slice(1),
-      }
-    : null;
-}
-
 export type WindowResetState = "open" | "rolled" | "expired";
 
 const ROLLED_WINDOW_GRACE_MS = 5 * 60 * 1_000;
@@ -86,15 +75,20 @@ export function windowResetState(
   return now - reset <= ROLLED_WINDOW_GRACE_MS ? "rolled" : "expired";
 }
 
-export { displayPlanLabel as usagePlanLabel } from "./display.js";
-import { displayPlanLabel, modelWeeklyRows } from "./display.js";
-
 function usageProviderId(provider: AccountSummary["provider"]): string {
   return provider === "claude"
     ? "claude-code"
     : provider === "gemini"
       ? "acp-antigravity-acp"
       : "codex";
+}
+
+function usageProviderOwner(provider: AccountSummary["provider"]): string {
+  return provider === "claude"
+    ? "Anthropic"
+    : provider === "gemini"
+      ? "Google"
+      : "OpenAI";
 }
 
 function accountKey(account: AccountSummary): string | null {
@@ -113,6 +107,7 @@ export function registerUsageSource(
   bb: BbPluginApi,
   hub: AccountPoolHub,
   isRoutingEnabled: (provider: AccountSummary["provider"]) => Promise<boolean>,
+  now: () => number = () => Date.now(),
 ) {
   bb.rpc.register(
     usageSourceRpcContract,
@@ -176,13 +171,18 @@ export function registerUsageSource(
         const read = async () => {
           await getAccount();
           signal.throwIfAborted();
-          if (!(await hub.refreshUsage(resourceId, refresh, signal)) && refresh)
+          if (
+            !(await hub.refreshUsage(resourceId, refresh, signal)) &&
+            refresh &&
+            hub.usageCheckFailure(resourceId) !== "rate-limited"
+          )
             throw new Error("Could not refresh account usage. Try again.");
           signal.throwIfAborted();
           const accounts = [await getAccount()];
           signal.throwIfAborted();
           const display = await hub.display(signal);
           signal.throwIfAborted();
+          const currentTime = now();
           const resources: UsageResource[] = accounts.map((account) => {
             const windows: Extract<
               UsageResource["usage"],
@@ -197,7 +197,7 @@ export function registerUsageSource(
               model: string | null,
             ) => {
               if (utilization === null) return;
-              const resetState = windowResetState(reset, Date.now());
+              const resetState = windowResetState(reset, currentTime);
               if (resetState === "expired") {
                 expiredWindows += 1;
                 return;
@@ -224,7 +224,13 @@ export function registerUsageSource(
               });
             };
             for (const window of accountUsageWindows(account)) {
-              add(window.id, window.label, window.utilization, window.resetAt, null);
+              add(
+                window.id,
+                window.label,
+                window.utilization,
+                window.resetAt,
+                null,
+              );
             }
             for (const { name, quota } of modelWeeklyRows(
               account,
@@ -254,10 +260,32 @@ export function registerUsageSource(
                 display.plans[account.id] ?? null,
               ),
             };
+            const hasCurrentWindow =
+              account.limitWindows.some(
+                (window) =>
+                  window.utilization !== null &&
+                  (window.resetAt === null || window.resetAt > currentTime),
+              ) ||
+              Object.values(account.familyWeekly).some(
+                (window) =>
+                  window !== null &&
+                  window.utilization !== null &&
+                  (window.resetAt === null || window.resetAt > currentTime),
+              );
+            const checkFailure = hub.usageCheckFailure(account.id);
+            const surfaceCheckFailure =
+              refresh || account.observedAt === null || !hasCurrentWindow;
             const error =
               (account.error === null
                 ? null
                 : "Usage could not be collected for this account. Try refreshing usage.") ??
+              (surfaceCheckFailure
+                ? checkFailure === "rate-limited"
+                  ? `${usageProviderOwner(account.provider)} is rate-limiting usage checks for this account.`
+                  : checkFailure === "failed"
+                    ? "Couldn’t check usage for this account."
+                    : null
+                : null) ??
               (account.observedAt === null
                 ? "Usage has not been observed for this account."
                 : expiredWindows > 0 && windows.length === 0

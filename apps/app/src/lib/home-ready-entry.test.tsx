@@ -25,11 +25,13 @@ vi.mock("../App", () => {
     ),
   };
 });
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-query")>()),
   QueryClientProvider: ({ children }: { children: React.ReactNode }) =>
     children,
 }));
-vi.mock("react-router-dom", () => ({
+vi.mock("react-router-dom", async (original) => ({
+  ...(await original<typeof import("react-router-dom")>()),
   BrowserRouter: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock("../components/AppErrorBoundary", () => ({
@@ -39,6 +41,14 @@ vi.mock("../components/ApplicationUrlDialog", () => ({
   ApplicationUrlDialog: () => null,
 }));
 vi.mock("../components/AppToaster", () => ({ AppToaster: () => null }));
+vi.mock("../components/ui/app-route-anchor", () => ({
+  RouteNavigationProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
+vi.mock("./plugin-action-context-provider", () => ({
+  PluginActionContextProvider: ({ children }: { children: React.ReactNode }) =>
+    children,
+}));
 vi.mock("../components/provider-cli/provider-cli-install-state", () => ({
   registerProviderCliInstallQueryClient: vi.fn(),
 }));
@@ -53,6 +63,9 @@ vi.mock("./query-client", () => ({
   installAppQueryClientBrowserEvents: vi.fn(),
 }));
 vi.mock("./app-query-client", () => ({ appQueryClient: {} }));
+vi.mock("./plugin-shell-access", () => ({
+  evictPluginShellOnAccessLoss: vi.fn(),
+}));
 vi.mock("./bb-desktop", () => ({
   applyAppFrameGeometry: vi.fn(),
   getBbDesktopInfo: vi.fn(),
@@ -84,7 +97,12 @@ it("test-change-reason: boot subscribes to installer state separately from job e
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {});
-  vi.stubGlobal("performance", { mark: vi.fn(), getEntriesByName: () => [] });
+  vi.stubGlobal("performance", {
+    mark: vi.fn(),
+    now: () => Date.now(),
+    timeOrigin: 0,
+    getEntriesByName: () => [],
+  });
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
     frames.push(callback),

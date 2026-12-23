@@ -5,7 +5,7 @@ import {
   useLayoutEffect,
   useState,
 } from "react";
-import { useSidebarContentElementRef } from "../ui/sidebar.js";
+import { useSidebarScrollArea } from "../ui/sidebar.js";
 import { observeSharedResize } from "@/lib/shared-resize-observer";
 
 export const SidebarListVisibleContext = createContext<boolean | undefined>(
@@ -14,12 +14,12 @@ export const SidebarListVisibleContext = createContext<boolean | undefined>(
 
 export function useSidebarListShown(): boolean {
   const visible = useContext(SidebarListVisibleContext);
-  const scrollElementRef = useSidebarContentElementRef();
+  const scrollArea = useSidebarScrollArea();
+  const element = scrollArea.kind === "sidebar" ? scrollArea.element : null;
   const canObserve = typeof ResizeObserver !== "undefined";
   const [shown, setShown] = useState(false);
   useLayoutEffect(() => {
     if (visible !== undefined || !canObserve) return;
-    const element = scrollElementRef?.current ?? null;
     if (element === null) {
       const fallback = setTimeout(() => setShown(true));
       return () => clearTimeout(fallback);
@@ -32,6 +32,6 @@ export function useSidebarListShown(): boolean {
         startTransition(() => setShown(nextShown));
       },
     });
-  }, [visible, canObserve, scrollElementRef]);
+  }, [visible, canObserve, element]);
   return visible ?? (canObserve ? shown : true);
 }

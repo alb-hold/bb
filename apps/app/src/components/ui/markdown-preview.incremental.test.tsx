@@ -19,7 +19,10 @@ import { makeThreadListEntry } from "@bb/test-helpers/domain-fixtures";
 import { ThreadTitleMentionResourcesProvider } from "@/components/thread/ThreadTitleMentions";
 import { threadQueryKey } from "@/hooks/queries/query-keys";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import {
+  TestQueryClientProvider,
+  createQueryClientTestHarness,
+} from "@/test/queryClientTestHarness";
 import { RouteNavigationProvider } from "./app-route-anchor";
 import type { MarkdownLinkRouting } from "./markdown-link-routing";
 import { buildThreadHostFileContentUrl } from "@/lib/file-content-urls";
@@ -87,14 +90,21 @@ function countingDirective(leg: PreviewLeg) {
 
 function legMessageDirectives(leg: PreviewLeg) {
   return {
-    registry: buildMessageDirectiveRegistry([
+    registry: buildMessageDirectiveRegistry(
+      [
+        {
+          id: "inline-vis",
+          pluginId: "demo",
+          generation: 1,
+          component: countingDirective(leg),
+        },
+      ],
       {
-        id: "inline-vis",
-        pluginId: "demo",
-        generation: 1,
-        component: countingDirective(leg),
+        unclaimed: "literal",
+        picks: {},
+        boot: { bbPluginIds: new Set(), settledOnce: true },
       },
-    ]),
+    ),
     message: {
       id: "msg_stream",
       threadId: "thr_stream",
@@ -271,7 +281,9 @@ const CURATED_DOCUMENTS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 beforeAll(async () => {
-  const view = render(<MarkdownPreview content={"$$\nx\n$$"} />);
+  const view = render(<MarkdownPreview content={"$$\nx\n$$"} />, {
+    wrapper: TestQueryClientProvider,
+  });
   await waitFor(() =>
     expect(view.container.querySelector(".katex-display")).not.toBeNull(),
   );
@@ -301,6 +313,7 @@ describe("MarkdownPreview incremental blocks", () => {
           '<video src="https://example.com/clip.mp4" controls></video>\n\n::inline-vis{file="a.html"}\n\n@thread:thr_mentioned'
         }
       />,
+      { wrapper: TestQueryClientProvider },
     );
     expect(container.querySelector("video")).not.toBeNull();
     expect(
@@ -414,6 +427,41 @@ describe("MarkdownPreview incremental blocks", () => {
         renders: 1,
       });
     }
+  });
+
+  it("keeps an open details element and settled paragraphs from the first render through the next token", () => {
+    const { wrapper } = createQueryClientTestHarness();
+    const body =
+      "Intro paragraph.\n\n<details>\n<summary>More</summary>\n\nHidden **bold**.\n\n</details>\n\nStreaming";
+    const view = render(
+      <PreviewTree
+        allowHtml
+        content={body}
+        leg="incremental"
+        wrapper={wrapper}
+      />,
+    );
+    const details = view.container.querySelector("details");
+    const paragraphs = [...view.container.querySelectorAll("p")];
+    expect(details).not.toBeNull();
+    details!.open = true;
+    view.rerender(
+      <PreviewTree
+        allowHtml
+        content={`${body} tail`}
+        leg="incremental"
+        wrapper={wrapper}
+      />,
+    );
+    expect(view.container.querySelector("details")).toBe(details);
+    expect(details!.open).toBe(true);
+    const nextParagraphs = [...view.container.querySelectorAll("p")];
+    paragraphs.slice(0, -1).forEach((paragraph, index) => {
+      expect(nextParagraphs[index]).toBe(paragraph);
+    });
+    expect([...view.container.querySelectorAll("p")].at(-1)?.textContent).toBe(
+      "Streaming tail",
+    );
   });
 
   it("only appends DOM for new blocks and never mutates settled blocks while content grows", () => {

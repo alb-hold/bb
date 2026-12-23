@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-
 import * as domain from "@bb/domain";
-
 import {
   setupCommandOutputTestEnvironment,
   collectLogPayloads,
@@ -68,6 +66,32 @@ describe("bb thread list command output", () => {
       }
     },
   );
+
+  it("reads a scoped sidebar page and returns the continuation cursor", async () => {
+    const response = { threads: [], nextCursor: "following" };
+    const page = vi.fn(async () => response);
+    stubServerApi({ "v1.threads.sidebar-page.$get": page });
+
+    await runCommand(
+      [
+        "thread",
+        "sidebar-page",
+        "--section",
+        "sec_later",
+        "--cursor",
+        "current",
+        "--limit",
+        "2",
+        "--json",
+      ],
+      register,
+    );
+
+    expect(page).toHaveBeenCalledWith({
+      query: { sectionId: "sec_later", cursor: "current", limit: "2" },
+    });
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify(response, null, 2));
+  });
 
   it("bb thread list supports parent-thread filtering", async () => {
     const list = vi.fn(async () => []);
@@ -295,6 +319,37 @@ describe("bb thread list command output", () => {
       });
     },
   );
+
+  it("bb thread list pages with --limit and --offset and names the next offset when the page is full", async () => {
+    const list = vi.fn(async () =>
+      ["thread-a", "thread-b"].map((id) =>
+        makeThreadListFixture({
+          id,
+          projectId: "proj-1",
+          providerId: "codex",
+          status: "idle",
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      ),
+    );
+    stubServerApi({
+      "v1.threads.$get": list,
+      "v1.projects.$get": async () => [{ id: "proj-1", name: "Alpha" }],
+    });
+
+    await runCommand(
+      ["thread", "list", "--limit", "2", "--offset", "4"],
+      register,
+    );
+
+    expect(list).toHaveBeenCalledWith({
+      query: { fields: "summary", archived: "false", limit: "2", offset: "4" },
+    });
+    expect(console.error).toHaveBeenCalledWith(
+      "(Showing 2 threads from offset 4; more may follow. Use --offset 6 for the next page.)",
+    );
+  });
 
   it("bb thread list rejects --archived with --include-archived", async () => {
     const list = vi.fn(async () => []);

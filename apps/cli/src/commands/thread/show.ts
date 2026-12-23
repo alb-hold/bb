@@ -1,3 +1,4 @@
+import { outputJson, printJsonResult } from "../../command-result.js";
 import {
   GIT_PLUGIN_ID,
   type WorkspaceDiffTarget,
@@ -6,6 +7,7 @@ import {
   estimateCompactionSavings,
   summarizeTokenWeather,
   type Environment,
+  type ResolvedThreadExecutionOptions,
   type ThreadEventRow,
   type ThreadTimelinePendingTodos,
 } from "@bb/domain";
@@ -38,6 +40,7 @@ import {
 import { GITHUB_PR_STATUS_PLUGIN_ID } from "bb-plugin-bb--github-pr-status/read-contract";
 import { z } from "zod";
 import {
+  type ThreadFailedTurn,
   type ThreadTimelineResponse,
   type TimelineConversationRow,
   THREAD_EVENT_LIST_PAGE_SIZE,
@@ -45,11 +48,7 @@ import {
 } from "@bb/server-contract";
 import { action } from "../../action.js";
 import { createCliBbSdk } from "../../client.js";
-import {
-  getErrorMessage,
-  outputJson,
-  requireThreadIdOrSelf,
-} from "../helpers.js";
+import { getErrorMessage, requireThreadIdOrSelf } from "../helpers.js";
 import {
   type ThreadEnvironmentInfo,
   fetchEnvironmentInfo,
@@ -97,6 +96,7 @@ interface HeldInboxMessage {
 interface ThreadStatusPayload {
   lastError?: string | null;
   thread: ThreadGetResult;
+  executionOptions: ResolvedThreadExecutionOptions | null;
   heldMessages?: HeldInboxMessage[];
 }
 
@@ -126,8 +126,14 @@ type ThreadShowEnvironmentJsonPayload = Environment & {
   pullRequest: ThreadShowPullRequestPayload;
 };
 
+interface ThreadShowWorkEnvironment {
+  id: string;
+  pullRequest: ThreadShowPullRequestPayload;
+}
+
 interface ThreadShowJsonPayload extends ThreadStatusPayload {
   environment: ThreadShowEnvironmentJsonPayload | null;
+  workEnvironments: ThreadShowWorkEnvironment[];
   pendingTodos: ThreadTimelinePendingTodos | null;
   execution: ThreadExecutionProfileResult | null;
   nativeTerminal?: NativeTerminalThreadResult | null;
@@ -537,7 +543,10 @@ export function registerShowCommand(
       action(async (id: string | undefined, opts: ThreadShowCommandOptions) => {
         const threadId = requireThreadIdOrSelf(id, opts);
         const sdk = createCliBbSdk(getUrl());
-        const thread = await sdk.threads.get({ threadId });
+        const [thread, executionOptions] = await Promise.all([
+          sdk.threads.get({ threadId }),
+          sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null),
+        ]);
         const lastError =
           thread.status === "error"
             ? await fetchLastThreadErrorMessage(sdk, threadId)
@@ -550,6 +559,7 @@ export function registerShowCommand(
         const statusPayload: ThreadStatusPayload = {
           ...(thread.status === "error" ? { lastError } : {}),
           thread,
+          executionOptions,
           ...(heldMessages.length > 0 ? { heldMessages } : {}),
         };
         const [childSummary, spendSummary, usageTimeline] = await Promise.all([
@@ -658,37 +668,48 @@ export function registerShowCommand(
           });
         }
 
-        const fetchedPullRequest = thread.environmentId
-          ? await fetchPullRequest({
-              environmentId: thread.environmentId,
-              sdk,
-            })
-          : null;
-
-        const environmentInfo = thread.environmentId
-          ? await fetchEnvironmentInfo({
-              environmentId: thread.environmentId,
-              sdk,
-            })
-          : null;
-
-        const pendingTodos = await fetchThreadPendingTodos({
-          sdk,
-          threadId,
-        });
-        const [execution, nativeTerminal] = await Promise.all([
-          sdk.threads.executionProfile({ threadId }).catch(() => null),
-          sdk.nativeTerminals.get({ threadId }).catch(() => null),
-        ]);
+        const pullRequestRead = thread.environmentId
+          ? fetchPullRequest({ environmentId: thread.environmentId, sdk })
+          : Promise.resolve(null);
+        const workEnvironmentsRead = Promise.all(
+          thread.workEnvironmentIds.map(
+            async (id): Promise<ThreadShowWorkEnvironment> => ({
+              id,
+              pullRequest: await fetchPullRequest({ environmentId: id, sdk }),
+            }),
+          ),
+        );
+        const pendingTodosRead = fetchThreadPendingTodos({ sdk, threadId });
+        const executionRead = sdk.threads
+          .executionProfile({ threadId })
+          .catch(() => null);
+        const nativeTerminalRead = sdk.nativeTerminals
+          .get({ threadId })
+          .catch(() => null);
 
         if (opts.json) {
-          const environment = await getEnvironment();
+          const [
+            environment,
+            fetchedPullRequest,
+            workEnvironments,
+            pendingTodos,
+            execution,
+            nativeTerminal,
+          ] = await Promise.all([
+            getEnvironment(),
+            pullRequestRead,
+            workEnvironmentsRead,
+            pendingTodosRead,
+            executionRead,
+            nativeTerminalRead,
+          ]);
           const jsonPayload: ThreadShowJsonPayload = {
             ...statusPayload,
             environment: threadShowEnvironmentJson(
               environment,
               fetchedPullRequest,
             ),
+            workEnvironments,
             pendingTodos,
             execution,
             ...(nativeTerminal !== null ? { nativeTerminal } : {}),
@@ -710,7 +731,34 @@ export function registerShowCommand(
           return;
         }
 
-        printThreadStatus(statusPayload, environmentInfo, fetchedPullRequest);
+        const [
+          environmentInfo,
+          fetchedPullRequest,
+          workEnvironments,
+          pendingTodos,
+          execution,
+          nativeTerminal,
+        ] = await Promise.all([
+          getEnvironment().then(
+            (environment) =>
+              environment === null
+                ? null
+                : fetchEnvironmentInfo({ environment, sdk }),
+            () => null,
+          ),
+          pullRequestRead,
+          workEnvironmentsRead,
+          pendingTodosRead,
+          executionRead,
+          nativeTerminalRead,
+        ]);
+
+        printThreadStatus(
+          statusPayload,
+          environmentInfo,
+          fetchedPullRequest,
+          workEnvironments,
+        );
         if (nativeTerminal !== null) {
           printNativeSession(nativeTerminal);
         } else {
@@ -845,7 +893,7 @@ export function registerShowCommand(
                 ),
                 afterSeq: opts.afterSeq,
               });
-          console.log(JSON.stringify(events.rows, null, 2));
+          printJsonResult(events.rows);
           if (events.hasMore) {
             const lastSeq = events.rows[events.rows.length - 1]?.seq;
             console.error(
@@ -894,10 +942,13 @@ export function registerShowCommand(
           page = older.timelinePage;
         }
         const color = process.stdout.isTTY === true && !process.env.NO_COLOR;
-        const text = formatThreadTimelineText(rows, {
-          verbose: format === "verbose",
-          color,
-        });
+        const text = formatThreadTimelineText(
+          [...rows, ...timeline.pendingSteers],
+          {
+            verbose: format === "verbose",
+            color,
+          },
+        );
         const notice =
           page.olderCursor !== null
             ? `(Showing the newest ${page.returnedSegmentCount} user-message turns; older history omitted. Use --limit <n> (max ${THREAD_LOG_TIMELINE_SEGMENT_LIMIT_MAX}) or --all to see more.)`
@@ -933,8 +984,9 @@ function printThreadStatus(
   payload: ThreadStatusPayload,
   environmentInfo: ThreadEnvironmentInfo | null,
   pullRequest: FetchedPullRequest | null,
+  workEnvironments: readonly ThreadShowWorkEnvironment[],
 ): void {
-  const { thread } = payload;
+  const { thread, executionOptions } = payload;
   console.log(`Thread: ${thread.id}`);
   const status =
     thread.hasPendingInteraction || thread.runtime?.nativeSetupWaiting === true
@@ -964,10 +1016,18 @@ function printThreadStatus(
   if (payload.lastError != null) {
     console.log(`  Error: ${payload.lastError}`);
   }
+  if (thread.failedTurn !== null) {
+    console.log(`  ${describeFailedTurn(thread.id, thread.failedTurn)}`);
+  }
   if (thread.title) {
     console.log(`  Title: ${thread.title}`);
   }
   console.log(`  Project: ${thread.projectId}`);
+  console.log(`  Provider: ${thread.providerId}`);
+  if (executionOptions !== null) {
+    console.log(`  Model: ${executionOptions.model}`);
+    console.log(`  Reasoning level: ${executionOptions.reasoningLevel}`);
+  }
   if (thread.parentThreadId) {
     console.log(`  Parent: ${thread.parentThreadId}`);
     console.log(`  Parent notifications: ${thread.parentNotifications}`);
@@ -981,6 +1041,10 @@ function printThreadStatus(
   } else if (thread.environmentId) {
     console.log(`  Environment: ${thread.environmentId}`);
     printEnvironmentPullRequest(pullRequest);
+  }
+  for (const workEnvironment of workEnvironments) {
+    console.log(`  Work environment: ${workEnvironment.id}`);
+    printEnvironmentPullRequest(workEnvironment.pullRequest);
   }
   console.log(`  Created: ${new Date(thread.createdAt).toLocaleString()}`);
   console.log(`  Updated: ${new Date(thread.updatedAt).toLocaleString()}`);
@@ -1014,6 +1078,19 @@ async function fetchLastThreadErrorMessage(
     }
     beforeSeq = String(last.seq);
   }
+}
+
+function describeFailedTurn(
+  threadId: string,
+  failedTurn: ThreadFailedTurn,
+): string {
+  const received = failedTurn.inputAccepted
+    ? "the agent received it"
+    : "the agent never received it";
+  const next = failedTurn.retryQueued
+    ? "a retry is queued"
+    : `retry with bb thread retry ${threadId}`;
+  return `Failed turn: ${failedTurn.turnRequestId} (${received}; ${next})`;
 }
 
 function printEnvironmentPullRequest(
@@ -1089,7 +1166,7 @@ async function printThreadLogMessage(
     after: context,
   });
   if (format === "json") {
-    console.log(JSON.stringify(result, null, 2));
+    printJsonResult(result);
     return;
   }
   const color = process.stdout.isTTY === true && !process.env.NO_COLOR;

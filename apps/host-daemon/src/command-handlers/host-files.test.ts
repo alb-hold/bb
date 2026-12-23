@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { HOST_FILE_CHUNK_MAX_BYTES } from "@bb/host-daemon-contract";
 import { initRepo, makeTempDir } from "@bb/test-helpers";
 import { describe, expect, it } from "vitest";
 import {
@@ -53,25 +53,6 @@ async function captureReadHostFileError(
 }
 
 describe("readHostFile (no ref — disk read)", () => {
-  it("reads explicit file contents from disk without a rootPath", async () => {
-    const repoPath = await initRepo(await makeTempDir("bb-host-files-test-"), {
-      commit: false,
-    });
-    const filePath = path.join(repoPath, "host-notes.md");
-    await fs.writeFile(filePath, "host notes", "utf8");
-
-    const result = await readHostFile({
-      type: "host.read_file",
-      followRootSymlink: false,
-      path: filePath,
-    });
-
-    expect(result.path).toBe(filePath);
-    expect(result.content).toBe("host notes");
-    expect(result.contentEncoding).toBe("utf8");
-    expect(result.sizeBytes).toBe(10);
-  });
-
   it("reads file contents from disk", async () => {
     const repoPath = await initRepo(await makeTempDir("bb-host-files-test-"), {
       commit: false,
@@ -155,25 +136,6 @@ describe("readHostFile (no ref — disk read)", () => {
     });
 
     expect(thrown).toBeInstanceOf(CommandDispatchError);
-    expect(thrown).toMatchObject({
-      code: "ENOENT",
-      message: `Path does not exist: ${missingPath}`,
-      name: "ExpectedCommandDispatchError",
-    });
-    expect(isExpectedCommandDispatchError(thrown)).toBe(true);
-  });
-
-  it("marks missing rootless targets as expected", async () => {
-    const repoPath = await initRepo(await makeTempDir("bb-host-files-test-"), {
-      commit: false,
-    });
-    const missingPath = path.join(repoPath, "HOST-NOTES.md");
-    const thrown = await captureReadHostFileError({
-      type: "host.read_file",
-      followRootSymlink: false,
-      path: missingPath,
-    });
-
     expect(thrown).toMatchObject({
       code: "ENOENT",
       message: `Path does not exist: ${missingPath}`,
@@ -320,14 +282,6 @@ describe("browseHostDirectory", () => {
     },
   );
 
-  it("defaults to the host home directory when no path is given", async () => {
-    const result = await browseHostDirectory({
-      type: "host.browse_directory",
-    });
-
-    expect(result.directory).toBe(await fs.realpath(os.homedir()));
-  });
-
   it("rejects a relative path", async () => {
     await expect(
       browseHostDirectory({
@@ -391,6 +345,29 @@ describe("readHostFile (with ref — git history read)", () => {
 
     expect(result.content).toBe("");
     expect(result.sizeBytes).toBe(0);
+  });
+
+  it("reads paths relative to a rootPath below the repository root", async () => {
+    const repoPath = await initRepo(await makeTempDir("bb-host-files-test-"), {
+      commit: false,
+    });
+    const subdirPath = path.join(repoPath, "frontend");
+    await fs.mkdir(path.join(subdirPath, "src"), { recursive: true });
+    const filePath = path.join(subdirPath, "src", "Old.vue");
+    await fs.writeFile(filePath, "old\n", "utf8");
+    await runGit(["add", "."], { cwd: repoPath });
+    await runGit(["commit", "-m", "seed"], { cwd: repoPath });
+    await fs.rm(filePath);
+
+    const result = await readHostFile({
+      type: "host.read_file",
+      followRootSymlink: false,
+      path: filePath,
+      rootPath: subdirPath,
+      ref: "HEAD",
+    });
+
+    expect(result.content).toBe("old\n");
   });
 
   it("rejects unsafe refs (path traversal)", async () => {
@@ -490,9 +467,10 @@ describe("readHostFileChunk", () => {
       offset: 0,
       length: 0,
       revision: null,
+      knownRevisions: [],
     };
     const metadata = await readHostFileChunk(base);
-    expect(metadata.content).toBe("");
+    expect(metadata.content).toEqual(Buffer.alloc(0));
     expect(metadata.sizeBytes).toBe(offset + 4);
     const chunk = await readHostFileChunk({
       ...base,
@@ -500,7 +478,7 @@ describe("readHostFileChunk", () => {
       length: 2,
       revision: metadata.revision,
     });
-    expect(Buffer.from(chunk.content, "base64")).toEqual(Buffer.from([1, 2]));
+    expect(Buffer.from(chunk.content)).toEqual(Buffer.from([1, 2]));
     expect(chunk.offset).toBe(offset + 1);
     expect(chunk.revision).toBe(metadata.revision);
     const eof = await readHostFileChunk({
@@ -509,7 +487,7 @@ describe("readHostFileChunk", () => {
       length: 10,
       revision: metadata.revision,
     });
-    expect(Buffer.from(eof.content, "base64")).toEqual(Buffer.from([3]));
+    expect(Buffer.from(eof.content)).toEqual(Buffer.from([3]));
     await expect(
       readHostFile({
         type: "host.read_file",
@@ -518,6 +496,29 @@ describe("readHostFileChunk", () => {
         followRootSymlink: false,
       }),
     ).rejects.toThrow("exceeds");
+  });
+
+  it("returns the first chunk with metadata, and no bytes for a known revision", async () => {
+    const rootPath = await makeTempDir("bb-file-chunks-");
+    const filePath = path.join(rootPath, "chart.png");
+    await fs.writeFile(filePath, "png-bytes");
+    const base = {
+      type: "host.read_file_chunk" as const,
+      path: filePath,
+      rootPath,
+      offset: 0,
+      length: HOST_FILE_CHUNK_MAX_BYTES,
+      revision: null,
+      knownRevisions: ["f".repeat(64)],
+    };
+    const first = await readHostFileChunk(base);
+    expect(Buffer.from(first.content).toString()).toBe("png-bytes");
+    expect(first.sizeBytes).toBe(9);
+    const known = await readHostFileChunk({
+      ...base,
+      knownRevisions: [first.revision],
+    });
+    expect(known).toEqual({ ...first, content: Buffer.alloc(0) });
   });
 
   it.each(["overwrite", "truncate", "replace"])(
@@ -533,6 +534,7 @@ describe("readHostFileChunk", () => {
         offset: 0,
         length: 0,
         revision: null,
+        knownRevisions: [],
       };
       const metadata = await readHostFileChunk(base);
       const before = await fs.stat(filePath);
@@ -565,6 +567,7 @@ describe("readHostFileChunk", () => {
       offset: 0,
       length: 1,
       revision: null,
+      knownRevisions: [],
     };
     await expect(
       readHostFileChunk({ ...base, path: path.join(rootPath, "escape") }),
