@@ -187,16 +187,29 @@ export function nativeHolderSocketPath(args: {
   return path.join(args.tmpDir, "bb-native-terminals", name);
 }
 
-export function defaultNativeHolderSocketPath(
-  baseUrl: string,
-  threadId: string,
-): string {
-  return nativeHolderSocketPath({
-    baseUrl,
-    home: os.homedir(),
-    threadId,
-    tmpDir: os.tmpdir(),
-  });
+export function resolveNativeHolderSocketPath(args: {
+  baseUrl: string;
+  env: NodeJS.ProcessEnv;
+  home?: string;
+  threadId: string;
+  tmpDir?: string;
+}): string {
+  const pathFor = (baseUrl: string): string =>
+    nativeHolderSocketPath({
+      baseUrl,
+      home: args.home ?? os.homedir(),
+      threadId: args.threadId,
+      tmpDir: args.tmpDir ?? os.tmpdir(),
+    });
+  const scoped = pathFor(
+    args.env.BB_NATIVE_TERMINAL_SCOPE_URL?.trim() || args.baseUrl,
+  );
+  const unscoped = pathFor(args.baseUrl);
+  return scoped !== unscoped &&
+    !nativeHolderProcessIsAlive(scoped) &&
+    nativeHolderProcessIsAlive(unscoped)
+    ? unscoped
+    : scoped;
 }
 
 export function nativeHolderStatusSocketPath(socketPath: string): string {

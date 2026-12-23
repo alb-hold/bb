@@ -39,6 +39,7 @@ import {
   type NativeHolderWaitProgress,
   openNativeHolderConnection,
   pipeNativeHolderClient,
+  resolveNativeHolderSocketPath,
   runNativeHolder,
   waitForNativeHolder,
   writeNativeHolderAttachMarker,
@@ -3334,6 +3335,80 @@ describe("native holder socket path", () => {
     expect(live.startsWith("/Users/a/.bb/native-terminals/thr_abc-")).toBe(
       true,
     );
+  });
+
+  describe("behind a host daemon proxy", () => {
+    const SERVER_URL = "https://bb.example.test";
+    const PROXY_URL = "http://127.0.0.1:40555";
+
+    function resolver(env: NodeJS.ProcessEnv) {
+      const home = mkdtempSync(path.join(os.tmpdir(), "bb-scope-"));
+      tempDirs.push(home);
+      const args = { home, threadId: "thr_abc", tmpDir: home };
+      return {
+        named: (baseUrl: string) => {
+          const socketPath = nativeHolderSocketPath({ ...args, baseUrl });
+          mkdirSync(path.dirname(socketPath), { recursive: true });
+          return socketPath;
+        },
+        resolve: (baseUrl: string) =>
+          resolveNativeHolderSocketPath({ ...args, baseUrl, env }),
+      };
+    }
+
+    it("reattaches to the same CLI after the proxy came back on another port", async () => {
+      const { named, resolve } = resolver({
+        BB_NATIVE_TERMINAL_SCOPE_URL: SERVER_URL,
+      });
+      named(SERVER_URL);
+      const started = resolve(PROXY_URL);
+      const held = startHolder(started, ECHO_LOOP);
+      const first = await attach(started);
+      const pid = (await first.waitFor(/started:(\d+)/u))[1];
+      first.socket.destroy();
+
+      const second = await attach(resolve("http://127.0.0.1:51999"));
+      second.type("again\r");
+      await second.waitFor(new RegExp(`got:again:${pid}`, "u"));
+      second.type("\u0004");
+      await expect(held).resolves.toBe(7);
+    });
+
+    it("finds a live CLI that was started under the proxy URL instead of starting a second one", async () => {
+      const { named, resolve } = resolver({
+        BB_NATIVE_TERMINAL_SCOPE_URL: SERVER_URL,
+      });
+      const unscoped = named(PROXY_URL);
+      const held = startHolder(unscoped, ECHO_LOOP);
+      const client = await attach(unscoped);
+      await client.waitFor(/started:/u);
+
+      expect(resolve(PROXY_URL)).toBe(unscoped);
+
+      client.type("\u0004");
+      await expect(held).resolves.toBe(7);
+      expect(resolve(PROXY_URL)).toBe(named(SERVER_URL));
+    });
+
+    it("never resolves to another server's CLI", async () => {
+      const { named, resolve } = resolver({
+        BB_NATIVE_TERMINAL_SCOPE_URL: "http://127.0.0.1:38999",
+      });
+      const live = named(SERVER_URL);
+      const held = startHolder(live, ECHO_LOOP);
+      const client = await attach(live);
+      await client.waitFor(/started:/u);
+
+      expect(resolve(PROXY_URL)).toBe(named("http://127.0.0.1:38999"));
+
+      client.type("\u0004");
+      await expect(held).resolves.toBe(7);
+    });
+
+    it("uses the bb URL itself when the daemon named no server", () => {
+      const { named, resolve } = resolver({});
+      expect(resolve(PROXY_URL)).toBe(named(PROXY_URL));
+    });
   });
 
   it("falls back to the temp dir when the home path is too long for a unix socket", () => {
