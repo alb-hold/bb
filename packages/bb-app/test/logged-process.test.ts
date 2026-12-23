@@ -3784,10 +3784,15 @@ fs.renameSync = function (source, destination) {
     });
 
     expect(await waitForExit(child)).toBe(0);
-    expect(statSync(previousPath).size).toBe(10 * 1024 * 1024);
-    expect(readFileSync(previousPath, "utf8").endsWith("last line\n")).toBe(
-      true,
-    );
+    await child.writerExit;
+    expect(existsSync(previousPath)).toBe(false);
+    const captures = uniqueFamilyFiles(logDir, "server")
+      .map((path) => readFileSync(path, "utf8"))
+      .filter((contents) => contents.length > 0);
+    expect(captures.map((contents) => contents.length)).toEqual([
+      10 * 1024 * 1024,
+    ]);
+    expect(captures[0].endsWith("last line\n")).toBe(true);
   });
 
   it("fails instead of falling back to terminal output when logs cannot be opened", () => {
