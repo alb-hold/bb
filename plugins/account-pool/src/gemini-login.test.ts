@@ -29,6 +29,16 @@ function spawnsOf(script: string): number {
     .mock.calls.filter((call) => Array.isArray(call[1]) && call[1].includes(script)).length;
 }
 
+function spawnedPid(control: string): number {
+  const { calls, results } = vi.mocked(spawn).mock;
+  const result = results[
+    calls.findIndex((call) => Array.isArray(call[1]) && call[1].includes(control))
+  ];
+  if (result?.type !== "return" || result.value.pid === undefined)
+    throw new Error(`No process was started for ${control}`);
+  return result.value.pid;
+}
+
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const FAKE_RUNTIME = path.join(FIXTURES, "fake-antigravity-acp.mjs");
 const FAKE_CHROME = path.join(FIXTURES, "fake-chrome.mjs");
@@ -189,10 +199,7 @@ describe("readAntigravityRuntimeVersion", () => {
     expect(error).toBeInstanceOf(GeminiLoginError);
     expect((error as GeminiLoginError).reason).toBe("runtime_version");
     expect((error as Error).message).toMatch(/could not read the installed antigravity-acp runtime version/u);
-    const env = JSON.parse(await fs.readFile(path.join(runtime.control, "env.json"), "utf8")) as {
-      pid: number;
-    };
-    expect(isAlive(env.pid)).toBe(false);
+    expect(isAlive(spawnedPid(runtime.control))).toBe(false);
   });
 
   it("fails with runtime_missing when no antigravity-acp agent is configured", async () => {
