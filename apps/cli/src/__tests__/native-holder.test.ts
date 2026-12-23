@@ -3342,7 +3342,8 @@ describe("native holder socket path", () => {
     const PROXY_URL = "http://127.0.0.1:40555";
 
     function resolver(env: NodeJS.ProcessEnv) {
-      const home = mkdtempSync(path.join(os.tmpdir(), "bb-scope-"));
+      const shortTmp = existsSync("/tmp") ? "/tmp" : os.tmpdir();
+      const home = mkdtempSync(path.join(shortTmp, "bb-scope-"));
       tempDirs.push(home);
       const args = { home, threadId: "thr_abc", tmpDir: home };
       return {
