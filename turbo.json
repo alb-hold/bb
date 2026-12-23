@@ -68,7 +68,14 @@
     // app components against, so a manifest edit must re-run it.
     "@bb/app#test": {
       "env": ["BB_CI_TEST_SHARD"],
-      "dependsOn": ["//#ensure-native-modules", "@bb/server#topo", "topo"],
+      // The global setup finds Chromium through plugins/thread-list, which
+      // imports the built @get-bb/plugin-sdk/process entry.
+      "dependsOn": [
+        "//#ensure-native-modules",
+        "@bb/server#topo",
+        "@get-bb/plugin-sdk#build",
+        "topo"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/CHANGELOG.md",
