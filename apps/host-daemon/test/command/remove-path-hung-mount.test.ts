@@ -115,14 +115,19 @@ async function stopFuseMount(
     await delay(10);
   }
   fuse.kill("SIGSTOP");
-  const exit = await execFileAsync("timeout", ["2", "stat", mountPoint]).then(
-    () => 0,
-    (error: { code?: unknown }) => error.code,
-  );
-  if (exit !== 124)
+  const probe = spawn("stat", [mountPoint], { stdio: "ignore" });
+  const exited = once(probe, "exit");
+  const answer = await Promise.race([
+    exited.then(([code, signal]) => `exited ${String(code ?? signal)}`),
+    delay(2_000, null),
+  ]);
+  if (answer !== null)
     throw new Error(
-      `BLOCKED-precondition: stat of the stopped mount ${mountPoint} exited ${String(exit)}, not 124`,
+      `BLOCKED-precondition: stat of the stopped mount ${mountPoint} ${answer} instead of hanging`,
     );
+  probe.kill("SIGKILL");
+  probe.unref();
+  await Promise.race([exited, delay(1_000)]);
   if (fuse.pid === undefined)
     throw new Error("BLOCKED-precondition: fuse-overlayfs has no pid");
   return fuse.pid;

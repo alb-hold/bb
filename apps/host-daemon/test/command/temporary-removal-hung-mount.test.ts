@@ -114,14 +114,19 @@ async function targetInStoppedMount(): Promise<{
   await fs.mkdir(target);
   await fs.writeFile(path.join(target, "evidence.txt"), "bundle");
   fuse.kill("SIGSTOP");
-  const exit = await execFileAsync("timeout", ["2", "ls", target]).then(
-    () => 0,
-    (error: { code?: unknown }) => error.code,
-  );
-  if (exit !== 124)
+  const probe = spawn("ls", [target], { stdio: "ignore" });
+  const exited = once(probe, "exit");
+  const answer = await Promise.race([
+    exited.then(([code, signal]) => `exited ${String(code ?? signal)}`),
+    delay(2_000, null),
+  ]);
+  if (answer !== null)
     throw new Error(
-      `BLOCKED-precondition: listing ${target} on the stopped mount exited ${String(exit)}, not 124`,
+      `BLOCKED-precondition: listing ${target} on the stopped mount ${answer} instead of hanging`,
     );
+  probe.kill("SIGKILL");
+  probe.unref();
+  await Promise.race([exited, delay(1_000)]);
   return { fuse, target };
 }
 
