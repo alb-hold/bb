@@ -506,6 +506,13 @@ export async function runNativeHolder(
     resolveExit(code);
   };
 
+  const hangUp = (reason: string): void => {
+    if (finishReason === "child exited" || finishReason === "process exit") {
+      finishReason = reason;
+    }
+    pty?.kill("SIGHUP");
+  };
+
   const applySize = (next: TerminalSize): void => {
     if (ptyExited) return;
     const activePty = pty;
@@ -819,8 +826,7 @@ export async function runNativeHolder(
           return;
         }
         if (Date.now() - detachedSince >= reapAfterMs) {
-          finishReason = "reap after detach";
-          pty.kill("SIGHUP");
+          hangUp("reap after detach");
         }
       },
       Math.min(NATIVE_HOLDER_REAP_CHECK_MS, reapAfterMs),
@@ -845,8 +851,7 @@ export async function runNativeHolder(
             if (client !== null) return;
             unreachableSince = null;
             if (state === "closed-for-good") {
-              finishReason = "explicit close";
-              pty?.kill("SIGHUP");
+              hangUp("explicit close");
             } else if (state === "awaiting-daemon") {
               pauseReap("bb awaits the host daemon");
             } else {
@@ -859,8 +864,7 @@ export async function runNativeHolder(
             unreachableSince ??= now;
             if (now - unreachableSince >= unreachableReapAfterMs) {
               pausedFor = null;
-              finishReason = "reap after unreachable";
-              pty?.kill("SIGHUP");
+              hangUp("reap after unreachable");
               return;
             }
             pauseReap("bb unreachable");

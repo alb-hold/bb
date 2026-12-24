@@ -3123,6 +3123,62 @@ describe("checking whether bb closed a native terminal for good", () => {
     );
   });
 
+  it.each([
+    [
+      "reap after unreachable",
+      () => Promise.reject(new NativeBbUnreachableError("no answer")),
+    ],
+    ["explicit close", () => Promise.resolve("closed-for-good" as const)],
+  ] as const)(
+    "still reports %s when the CLI takes longer than the reap window to exit",
+    async (reason, firstCheck) => {
+      let checks = 0;
+      const socketPath = socketIn();
+      const marker = claimTestHolderMarker(socketPath);
+      const held = runNativeHolder({
+        socketPath,
+        holderMarkerGeneration: marker.generation,
+        holderMarkerToken: marker.token,
+        cwd: os.tmpdir(),
+        env: { ...process.env, PS1: "" },
+        reapAfterMs: 50,
+        unreachableReapAfterMs: 0,
+        detachedCheckIntervalMs: 25,
+        checkTerminal: () => {
+          checks += 1;
+          return checks === 1 ? firstCheck() : new Promise(() => undefined);
+        },
+        prepare: async () => ({
+          command: "/bin/sh",
+          args: [
+            "-c",
+            'trap "trap : HUP; sleep 0.4; exit 3" HUP; echo "started:$$"; while :; do sleep 0.05; done',
+          ],
+        }),
+        spawnPty: (process, options) =>
+          spawnPty(process.command, process.args, {
+            name: "xterm-256color",
+            cols: options.cols,
+            rows: options.rows,
+            cwd: options.cwd,
+            env: options.env,
+          }),
+      });
+      const client = await attach(socketPath);
+      await client.waitFor(/started:\d+/u);
+      client.socket.destroy();
+      await expect(held).resolves.toBe(3);
+      const events = readFileSync(
+        socketPath.replace(/\.sock$/u, ".log"),
+        "utf8",
+      )
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(events.at(-1)).toMatchObject({ event: "holder-finish", reason });
+    },
+  );
+
   it("keeps the same shell PID and replays output across a daemon restart", async () => {
     const socketPath = socketIn();
     const command: NativeHolderProcess = {
