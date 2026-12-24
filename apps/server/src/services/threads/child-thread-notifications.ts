@@ -605,9 +605,13 @@ async function flushChildThreadTurnNotificationBatch(
     const input = buildChildThreadTurnStatusBatchInput({
       items: batch.items,
     });
+    const holdWhileIdle = batch.items.every(
+      (item) => item.holdWhileParentIdle === true,
+    );
     if (isNativeTerminalThread(deps.db, parentThreadId)) {
       const detail = failedChildErrorDetail(deps, batch.items);
       enqueueNativeParentNotice(deps, {
+        holdWhileIdle,
         input,
         parentThreadId,
         ...(detail === undefined ? {} : { detail }),
@@ -617,9 +621,7 @@ async function flushChildThreadTurnNotificationBatch(
     await queueParentSystemMessage(deps, {
       input,
       parentThreadId,
-      holdWhileIdle: batch.items.every(
-        (item) => item.holdWhileParentIdle === true,
-      ),
+      holdWhileIdle,
       ...childThreadTurnStatusBatchTaxonomy(batch.items),
     });
   } catch (error) {
@@ -807,6 +809,7 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
     });
     if (isNativeTerminalThread(deps.db, args.parentThreadId)) {
       enqueueNativeParentNotice(deps, {
+        holdWhileIdle: false,
         input,
         parentThreadId: args.parentThreadId,
       });

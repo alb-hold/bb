@@ -364,6 +364,7 @@ export function recordNativeTerminalActivity(
       threadId: thread.id,
     });
     working = outcome.applied && outcome.thread.status === "active";
+    if (working) flushNativeParentNotices(deps, thread.id);
   }
   let replies = nativeReplies.get(deps.db);
   if (replies === undefined) {

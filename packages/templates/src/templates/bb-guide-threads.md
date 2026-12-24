@@ -139,7 +139,7 @@ Spawning:
   `bb thread output <id>` prints all of it. inbox holds a finished turn in the
   parent's inbox while the parent is idle and delivers it with the start of its
   next turn (or after 6 hours), while failures, interruptions, and blockers
-  arrive at once. stuck
+  arrive at once. This hold covers native-terminal parents too. stuck
   skips completed turns and keeps failures, interruptions, and blockers on an
   approval or question; the child sends its results with `bb thread tell`, so
   say so in its prompt. off reports nothing. Under stuck and off, unassigning

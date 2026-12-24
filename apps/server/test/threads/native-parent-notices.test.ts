@@ -35,7 +35,11 @@ import {
   runPeriodicSweeps,
   runStartupRecoverySweep,
 } from "../../src/services/system/periodic-sweeps.js";
-import { enqueueNativeParentNotice } from "../../src/services/threads/native-parent-notices.js";
+import {
+  enqueueNativeParentNotice,
+  sweepNativeParentNotices,
+} from "../../src/services/threads/native-parent-notices.js";
+import { requestChildThreadNeedsAttentionNotification } from "../../src/services/interactions/pending-interaction-parent-notice.js";
 import { recordNativeTerminalActivity } from "../../src/services/threads/native-terminal-activity.js";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
@@ -318,11 +322,17 @@ function startFakeClaudeTui(
   };
 }
 
-function seedChild(fixture: Fixture, parentThreadId: string, index: number) {
+function seedChild(
+  fixture: Fixture,
+  parentThreadId: string,
+  index: number,
+  parentNotifications: "auto" | "inbox" = "auto",
+) {
   const providerThreadId = `child-session-${index}`;
   const child = seedThread(fixture.harness.deps, {
     environmentId: fixture.environmentId,
     parentThreadId,
+    parentNotifications,
     projectId: fixture.projectId,
     providerId: "claude-code",
     status: "active",
@@ -435,6 +445,41 @@ function completeChild(
   ]);
 }
 
+async function holdInboxNotice(fixture: Fixture, parentThreadId: string) {
+  const seeded = seedChild(fixture, parentThreadId, 1, "inbox");
+  await completeChild(fixture, seeded);
+  await waitFor(
+    () =>
+      listNativeParentNotices(fixture.harness.db, parentThreadId).length > 0,
+    10_000,
+  );
+  return seeded;
+}
+
+function setParentTurn(
+  fixture: Fixture,
+  threadId: string,
+  state: "idle" | "working",
+): void {
+  recordNativeTerminalActivity(fixture.harness.deps, {
+    confirms: false,
+    state,
+    threadId,
+  });
+}
+
+function expectHeldRows(
+  fixture: Fixture,
+  parentThreadId: string,
+  childThreadId: string,
+): void {
+  const rows = listNativeParentNotices(fixture.harness.db, parentThreadId);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.childThreadIds).toEqual([childThreadId]);
+  expect(rows[0]?.blockedSince).toBeNull();
+  expect(rows[0]?.holdUntil ?? 0).toBeGreaterThan(Date.now());
+}
+
 describe("child notices for a native terminal parent", () => {
   it("delivers exactly one notice when a child fails", async () => {
     const fixture = await createFixture();
@@ -517,6 +562,204 @@ describe("child notices for a native terminal parent", () => {
       tui.stop();
     }
   }, 40_000);
+
+  it("holds a finished inbox child's notice while the parent is idle", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      const seeded = seedChild(fixture, thread.id, 1, "inbox");
+      await completeChild(fixture, seeded);
+      await waitFor(
+        () =>
+          tui.pastes().length > 0 ||
+          listNativeParentNotices(fixture.harness.db, thread.id).length > 0,
+        10_000,
+      );
+      await sleep(5_000);
+      sweepNativeParentNotices(fixture.harness.deps);
+      await sleep(500);
+      expect(tui.inputs()).toEqual([]);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("delivers a held notice once when the parent's next turn starts", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      const seeded = await holdInboxNotice(fixture, thread.id);
+      await sleep(1_000);
+      expect(tui.inputs()).toEqual([]);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+      setParentTurn(fixture, thread.id, "working");
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${seeded.child.id} completed`);
+      expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
+        [],
+      );
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("delivers a held notice through the sweep when the turn start was not reported", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      const seeded = await holdInboxNotice(fixture, thread.id);
+      await sleep(500);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+      fixture.harness.db
+        .update(threads)
+        .set({ status: "active" })
+        .where(eq(threads.id, thread.id))
+        .run();
+      sweepNativeParentNotices(fixture.harness.deps);
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      expect(tui.pastes()).toHaveLength(1);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("delivers a held notice to an idle parent when the hold limit is reached", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      const seeded = await holdInboxNotice(fixture, thread.id);
+      await sleep(500);
+      expect(tui.inputs()).toEqual([]);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+      fixture.harness.db.$client
+        .prepare("UPDATE fork_native_parent_notices SET hold_until = ?")
+        .run(Date.now() + 1_500);
+      sweepNativeParentNotices(fixture.harness.deps);
+      await sleep(500);
+      expect(tui.inputs()).toEqual([]);
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await sleep(500);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${seeded.child.id}`);
+      expect(getThread(fixture.harness.db, thread.id)).not.toBeNull();
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it.each(["failed child", "blocked child"])(
+    "sends the held notice in one paste with the notice of a %s",
+    async (kind) => {
+      const fixture = await createFixture();
+      const { open, thread } = await openRunningClaudeParent(fixture);
+      const tui = startFakeClaudeTui(
+        fixture,
+        open.terminalId,
+        EMPTY_PROMPT_SCREEN,
+      );
+      try {
+        const held = await holdInboxNotice(fixture, thread.id);
+        await sleep(500);
+        expect(tui.inputs()).toEqual([]);
+        expectHeldRows(fixture, thread.id, held.child.id);
+        const urgent = seedChild(fixture, thread.id, 2, "inbox");
+        if (kind === "failed child") {
+          await failChild(fixture, urgent);
+        } else {
+          requestChildThreadNeedsAttentionNotification(fixture.harness.deps, {
+            blockerSummary: "Blocked on command approval",
+            childThreadId: urgent.child.id,
+          });
+        }
+        await waitFor(() => tui.pastes().length > 0, 20_000);
+        await sleep(1_000);
+        expect(tui.pastes()).toHaveLength(1);
+        expect(tui.pastes()[0]).toContain(`@thread:${held.child.id}`);
+        expect(tui.pastes()[0]).toContain(`@thread:${urgent.child.id}`);
+      } finally {
+        tui.stop();
+      }
+    },
+    40_000,
+  );
+
+  it("keeps a held notice while the input box is occupied during a live turn", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      setParentTurn(fixture, thread.id, "working");
+      tui.draw(TYPED_PROMPT_SCREEN);
+      const seeded = await holdInboxNotice(fixture, thread.id);
+      await sleep(4_500);
+      expect(tui.inputs()).toEqual([]);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+      tui.draw("\u001b[3;1H\u001b[2K\u276f ");
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${seeded.child.id}`);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("does not paste a held notice when the turn ends before the paste", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      const seeded = await holdInboxNotice(fixture, thread.id);
+      await sleep(500);
+      const terminalSessions = fixture.harness.deps.terminalSessions;
+      const readTerminalOutput =
+        terminalSessions.readTerminalOutput.bind(terminalSessions);
+      const read = vi
+        .spyOn(terminalSessions, "readTerminalOutput")
+        .mockImplementationOnce(async (...args) => {
+          setParentTurn(fixture, thread.id, "idle");
+          return readTerminalOutput(...args);
+        });
+      setParentTurn(fixture, thread.id, "working");
+      await waitFor(() => read.mock.calls.length > 0, 10_000);
+      await sleep(4_000);
+      expect(getThread(fixture.harness.db, thread.id)?.status).toBe("idle");
+      expect(tui.inputs()).toEqual([]);
+      expectHeldRows(fixture, thread.id, seeded.child.id);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
 
   it("never writes into an input box that holds the owner's unsent text", async () => {
     const fixture = await createFixture();
@@ -754,6 +997,7 @@ describe("child notices for a native terminal parent", () => {
         .where(eq(threads.id, thread.id))
         .run();
       enqueueNativeParentNotice(fixture.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
         parentThreadId: thread.id,
       });
@@ -805,6 +1049,7 @@ describe("child notices for a native terminal parent", () => {
     );
     try {
       enqueueNativeParentNotice(fixture.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
         parentThreadId: thread.id,
       });
@@ -844,6 +1089,7 @@ describe("child notices for a native terminal parent", () => {
     installDispatchHook(() => decision);
     try {
       enqueueNativeParentNotice(fixture.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
         parentThreadId: thread.id,
       });
@@ -901,6 +1147,7 @@ describe("child notices for a native terminal parent", () => {
       });
       expect(getThread(fixture.harness.db, thread.id)?.status).toBe("active");
       enqueueNativeParentNotice(fixture.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text: "Child 2 finished", mentions: [] }],
         parentThreadId: thread.id,
       });
@@ -928,6 +1175,7 @@ describe("child notices survive a server restart", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       enqueueNativeParentNotice(fixture.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text, mentions: [] }],
         parentThreadId,
       });
@@ -1013,6 +1261,7 @@ describe("child notices survive a server restart", () => {
     installDispatchHook(() => decision);
     try {
       enqueueNativeParentNotice(before.harness.deps, {
+        holdWhileIdle: false,
         input: [{ type: "text", text: "Child 3 finished", mentions: [] }],
         parentThreadId: thread.id,
       });
@@ -1105,6 +1354,27 @@ describe("child notices survive a server restart", () => {
       await sleep(1_000);
       expect(tui.pastes()).toHaveLength(1);
       expect(tui.pastes()[0]).toContain("@thread:thr_child completed.");
+    } finally {
+      tui.stop();
+    }
+  }, 60_000);
+
+  it("keeps a held notice across a restart and delivers it with the next turn", async () => {
+    const before = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(before);
+    const seeded = await holdInboxNotice(before, thread.id);
+    await sleep(500);
+    expectHeldRows(before, thread.id, seeded.child.id);
+
+    const after = await restartServer(before);
+    const tui = startFakeClaudeTui(after, open.terminalId, EMPTY_PROMPT_SCREEN);
+    try {
+      expectHeldRows(after, thread.id, seeded.child.id);
+      setParentTurn(after, thread.id, "working");
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${seeded.child.id} completed`);
     } finally {
       tui.stop();
     }

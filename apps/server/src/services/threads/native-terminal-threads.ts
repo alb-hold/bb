@@ -1443,6 +1443,7 @@ export function recordNativeTerminalSession(
 
 interface NativeTerminalSendArgs {
   requestText?: string;
+  requireActiveThread?: boolean;
   requireEmptyInputBox?: boolean;
   threadId: string;
   pastes: readonly string[];
@@ -1591,14 +1592,20 @@ async function deliverNativeTerminalMessage(
     }
     return submitNativeTerminalInput(
       deps,
-      { inputSent: false },
+      {
+        inputSent: false,
+        requireActiveThread: args.requireActiveThread === true,
+      },
       {
         terminalId,
         threadId: args.threadId,
       },
     );
   }
-  const delivery: NativeTerminalDelivery = { inputSent: false };
+  const delivery: NativeTerminalDelivery = {
+    inputSent: false,
+    requireActiveThread: args.requireActiveThread === true,
+  };
   try {
     for (const [pastedBefore, text] of args.pastes.entries()) {
       await pasteIntoNativeTerminal(deps, {
@@ -1656,6 +1663,22 @@ export function isNativeTerminalInteractionOpenError(error: unknown): boolean {
   );
 }
 
+const NATIVE_TERMINAL_TURN_OVER = "native_terminal_turn_over";
+
+export function nativeTerminalTurnOverError(): ApiError {
+  return new ApiError(
+    409,
+    NATIVE_TERMINAL_TURN_OVER,
+    "The native session's turn ended, so nothing was typed into it",
+  );
+}
+
+export function isNativeTerminalTurnOverError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.body.code === NATIVE_TERMINAL_TURN_OVER
+  );
+}
+
 function submitNativeTerminalInput(
   deps: NativeTerminalDeps,
   delivery: NativeTerminalDelivery,
@@ -1666,6 +1689,7 @@ function submitNativeTerminalInput(
 
 interface NativeTerminalDelivery {
   inputSent: boolean;
+  requireActiveThread: boolean;
 }
 
 function writeNativeTerminalInput(
@@ -1681,6 +1705,13 @@ function writeNativeTerminalInput(
       NATIVE_TERMINAL_INTERACTION_OPEN,
       "The native session has an open question or approval, so nothing was typed into it. The message is delivered once that is answered.",
     );
+  }
+  if (
+    delivery.requireActiveThread &&
+    !delivery.inputSent &&
+    getThread(deps.db, args.threadId)?.status !== "active"
+  ) {
+    throw nativeTerminalTurnOverError();
   }
   let written = false;
   try {

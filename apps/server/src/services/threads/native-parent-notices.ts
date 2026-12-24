@@ -11,6 +11,7 @@ import {
   type NativeParentNoticeRow,
 } from "@bb/db";
 import type { PromptInput } from "@bb/domain";
+import { QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS } from "@bb/domain/queued-message-inbox";
 import { ApiError } from "../../errors.js";
 import type {
   AppDeps,
@@ -18,7 +19,10 @@ import type {
 } from "../../types.js";
 import { reconcileNativeThreadStatus } from "./native-thread-status.js";
 import {
+  isNativeTerminalInteractionOpenError,
+  isNativeTerminalTurnOverError,
   nativeTerminalPromptParts,
+  nativeTerminalTurnOverError,
   sendNativeTerminalMessage,
 } from "./native-terminal-threads.js";
 import {
@@ -133,6 +137,10 @@ function rateCapRemainingMs(
   );
 }
 
+function isHeld(entry: NativeParentNoticeRow, now: number): boolean {
+  return entry.holdUntil !== null && entry.holdUntil > now;
+}
+
 function dropNotices(
   deps: NativeParentNoticeDeps,
   dropped: readonly NativeParentNoticeRow[],
@@ -163,7 +171,25 @@ async function attempt(
       dropNotices(deps, listNativeParentNotices(deps.db, parentThreadId));
       return;
     }
-    if (parent.status === "active") {
+    const now = Date.now();
+    const snapshot = listNativeParentNotices(deps.db, parentThreadId);
+    if (snapshot.length === 0) return;
+    const active = parent.status === "active";
+    const allHeld = snapshot.every((entry) => isHeld(entry, now));
+    if (!active && allHeld) {
+      const holdEnds = snapshot.flatMap((entry) =>
+        entry.holdUntil === null ? [] : [entry.holdUntil],
+      );
+      schedule(mailbox, parentThreadId, Math.min(...holdEnds) - now);
+      return;
+    }
+    if (
+      active &&
+      (!allHeld ||
+        deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(
+          parentThreadId,
+        ))
+    ) {
       schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
       return;
     }
@@ -172,8 +198,6 @@ async function attempt(
       schedule(mailbox, parentThreadId, wait);
       return;
     }
-    const snapshot = listNativeParentNotices(deps.db, parentThreadId);
-    if (snapshot.length === 0) return;
     const text = composeNativeParentNotice({
       entries: snapshot,
       now: new Date(),
@@ -192,16 +216,24 @@ async function attempt(
         admitted: {
           when: "after-decision",
           run: async () => {
-            await sendNativeTerminalMessage(deps, {
-              pastes: nativeTerminalPromptParts(deps, {
-                hostId: null,
-                input: [{ type: "text", text, mentions: [] }],
-                projectId: parent.projectId,
-              }),
-              requestText: text,
-              requireEmptyInputBox: true,
-              threadId: parentThreadId,
-            });
+            try {
+              await sendNativeTerminalMessage(deps, {
+                pastes: nativeTerminalPromptParts(deps, {
+                  hostId: null,
+                  input: [{ type: "text", text, mentions: [] }],
+                  projectId: parent.projectId,
+                }),
+                requestText: text,
+                requireActiveThread: allHeld,
+                requireEmptyInputBox: true,
+                threadId: parentThreadId,
+              });
+            } catch (error) {
+              if (allHeld && isNativeTerminalInteractionOpenError(error)) {
+                throw nativeTerminalTurnOverError();
+              }
+              throw error;
+            }
             recordNativeParentNoticeDelivery(deps.db, {
               deliveredAt: Date.now(),
               parentThreadId,
@@ -211,20 +243,27 @@ async function attempt(
       });
       dropNotices(deps, snapshot);
     } catch (error) {
+      if (isNativeTerminalTurnOverError(error)) {
+        schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
+        return;
+      }
       const code = error instanceof ApiError ? error.body.code : null;
       if (
         code === "native_terminal_input_occupied" ||
         code === "native_terminal_input_ambiguous"
       ) {
-        const now = Date.now();
+        const blockedAt = Date.now();
         markNativeParentNoticesBlocked(deps.db, {
-          ids: snapshot.map((entry) => entry.id),
-          now,
+          ids: snapshot
+            .filter((entry) => !isHeld(entry, now))
+            .map((entry) => entry.id),
+          now: blockedAt,
         });
         const expired = listNativeParentNotices(deps.db, parentThreadId).filter(
           (entry) =>
-            now - (entry.blockedSince ?? now) >
-            NATIVE_PARENT_NOTICE_MAX_BLOCKED_MS,
+            !isHeld(entry, now) &&
+            blockedAt - (entry.blockedSince ?? blockedAt) >
+              NATIVE_PARENT_NOTICE_MAX_BLOCKED_MS,
         );
         if (expired.length > 0) {
           deps.logger.warn(
@@ -266,15 +305,20 @@ export function enqueueNativeParentNotice(
   deps: NativeParentNoticeDeps,
   args: {
     detail?: string;
+    holdWhileIdle: boolean;
     input: readonly PromptInput[];
     parentThreadId: string;
   },
 ): void {
   const text = noticeText(args.input);
   if (text.length === 0) return;
+  const now = Date.now();
   insertNativeParentNotice(deps.db, {
     childThreadIds: noticeChildThreadIds(args.input),
-    now: Date.now(),
+    holdUntil: args.holdWhileIdle
+      ? now + QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS
+      : null,
+    now,
     parentThreadId: args.parentThreadId,
     text: args.detail === undefined ? text : `${text}\n\n${args.detail}`,
   });
@@ -286,25 +330,21 @@ export function enqueueNativeParentNotice(
 }
 
 export function flushNativeParentNotices(
-  deps: Pick<AppDeps, "hub">,
+  deps: NativeParentNoticeDeps,
   parentThreadId: string,
 ): void {
-  const mailbox = mailboxes(deps.hub).get(parentThreadId);
-  if (mailbox === undefined) return;
-  if (listNativeParentNotices(mailbox.deps.db, parentThreadId).length === 0) {
-    return;
-  }
+  if (listNativeParentNotices(deps.db, parentThreadId).length === 0) return;
   schedule(
-    mailbox,
+    mailboxFor(deps, parentThreadId),
     parentThreadId,
-    rateCapRemainingMs(mailbox.deps, parentThreadId),
+    rateCapRemainingMs(deps, parentThreadId),
   );
 }
 
 export function sweepNativeParentNotices(deps: NativeParentNoticeDeps): void {
   for (const parentThreadId of listParentsWithNativeParentNotices(deps.db)) {
     const mailbox = mailboxFor(deps, parentThreadId);
-    if (mailbox.timer !== null || mailbox.attempting) continue;
+    if (mailbox.attempting) continue;
     schedule(mailbox, parentThreadId, rateCapRemainingMs(deps, parentThreadId));
   }
 }

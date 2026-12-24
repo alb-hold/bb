@@ -229,6 +229,7 @@ async function sendDeliveryWarning(
       () => {
         if (deleteNativeTerminalDeliveryWarning(deps.db, warning.id)) {
           enqueueNativeParentNotice(deps, {
+            holdWhileIdle: false,
             input,
             parentThreadId: sender.id,
           });
