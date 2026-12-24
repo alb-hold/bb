@@ -404,7 +404,12 @@ async function assertServerReportsBuildCommit(serverUrl) {
   const expected = resolveBuildCommit({ cwd: packageRoot });
   const response = await fetch(`${serverUrl}/health`);
   const body = await response.json();
-  const reported = isRecord(body) ? body.commit : undefined;
+  if (!response.ok || !isRecord(body) || body.ok !== true) {
+    throw new Error(
+      `Packed server is not healthy: HTTP ${response.status} ${JSON.stringify(body)}`,
+    );
+  }
+  const reported = body.commit;
   if (reported !== expected) {
     throw new Error(
       `Packed server reports build commit ${String(reported)}, but the checkout is at ${expected}`,
