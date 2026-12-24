@@ -866,6 +866,15 @@ describe("native terminal agent tools", () => {
       body: { callId: "c", arguments: {} },
     },
     { path: "activity", body: { state: "idle" } },
+    {
+      path: "idle-reap",
+      body: {
+        nativeSessionId: "11111111-1111-4111-8111-111111111111",
+        phase: "release",
+        token: "11111111-1111-4111-8111-111111111111",
+      },
+    },
+    { path: "session", body: {} },
   ])(
     "reads the terminal's credential from beside a machine's signature on $path",
     async ({ path, body }) => {
@@ -875,6 +884,10 @@ describe("native terminal agent tools", () => {
       const other = await createNativeThread(fixture);
       const foreign = authHeaders(fixture, other).authorization ?? "";
       expect(foreign).not.toBe(own);
+      const { nativeSessionId } =
+        getNativeTerminalThread(fixture.harness.db, threadId) ?? {};
+      const sent =
+        path === "session" ? JSON.stringify({ nativeSessionId }) : null;
       const status = async (authorization: string | null, caller: string) =>
         (
           await fixture.harness.app.request(
@@ -886,7 +899,7 @@ describe("native terminal agent tools", () => {
                 ...(authorization === null ? {} : { authorization }),
                 "x-bb-caller-authorization": caller,
               },
-              ...(body === null ? {} : { body: JSON.stringify(body) }),
+              ...(body === null ? {} : { body: sent ?? JSON.stringify(body) }),
             },
           )
         ).status;
