@@ -46,6 +46,7 @@ import {
 } from "../../src/services/threads/native-parent-notices.js";
 import { requestChildThreadNeedsAttentionNotification } from "../../src/services/interactions/pending-interaction-parent-notice.js";
 import { recordNativeTerminalActivity } from "../../src/services/threads/native-terminal-activity.js";
+import { DAEMON_RESTARTED_PENDING_INTERACTION_REASON } from "../../src/services/interactions/pending-interactions.js";
 import * as parentMessages from "../../src/services/threads/parent-system-messages.js";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
@@ -272,6 +273,23 @@ function startFakeClaudeTui(
   const timer = setInterval(() => {
     const messages = daemonMessages(fixture.socket);
     for (const message of messages.slice(handled)) {
+      if (
+        message.type === "host-rpc.request" &&
+        message.command.type === "native_terminal.read_transcript_tail"
+      ) {
+        fixture.harness.deps.hub.recordHostOnlineRpcResponse({
+          sessionId: fixture.sessionId,
+          message: {
+            type: "host-rpc.response",
+            requestId: message.requestId,
+            commandType: message.command.type,
+            ok: false,
+            errorCode: "transcript_unavailable",
+            errorMessage: "The fake terminal keeps no transcript",
+          },
+        });
+        continue;
+      }
       if (
         message.type === "terminal.attach" &&
         message.terminalId === terminalId
@@ -535,6 +553,14 @@ function answerInChild(fixture: Fixture, threadId: string) {
   });
 }
 
+async function waitForNoNoticeRows(fixture: Fixture, parentThreadId: string) {
+  await waitFor(
+    () =>
+      listNativeParentNotices(fixture.harness.db, parentThreadId).length === 0,
+    10_000,
+  );
+}
+
 function passTime(fixture: Fixture, ms: number): void {
   vi.setSystemTime(Date.now() + ms);
   sweepNativeParentNotices(fixture.harness.deps);
@@ -580,6 +606,7 @@ describe("permission prompt notices", () => {
       passTime(fixture, 30_000);
       answerInChild(fixture, child.id);
       passTime(fixture, 60_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(1_500);
       expect(tui.inputs()).toEqual([]);
       expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
@@ -632,6 +659,7 @@ describe("permission prompt notices", () => {
         answerInChild(fixture, child.id);
         if (delay === "busy parent") setParentTurn(fixture, thread.id, "idle");
         passTime(fixture, 61_000);
+        await waitForNoNoticeRows(fixture, thread.id);
         await sleep(1_500);
         expect(tui.inputs()).toEqual([]);
         expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
@@ -660,6 +688,7 @@ describe("permission prompt notices", () => {
         });
       passTime(fixture, 61_000);
       await waitFor(() => read.mock.calls.length > 0, 10_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(4_000);
       expect(tui.inputs()).toEqual([]);
       expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
@@ -705,6 +734,122 @@ describe("permission prompt notices", () => {
     }
   }, 40_000);
 
+  function restartDaemonUnder(fixture: Fixture, childThreadId: string) {
+    fixture.harness.deps.pendingInteractions.interruptPendingInteractionsForThreadIds(
+      {
+        threadIds: [childThreadId],
+        reason: DAEMON_RESTARTED_PENDING_INTERACTION_REASON,
+      },
+    );
+  }
+
+  it("sends one notice for a prompt revived after a daemon restart", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      restartDaemonUnder(fixture, child.id);
+      passTime(fixture, 61_000);
+      await sleep(1_500);
+      expect(tui.inputs()).toEqual([]);
+      expect(
+        listNativeParentNotices(fixture.harness.db, thread.id),
+      ).toHaveLength(1);
+      askInChild(fixture, child.id, "permission:Bash#1");
+      passTime(fixture, 61_000);
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await waitFor(
+        () =>
+          listNativeParentNotices(fixture.harness.db, thread.id).length === 0,
+        10_000,
+      );
+      passTime(fixture, 300_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${child.id}`);
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
+  it("drops the notice of a prompt never revived after 10 minutes", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      restartDaemonUnder(fixture, child.id);
+      passTime(fixture, 9 * 60_000);
+      await sleep(1_500);
+      expect(
+        listNativeParentNotices(fixture.harness.db, thread.id),
+      ).toHaveLength(1);
+      passTime(fixture, 61_000);
+      await waitFor(
+        () =>
+          listNativeParentNotices(fixture.harness.db, thread.id).length === 0,
+        10_000,
+      );
+      expect(tui.inputs()).toEqual([]);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("delivers another child's failure while a prompt is undecided", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      restartDaemonUnder(fixture, child.id);
+      passTime(fixture, 61_000);
+      const failed = seedChild(fixture, thread.id, 2);
+      await failChild(fixture, failed);
+      await waitFor(() => tui.pastes().length > 0, 15_000);
+      await waitFor(
+        () =>
+          listNativeParentNotices(fixture.harness.db, thread.id).length === 1,
+        10_000,
+      );
+      expect(tui.pastes()[0]).toContain(`@thread:${failed.child.id}`);
+      expect(tui.pastes()[0]).not.toContain(`@thread:${child.id}`);
+      expect(
+        listNativeParentNotices(fixture.harness.db, thread.id)[0]
+          ?.childThreadIds,
+      ).toEqual([child.id]);
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
+  it("waits a minute before retrying a chat parent that refused the notice", async () => {
+    const fixture = await createFixture();
+    const parent = seedThread(fixture.harness.deps, {
+      environmentId: fixture.environmentId,
+      projectId: fixture.projectId,
+      providerId: "claude-code",
+      status: "idle",
+    });
+    const queue = vi
+      .spyOn(parentMessages, "queueParentSystemMessage")
+      .mockResolvedValue(false);
+    enqueueNativeParentNotice(fixture.harness.deps, {
+      holdWhileIdle: false,
+      input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
+      message: {
+        systemMessageKind: "child-completed",
+        systemMessageSubject: null,
+      },
+      parentThreadId: parent.id,
+    });
+    try {
+      await waitFor(() => queue.mock.calls.length > 0, 10_000);
+      await sleep(5_000);
+      expect(queue).toHaveBeenCalledTimes(1);
+    } finally {
+      queue.mockRestore();
+    }
+  }, 30_000);
+
   it.each(["stays open", "closes"])(
     "tells a chat parent about a prompt that %s",
     async (outcome) => {
@@ -731,6 +876,12 @@ describe("permission prompt notices", () => {
       expect(sent).not.toHaveBeenCalled();
       if (outcome === "closes") answerInChild(fixture, child.id);
       passTime(fixture, 31_000);
+      await waitFor(
+        () =>
+          sent.mock.calls.length === (outcome === "closes" ? 0 : 1) &&
+          listNativeParentNotices(fixture.harness.db, parent.id).length === 0,
+        10_000,
+      );
       await sleep(1_500);
       passTime(fixture, 300_000);
       await sleep(500);
@@ -869,6 +1020,7 @@ describe("child notices for a native terminal parent", () => {
       expectHeldRows(fixture, thread.id, seeded.child.id);
       setParentTurn(fixture, thread.id, "working");
       await waitFor(() => tui.pastes().length > 0, 10_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(1_000);
       expect(tui.pastes()).toHaveLength(1);
       expect(tui.pastes()[0]).toContain(`@thread:${seeded.child.id} completed`);
@@ -1260,6 +1412,10 @@ describe("child notices for a native terminal parent", () => {
       5_000,
     );
     sweepNativeParentNotices(fixture.harness.deps);
+    await waitFor(
+      () => listQueuedThreadMessages(fixture.harness.db, thread.id).length > 0,
+      10_000,
+    );
     await sleep(1_000);
 
     const queued = listQueuedThreadMessages(fixture.harness.db, thread.id);
@@ -1294,6 +1450,7 @@ describe("child notices for a native terminal parent", () => {
     const failed = seedChild(fixture, thread.id, 2);
     await failChild(fixture, failed);
     await waitFor(() => notRunningWarnings() > 0, 10_000);
+    await waitFor(() => notRunningWarnings() > 0, 10_000);
     await sleep(7_000);
     expect(notRunningWarnings()).toBe(1);
     expectHeldRows(fixture, thread.id, held.child.id);
@@ -1307,6 +1464,7 @@ describe("child notices for a native terminal parent", () => {
     try {
       setParentTurn(fixture, thread.id, "working");
       await waitFor(() => tui.pastes().length > 0, 10_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(1_000);
       expect(tui.pastes()).toHaveLength(1);
       expect(tui.pastes()[0]).toContain(`@thread:${held.child.id} completed`);
@@ -1362,6 +1520,7 @@ describe("child notices for a native terminal parent", () => {
         threadId: thread.id,
       });
       await waitFor(() => tui.pastes().length > 0, 20_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(1_000);
       const [notice, ...rest] = tui.pastes();
       expect(rest).toEqual([]);
@@ -1418,6 +1577,7 @@ describe("child notices for a native terminal parent", () => {
         threadId: thread.id,
       });
       await waitFor(() => tui.pastes().length > 0, 20_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(1_000);
       const [notice, ...rest] = tui.pastes();
       expect(rest).toEqual([]);
@@ -1454,6 +1614,11 @@ describe("child notices for a native terminal parent", () => {
           tui.pastes().length > 0,
         10_000,
       );
+      await waitFor(
+        () =>
+          listNativeParentNotices(fixture.harness.db, thread.id).length === 0,
+        10_000,
+      );
       await sleep(500);
       expect(tui.inputs()).toEqual([]);
       const rows = listQueuedThreadMessages(fixture.harness.db, thread.id);
@@ -1468,6 +1633,7 @@ describe("child notices for a native terminal parent", () => {
         kind: "plugin-recheck",
       });
       await waitFor(() => tui.pastes().length > 0, 10_000);
+      await waitForNoNoticeRows(fixture, thread.id);
       await sleep(500);
       const [notice, ...rest] = tui.pastes();
       expect(rest).toEqual([]);
@@ -1593,6 +1759,7 @@ describe("child notices survive a server restart", () => {
       await runSweeps(after);
       await sleep(1_500);
       await runSweeps(after);
+      await waitForNoNoticeRows(after, thread.id);
       await sleep(500);
       const [notice, ...rest] = tui.pastes();
       expect(rest).toEqual([]);
@@ -1677,6 +1844,7 @@ describe("child notices survive a server restart", () => {
         kind: "plugin-recheck",
       });
       await runSweeps(after);
+      await waitForNoNoticeRows(after, thread.id);
       await sleep(500);
 
       expect(afterTui.inputs()).toEqual([]);
@@ -1772,6 +1940,7 @@ describe("child notices survive a server restart", () => {
           passTime(after, 31_000);
           await sleep(3_000);
           passTime(after, 300_000);
+          await waitForNoNoticeRows(after, thread.id);
           await sleep(1_000);
           expect(tui.pastes()).toHaveLength(outcome === "closes" ? 0 : 1);
           expect(listNativeParentNotices(after.harness.db, thread.id)).toEqual(
