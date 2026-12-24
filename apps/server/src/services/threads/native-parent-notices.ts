@@ -1,6 +1,7 @@
 import {
   deleteNativeParentNotices,
   getNativeParentNoticeDeliveredAt,
+  getPendingInteraction,
   getThread,
   insertNativeParentNotice,
   isNativeTerminalThread,
@@ -20,9 +21,9 @@ import type {
 import { reconcileNativeThreadStatus } from "./native-thread-status.js";
 import {
   isNativeTerminalInteractionOpenError,
-  isNativeTerminalTurnOverError,
+  isNativeTerminalNoticeStaleError,
   nativeTerminalPromptParts,
-  nativeTerminalTurnOverError,
+  nativeTerminalNoticeStaleError,
   sendNativeTerminalMessage,
 } from "./native-terminal-threads.js";
 import {
@@ -39,6 +40,23 @@ const NATIVE_PARENT_NOTICE_HEADER =
 const SYSTEM_MESSAGE_PREFIX = /^\[bb system\]\s*/u;
 
 type NativeParentNoticeDeps = LoggedPendingInteractionWorkSessionDeps;
+
+type ChatParentNoticeSender = (
+  deps: NativeParentNoticeDeps,
+  notice: {
+    childThreadId: string;
+    interactionId: string;
+    parentThreadId: string;
+  },
+) => Promise<void>;
+
+let sendChatParentNotice: ChatParentNoticeSender | null = null;
+
+export function registerChatParentNoticeSender(
+  sender: ChatParentNoticeSender,
+): void {
+  sendChatParentNotice = sender;
+}
 
 interface NativeParentMailbox {
   attempting: boolean;
@@ -141,6 +159,63 @@ function isHeld(entry: NativeParentNoticeRow, now: number): boolean {
   return entry.holdUntil !== null && entry.holdUntil > now;
 }
 
+function isDue(entry: NativeParentNoticeRow, now: number): boolean {
+  return entry.deliverAfter === null || entry.deliverAfter <= now;
+}
+
+function isClosed(
+  deps: NativeParentNoticeDeps,
+  entry: NativeParentNoticeRow,
+): boolean {
+  if (entry.interactionId === null) return false;
+  const status = getPendingInteraction(deps.db, entry.interactionId)?.status;
+  return status !== "pending" && status !== "resolving";
+}
+
+function nextWakeMs(
+  entries: readonly NativeParentNoticeRow[],
+  now: number,
+): number {
+  return (
+    Math.min(
+      ...entries.map((entry) =>
+        !isDue(entry, now) && entry.deliverAfter !== null
+          ? entry.deliverAfter
+          : (entry.holdUntil ?? now),
+      ),
+    ) - now
+  );
+}
+
+async function deliverToChatParent(
+  mailbox: NativeParentMailbox,
+  parentThreadId: string,
+): Promise<void> {
+  const { deps } = mailbox;
+  const now = Date.now();
+  const rows = listNativeParentNotices(deps.db, parentThreadId);
+  dropNotices(
+    deps,
+    rows.filter((entry) => entry.interactionId === null),
+  );
+  const delayed = rows.filter((entry) => entry.interactionId !== null);
+  for (const entry of delayed.filter((row) => isDue(row, now))) {
+    const [childThreadId] = entry.childThreadIds;
+    if (sendChatParentNotice === null || entry.interactionId === null) break;
+    dropNotices(deps, [entry]);
+    if (childThreadId === undefined || isClosed(deps, entry)) continue;
+    await sendChatParentNotice(deps, {
+      childThreadId,
+      interactionId: entry.interactionId,
+      parentThreadId,
+    });
+  }
+  const waiting = delayed.filter((entry) => !isDue(entry, now));
+  if (waiting.length > 0) {
+    schedule(mailbox, parentThreadId, nextWakeMs(waiting, now));
+  }
+}
+
 function dropNotices(
   deps: NativeParentNoticeDeps,
   dropped: readonly NativeParentNoticeRow[],
@@ -165,22 +240,34 @@ async function attempt(
     if (
       parent === null ||
       parent.archivedAt !== null ||
-      parent.deletedAt !== null ||
-      !isNativeTerminalThread(deps.db, parentThreadId)
+      parent.deletedAt !== null
     ) {
       dropNotices(deps, listNativeParentNotices(deps.db, parentThreadId));
       return;
     }
+    dropNotices(
+      deps,
+      listNativeParentNotices(deps.db, parentThreadId).filter((entry) =>
+        isClosed(deps, entry),
+      ),
+    );
+    if (!isNativeTerminalThread(deps.db, parentThreadId)) {
+      await deliverToChatParent(mailbox, parentThreadId);
+      return;
+    }
     const now = Date.now();
-    const snapshot = listNativeParentNotices(deps.db, parentThreadId);
-    if (snapshot.length === 0) return;
+    const rows = listNativeParentNotices(deps.db, parentThreadId);
+    const snapshot = rows.filter((entry) => isDue(entry, now));
+    if (snapshot.length === 0) {
+      if (rows.length > 0) {
+        schedule(mailbox, parentThreadId, nextWakeMs(rows, now));
+      }
+      return;
+    }
     const active = parent.status === "active";
     const allHeld = snapshot.every((entry) => isHeld(entry, now));
     if (!active && allHeld) {
-      const holdEnds = snapshot.flatMap((entry) =>
-        entry.holdUntil === null ? [] : [entry.holdUntil],
-      );
-      schedule(mailbox, parentThreadId, Math.min(...holdEnds) - now);
+      schedule(mailbox, parentThreadId, nextWakeMs(rows, now));
       return;
     }
     if (
@@ -224,13 +311,16 @@ async function attempt(
                   projectId: parent.projectId,
                 }),
                 requestText: text,
-                requireActiveThread: allHeld,
+                mayStillSend: () =>
+                  !snapshot.some((entry) => isClosed(deps, entry)) &&
+                  (!allHeld ||
+                    getThread(deps.db, parentThreadId)?.status === "active"),
                 requireEmptyInputBox: true,
                 threadId: parentThreadId,
               });
             } catch (error) {
               if (allHeld && isNativeTerminalInteractionOpenError(error)) {
-                throw nativeTerminalTurnOverError();
+                throw nativeTerminalNoticeStaleError();
               }
               throw error;
             }
@@ -243,7 +333,7 @@ async function attempt(
       });
       dropNotices(deps, snapshot);
     } catch (error) {
-      if (isNativeTerminalTurnOverError(error)) {
+      if (isNativeTerminalNoticeStaleError(error)) {
         schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
         return;
       }
@@ -285,17 +375,18 @@ async function attempt(
     }
   } finally {
     mailbox.attempting = false;
-    if (
-      mailbox.timer === null &&
-      listNativeParentNotices(deps.db, parentThreadId).length > 0
-    ) {
+    const now = Date.now();
+    const remaining = listNativeParentNotices(deps.db, parentThreadId);
+    if (mailbox.timer === null && remaining.length > 0) {
       schedule(
         mailbox,
         parentThreadId,
-        Math.max(
-          rateCapRemainingMs(deps, parentThreadId),
-          NATIVE_PARENT_NOTICE_RETRY_MS,
-        ),
+        remaining.some((entry) => isDue(entry, now))
+          ? Math.max(
+              rateCapRemainingMs(deps, parentThreadId),
+              NATIVE_PARENT_NOTICE_RETRY_MS,
+            )
+          : nextWakeMs(remaining, now),
       );
     }
   }
@@ -306,6 +397,7 @@ export function enqueueNativeParentNotice(
   args: {
     detail?: string;
     holdWhileIdle: boolean;
+    interaction?: { deliverAfter: number | null; id: string };
     input: readonly PromptInput[];
     parentThreadId: string;
   },
@@ -315,6 +407,8 @@ export function enqueueNativeParentNotice(
   const now = Date.now();
   insertNativeParentNotice(deps.db, {
     childThreadIds: noticeChildThreadIds(args.input),
+    deliverAfter: args.interaction?.deliverAfter ?? null,
+    interactionId: args.interaction?.id ?? null,
     holdUntil: args.holdWhileIdle
       ? now + QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS
       : null,

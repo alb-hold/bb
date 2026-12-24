@@ -120,6 +120,7 @@ interface QueueChildThreadTurnNotificationArgs {
 interface QueueChildThreadNeedsAttentionNotificationArgs {
   blockerSummary: string | null;
   childThread: ChildThreadNotificationSource;
+  interaction?: { deliverAfter: number | null; id: string };
   parentThreadId: string;
 }
 
@@ -807,10 +808,17 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
       blockerSummary: args.blockerSummary,
       childThread: args.childThread,
     });
-    if (isNativeTerminalThread(deps.db, args.parentThreadId)) {
+    const deliverAfter = args.interaction?.deliverAfter ?? null;
+    if (
+      isNativeTerminalThread(deps.db, args.parentThreadId) ||
+      (deliverAfter !== null && deliverAfter > Date.now())
+    ) {
       enqueueNativeParentNotice(deps, {
         holdWhileIdle: false,
         input,
+        ...(args.interaction === undefined
+          ? {}
+          : { interaction: args.interaction }),
         parentThreadId: args.parentThreadId,
       });
       return;

@@ -11,7 +11,7 @@ import { ensureNativeParentNoticeTables } from "../src/fork-native-parent-notice
 import { createMigratedConnection } from "../src/testing.js";
 
 describe("native parent notice table", () => {
-  it("gains hold_until on an existing table and keeps its rows", () => {
+  it("gains the new columns on an existing table and keeps its rows", () => {
     const db = createMigratedConnection();
     const host = upsertHost(db, noopNotifier, {
       name: "h",
@@ -52,7 +52,13 @@ describe("native parent notice table", () => {
     ensureNativeParentNoticeTables(db);
 
     expect(upgraded).toMatchObject([
-      { text: "kept", childThreadIds: ["child"], holdUntil: null },
+      {
+        text: "kept",
+        childThreadIds: ["child"],
+        holdUntil: null,
+        deliverAfter: null,
+        interactionId: null,
+      },
     ]);
     expect(listNativeParentNotices(db, parent.id)).toEqual(upgraded);
     expect(

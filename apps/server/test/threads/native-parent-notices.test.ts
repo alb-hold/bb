@@ -1,9 +1,12 @@
 import {
   createNativeTerminalThread,
+  createTerminalSession,
+  setNativeTerminalThreadTerminal,
   getNativeParentNoticeDeliveredAt,
   getNativeTerminalThread,
   getThread,
   listNativeParentNotices,
+  recordNativeParentNoticeDelivery,
   listQueuedThreadMessages,
   threads,
 } from "@bb/db";
@@ -24,7 +27,7 @@ import type {
   MessageDispatchHookContext,
   PluginHookName,
 } from "@get-bb/plugin-sdk";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   invokePluginInline,
   setPluginHookProvider,
@@ -41,6 +44,7 @@ import {
 } from "../../src/services/threads/native-parent-notices.js";
 import { requestChildThreadNeedsAttentionNotification } from "../../src/services/interactions/pending-interaction-parent-notice.js";
 import { recordNativeTerminalActivity } from "../../src/services/threads/native-terminal-activity.js";
+import * as parentMessages from "../../src/services/threads/parent-system-messages.js";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
 import {
@@ -479,6 +483,264 @@ function expectHeldRows(
   expect(rows[0]?.blockedSince).toBeNull();
   expect(rows[0]?.holdUntil ?? 0).toBeGreaterThan(Date.now());
 }
+
+function seedNativeChild(
+  fixture: Fixture,
+  parentThreadId: string,
+  index: number,
+) {
+  const seeded = seedChild(fixture, parentThreadId, index);
+  createNativeTerminalThread(fixture.harness.db, {
+    threadId: seeded.child.id,
+    providerId: "claude-code",
+    nativeSessionId: `native-child-${index}`,
+    initialPrompt: null,
+    initialImages: [],
+    model: null,
+  });
+  const terminal = createTerminalSession(fixture.harness.db, {
+    cols: 80,
+    rows: 24,
+    daemonSessionId: fixture.sessionId,
+    environmentId: fixture.environmentId,
+    hostId: fixture.hostId,
+    initialCwd: "/tmp/native-workspace",
+    status: "running",
+    threadId: seeded.child.id,
+    title: "Claude Code",
+  });
+  setNativeTerminalThreadTerminal(fixture.harness.db, {
+    terminalSessionId: terminal.id,
+    threadId: seeded.child.id,
+  });
+  return seeded;
+}
+
+function askInChild(fixture: Fixture, threadId: string, questionId: string) {
+  recordNativeTerminalActivity(fixture.harness.deps, {
+    confirms: true,
+    questions: [{ id: questionId, prompt: `Allow ${questionId}?` }],
+    state: "waiting",
+    threadId,
+  });
+}
+
+function answerInChild(fixture: Fixture, threadId: string) {
+  recordNativeTerminalActivity(fixture.harness.deps, {
+    confirms: true,
+    state: "working",
+    threadId,
+  });
+}
+
+function passTime(fixture: Fixture, ms: number): void {
+  vi.setSystemTime(Date.now() + ms);
+  sweepNativeParentNotices(fixture.harness.deps);
+}
+
+async function waitForNoticeRow(fixture: Fixture, parentThreadId: string) {
+  await waitFor(
+    () =>
+      listNativeParentNotices(fixture.harness.db, parentThreadId).length > 0,
+    10_000,
+  );
+}
+
+describe("permission prompt notices", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function promptFixture() {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    const { child } = seedNativeChild(fixture, thread.id, 7);
+    return { child, fixture, thread, tui };
+  }
+
+  it("sends nothing for a prompt that closes within 60 seconds", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await sleep(2_000);
+      expect(tui.inputs()).toEqual([]);
+      expect(
+        listNativeParentNotices(fixture.harness.db, thread.id),
+      ).toHaveLength(1);
+      passTime(fixture, 30_000);
+      answerInChild(fixture, child.id);
+      passTime(fixture, 60_000);
+      await sleep(1_500);
+      expect(tui.inputs()).toEqual([]);
+      expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
+        [],
+      );
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("sends exactly one notice for a prompt that stays open, not before 60 seconds", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      passTime(fixture, 55_000);
+      await sleep(1_000);
+      expect(tui.inputs()).toEqual([]);
+      await waitFor(() => tui.pastes().length > 0, 15_000);
+      passTime(fixture, 300_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${child.id}`);
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
+  it.each(["busy parent", "rate cap"])(
+    "sends nothing when the prompt closes while a %s delays the notice",
+    async (delay) => {
+      const { child, fixture, thread, tui } = await promptFixture();
+      try {
+        askInChild(fixture, child.id, "permission:Bash#1");
+        await waitForNoticeRow(fixture, thread.id);
+        if (delay === "busy parent") {
+          setParentTurn(fixture, thread.id, "working");
+        } else {
+          recordNativeParentNoticeDelivery(fixture.harness.db, {
+            deliveredAt: Date.now() + 61_000,
+            parentThreadId: thread.id,
+          });
+        }
+        passTime(fixture, 61_000);
+        await sleep(1_500);
+        expect(tui.inputs()).toEqual([]);
+        expect(
+          listNativeParentNotices(fixture.harness.db, thread.id),
+        ).toHaveLength(1);
+        answerInChild(fixture, child.id);
+        if (delay === "busy parent") setParentTurn(fixture, thread.id, "idle");
+        passTime(fixture, 61_000);
+        await sleep(1_500);
+        expect(tui.inputs()).toEqual([]);
+        expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
+          [],
+        );
+      } finally {
+        tui.stop();
+      }
+    },
+    30_000,
+  );
+
+  it("does not paste when the prompt closes between the decision and the paste", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      const terminalSessions = fixture.harness.deps.terminalSessions;
+      const readTerminalOutput =
+        terminalSessions.readTerminalOutput.bind(terminalSessions);
+      const read = vi
+        .spyOn(terminalSessions, "readTerminalOutput")
+        .mockImplementationOnce(async (...args) => {
+          answerInChild(fixture, child.id);
+          return readTerminalOutput(...args);
+        });
+      passTime(fixture, 61_000);
+      await waitFor(() => read.mock.calls.length > 0, 10_000);
+      await sleep(4_000);
+      expect(tui.inputs()).toEqual([]);
+      expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
+        [],
+      );
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("notifies about an ordinary user question without the delay", async () => {
+    const { child, fixture, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "install-now");
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      expect(tui.pastes()[0]).toContain(`@thread:${child.id}`);
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("releases a held inbox notice only once the permission prompt is due", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      const held = await holdInboxNotice(fixture, thread.id);
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitFor(
+        () =>
+          listNativeParentNotices(fixture.harness.db, thread.id).length === 2,
+        10_000,
+      );
+      passTime(fixture, 30_000);
+      await sleep(1_000);
+      expect(tui.inputs()).toEqual([]);
+      passTime(fixture, 31_000);
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${held.child.id}`);
+      expect(tui.pastes()[0]).toContain(`@thread:${child.id}`);
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
+  it.each(["stays open", "closes"])(
+    "tells a chat parent about a prompt that %s",
+    async (outcome) => {
+      const fixture = await createFixture();
+      const parent = seedThread(fixture.harness.deps, {
+        environmentId: fixture.environmentId,
+        projectId: fixture.projectId,
+        providerId: "claude-code",
+        status: "active",
+      });
+      seedThreadRuntimeState(fixture.harness.deps, {
+        environmentId: fixture.environmentId,
+        inputText: "Coordinate",
+        providerThreadId: "chat-parent",
+        threadId: parent.id,
+      });
+      const { child } = seedNativeChild(fixture, parent.id, 7);
+      const sent = vi.spyOn(parentMessages, "queueParentSystemMessage");
+
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, parent.id);
+      passTime(fixture, 30_000);
+      await sleep(500);
+      expect(sent).not.toHaveBeenCalled();
+      if (outcome === "closes") answerInChild(fixture, child.id);
+      passTime(fixture, 31_000);
+      await sleep(1_500);
+      passTime(fixture, 300_000);
+      await sleep(500);
+
+      expect(sent).toHaveBeenCalledTimes(outcome === "closes" ? 0 : 1);
+      expect(listNativeParentNotices(fixture.harness.db, parent.id)).toEqual(
+        [],
+      );
+    },
+    30_000,
+  );
+});
 
 describe("child notices for a native terminal parent", () => {
   it("delivers exactly one notice when a child fails", async () => {
@@ -1379,6 +1641,46 @@ describe("child notices survive a server restart", () => {
       tui.stop();
     }
   }, 60_000);
+
+  it.each(["stays open", "closes"])(
+    "keeps the 60 second delay across a restart for a prompt that %s",
+    async (outcome) => {
+      vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+      try {
+        const before = await createFixture();
+        const { open, thread } = await openRunningClaudeParent(before);
+        const { child } = seedNativeChild(before, thread.id, 7);
+        askInChild(before, child.id, "permission:Bash#1");
+        await waitForNoticeRow(before, thread.id);
+
+        const after = await restartServer(before);
+        const tui = startFakeClaudeTui(
+          after,
+          open.terminalId,
+          EMPTY_PROMPT_SCREEN,
+        );
+        try {
+          passTime(after, 30_000);
+          await sleep(1_000);
+          expect(tui.inputs()).toEqual([]);
+          if (outcome === "closes") answerInChild(after, child.id);
+          passTime(after, 31_000);
+          await sleep(3_000);
+          passTime(after, 300_000);
+          await sleep(1_000);
+          expect(tui.pastes()).toHaveLength(outcome === "closes" ? 0 : 1);
+          expect(listNativeParentNotices(after.harness.db, thread.id)).toEqual(
+            [],
+          );
+        } finally {
+          tui.stop();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+    60_000,
+  );
 
   it("drops notices of a parent that was archived while the server was down", async () => {
     const before = await createFixture();

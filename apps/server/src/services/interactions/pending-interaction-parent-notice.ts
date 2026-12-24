@@ -5,6 +5,7 @@ import {
   isPluginExtensionInteractionRequestPayload,
   isPluginPendingInteraction,
   isUserQuestionPendingInteractionPayload,
+  NATIVE_TERMINAL_QUESTION_REQUEST_PREFIX,
   parseExtensionKind,
   type PendingInteraction,
   type ProviderPendingInteraction,
@@ -14,7 +15,11 @@ import { sliceUtf16Head } from "@bb/text-utils";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { deferAfterResponse } from "../lib/response-deferral.js";
 import { queueChildThreadNeedsAttentionNotificationBestEffort } from "../threads/child-thread-notifications.js";
+import { registerChatParentNoticeSender } from "../threads/native-parent-notices.js";
 import { isParentNotifiableChildThread } from "../threads/thread-parent.js";
+
+export const NATIVE_PERMISSION_PARENT_NOTICE_DELAY_MS = 60_000;
+const NATIVE_PERMISSION_REQUEST_PREFIX = `${NATIVE_TERMINAL_QUESTION_REQUEST_PREFIX}permission:`;
 
 const CHILD_THREAD_BLOCKER_SUMMARY_MAX_LINES = 4;
 const CHILD_THREAD_BLOCKER_SUMMARY_MAX_CHARS = 700;
@@ -94,6 +99,30 @@ export function buildChildThreadBlockerSummary(
   );
 }
 
+function parentNoticeDeliverAfter(
+  interaction: PendingInteraction,
+): number | null {
+  return !isPluginPendingInteraction(interaction) &&
+    interaction.providerRequestId.startsWith(NATIVE_PERMISSION_REQUEST_PREFIX)
+    ? interaction.createdAt + NATIVE_PERMISSION_PARENT_NOTICE_DELAY_MS
+    : null;
+}
+
+registerChatParentNoticeSender(async (deps, notice) => {
+  const childThread = getThread(deps.db, notice.childThreadId);
+  if (childThread === null) return;
+  await queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
+    blockerSummary: buildChildThreadBlockerSummary(
+      deps.pendingInteractions.getThreadInteraction({
+        interactionId: notice.interactionId,
+        threadId: notice.childThreadId,
+      }),
+    ),
+    childThread,
+    parentThreadId: notice.parentThreadId,
+  });
+});
+
 export function requestPendingInteractionParentNotice(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
@@ -116,6 +145,10 @@ export function requestPendingInteractionParentNotice(
       queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
         blockerSummary: buildChildThreadBlockerSummary(interaction),
         childThread: thread,
+        interaction: {
+          deliverAfter: parentNoticeDeliverAfter(interaction),
+          id: interaction.id,
+        },
         parentThreadId,
       }),
   });

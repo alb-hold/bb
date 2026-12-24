@@ -1443,7 +1443,7 @@ export function recordNativeTerminalSession(
 
 interface NativeTerminalSendArgs {
   requestText?: string;
-  requireActiveThread?: boolean;
+  mayStillSend?: () => boolean;
   requireEmptyInputBox?: boolean;
   threadId: string;
   pastes: readonly string[];
@@ -1594,7 +1594,7 @@ async function deliverNativeTerminalMessage(
       deps,
       {
         inputSent: false,
-        requireActiveThread: args.requireActiveThread === true,
+        mayStillSend: args.mayStillSend,
       },
       {
         terminalId,
@@ -1604,7 +1604,7 @@ async function deliverNativeTerminalMessage(
   }
   const delivery: NativeTerminalDelivery = {
     inputSent: false,
-    requireActiveThread: args.requireActiveThread === true,
+    mayStillSend: args.mayStillSend,
   };
   try {
     for (const [pastedBefore, text] of args.pastes.entries()) {
@@ -1663,19 +1663,20 @@ export function isNativeTerminalInteractionOpenError(error: unknown): boolean {
   );
 }
 
-const NATIVE_TERMINAL_TURN_OVER = "native_terminal_turn_over";
+const NATIVE_TERMINAL_NOTICE_STALE = "native_terminal_notice_stale";
 
-export function nativeTerminalTurnOverError(): ApiError {
+export function nativeTerminalNoticeStaleError(): ApiError {
   return new ApiError(
     409,
-    NATIVE_TERMINAL_TURN_OVER,
-    "The native session's turn ended, so nothing was typed into it",
+    NATIVE_TERMINAL_NOTICE_STALE,
+    "The notice no longer applies, so nothing was typed into the native session",
   );
 }
 
-export function isNativeTerminalTurnOverError(error: unknown): boolean {
+export function isNativeTerminalNoticeStaleError(error: unknown): boolean {
   return (
-    error instanceof ApiError && error.body.code === NATIVE_TERMINAL_TURN_OVER
+    error instanceof ApiError &&
+    error.body.code === NATIVE_TERMINAL_NOTICE_STALE
   );
 }
 
@@ -1689,7 +1690,7 @@ function submitNativeTerminalInput(
 
 interface NativeTerminalDelivery {
   inputSent: boolean;
-  requireActiveThread: boolean;
+  mayStillSend: (() => boolean) | undefined;
 }
 
 function writeNativeTerminalInput(
@@ -1706,12 +1707,8 @@ function writeNativeTerminalInput(
       "The native session has an open question or approval, so nothing was typed into it. The message is delivered once that is answered.",
     );
   }
-  if (
-    delivery.requireActiveThread &&
-    !delivery.inputSent &&
-    getThread(deps.db, args.threadId)?.status !== "active"
-  ) {
-    throw nativeTerminalTurnOverError();
+  if (!delivery.inputSent && delivery.mayStillSend?.() === false) {
+    throw nativeTerminalNoticeStaleError();
   }
   let written = false;
   try {
