@@ -27,16 +27,21 @@ export interface BbRealtimeSocketMessageEvent {
 }
 
 export interface BbRealtimeSocket {
+  readonly bufferedAmount?: number;
   close(): void;
   onclose: (() => void) | null;
   onerror: (() => void) | null;
   onmessage: ((event: BbRealtimeSocketMessageEvent) => void) | null;
   onopen: (() => void) | null;
+  readonly protocol?: string;
   readyState: number;
   send(data: string): void;
 }
 
-export type BbRealtimeSocketFactory = (url: string) => BbRealtimeSocket;
+export type BbRealtimeSocketFactory = (
+  url: string,
+  protocols?: string[],
+) => BbRealtimeSocket;
 
 export interface BbSdkContext {}
 

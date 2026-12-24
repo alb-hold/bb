@@ -1635,7 +1635,7 @@ export async function attachTerminal(args: {
         }
         let rawSocket: ReturnType<typeof createAuthenticatedSocket>;
         try {
-          rawSocket = createAuthenticatedSocket(url);
+          rawSocket = createAuthenticatedSocket(url, protocols);
         } catch (error) {
           reject(error);
           throw error;
@@ -1660,6 +1660,12 @@ export async function attachTerminal(args: {
           oncloseHandler?.({ code: 1000, reason: "" } as CloseEvent);
         };
         return {
+          get bufferedAmount() {
+            return rawSocket.bufferedAmount;
+          },
+          get protocol() {
+            return rawSocket.protocol;
+          },
           get readyState() {
             return rawSocket.readyState;
           },
