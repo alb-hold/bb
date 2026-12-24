@@ -966,7 +966,7 @@ it("deletes only large files from archived threads on scanned online machines, k
       .toBeNull();
     for (const name of ["thr_live", "thr_pinned", "thr_running"]) {
       expect((await fs.stat(path.join(root, name, "dump.db"))).size).toBe(
-        large,
+        largeSize,
       );
     }
     expect(
