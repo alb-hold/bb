@@ -80,6 +80,7 @@ export function registerChatParentNoticeSender(
 interface NativeParentMailbox {
   attempting: boolean;
   deps: NativeParentNoticeDeps;
+  retryAt: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -104,7 +105,7 @@ function mailboxFor(
   const byParent = mailboxes(deps.hub);
   let mailbox = byParent.get(parentThreadId);
   if (mailbox === undefined) {
-    mailbox = { attempting: false, deps, timer: null };
+    mailbox = { attempting: false, deps, retryAt: 0, timer: null };
     byParent.set(parentThreadId, mailbox);
   }
   mailbox.deps = deps;
@@ -162,6 +163,15 @@ function schedule(
   mailbox.timer.unref?.();
 }
 
+function backOff(
+  mailbox: NativeParentMailbox,
+  parentThreadId: string,
+  delayMs: number,
+): void {
+  mailbox.retryAt = Date.now() + NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS;
+  schedule(mailbox, parentThreadId, delayMs);
+}
+
 function rateCapRemainingMs(
   deps: NativeParentNoticeDeps,
   parentThreadId: string,
@@ -176,6 +186,13 @@ function rateCapRemainingMs(
 
 function isHeld(entry: NativeParentNoticeRow, now: number): boolean {
   return entry.holdUntil !== null && entry.holdUntil > now;
+}
+
+function isExpendable(entry: NativeParentNoticeRow, now: number): boolean {
+  return (
+    entry.holdUntil === null ||
+    now >= entry.holdUntil + QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS
+  );
 }
 
 function promptState(
@@ -254,7 +271,7 @@ async function deliverToChatParent(
       parentThreadId,
     });
     if (!queued) {
-      schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS);
+      backOff(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS);
       return;
     }
     dropNotices(deps, [entry]);
@@ -289,6 +306,33 @@ function dropNotices(
   );
 }
 
+function retryAfterFailure(
+  mailbox: NativeParentMailbox,
+  parentThreadId: string,
+  attempted: readonly NativeParentNoticeRow[],
+): void {
+  const { deps } = mailbox;
+  const now = Date.now();
+  const kept = listNativeParentNotices(deps.db, parentThreadId);
+  if (kept.length === 0) return;
+  const attemptedIds = new Set(attempted.map((entry) => entry.id));
+  const arrivedSince = kept.some(
+    (entry) =>
+      entry.holdUntil === null &&
+      !attemptedIds.has(entry.id) &&
+      isDue(deps, entry, now),
+  );
+  if (arrivedSince) {
+    schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
+    return;
+  }
+  backOff(
+    mailbox,
+    parentThreadId,
+    Math.max(NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS, nextWakeMs(deps, kept, now)),
+  );
+}
+
 async function attempt(
   mailbox: NativeParentMailbox,
   parentThreadId: string,
@@ -297,6 +341,7 @@ async function attempt(
   const { deps } = mailbox;
   if (listNativeParentNotices(deps.db, parentThreadId).length === 0) return;
   mailbox.attempting = true;
+  mailbox.retryAt = 0;
   try {
     await reconcileNativeThreadStatus(deps, parentThreadId).catch(() => {});
     const parent = getThread(deps.db, parentThreadId);
@@ -321,7 +366,7 @@ async function attempt(
             { err: error, parentThreadId },
             "Child notices could not reach the chat parent yet",
           );
-          schedule(
+          backOff(
             mailbox,
             parentThreadId,
             NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS,
@@ -426,12 +471,16 @@ async function attempt(
             .map((entry) => entry.id),
           now: blockedAt,
         });
-        const expired = listNativeParentNotices(deps.db, parentThreadId).filter(
+        const due = listNativeParentNotices(deps.db, parentThreadId).filter(
+          (entry) => isDue(deps, entry, blockedAt),
+        );
+        const blockedTooLong = (entry: NativeParentNoticeRow) =>
+          blockedAt - (entry.blockedSince ?? blockedAt) >
+          NATIVE_PARENT_NOTICE_MAX_BLOCKED_MS;
+        const expired = due.filter(
           (entry) =>
-            !isHeld(entry, now) &&
-            isDue(deps, entry, now) &&
-            blockedAt - (entry.blockedSince ?? blockedAt) >
-              NATIVE_PARENT_NOTICE_MAX_BLOCKED_MS,
+            isExpendable(entry, blockedAt) &&
+            (entry.holdUntil !== null || blockedTooLong(entry)),
         );
         if (expired.length > 0) {
           deps.logger.warn(
@@ -440,29 +489,30 @@ async function attempt(
           );
           dropNotices(deps, expired);
         }
+        const stillDue = due.filter((entry) => !expired.includes(entry));
+        if (stillDue.length > 0 && stillDue.every(blockedTooLong)) {
+          backOff(
+            mailbox,
+            parentThreadId,
+            NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS,
+          );
+          return;
+        }
         schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
         return;
       }
-      if (code === "native_terminal_not_running") {
-        const failed = snapshot.filter((entry) => !isHeld(entry, now));
-        if (failed.length > 0) {
-          deps.logger.warn(
-            { err: error, parentThreadId, dropped: failed.length },
-            "Dropped child notices: the native parent is not running",
-          );
-          dropNotices(deps, failed);
-        }
-        const kept = listNativeParentNotices(deps.db, parentThreadId);
-        if (kept.length > 0) {
-          schedule(mailbox, parentThreadId, nextWakeMs(deps, kept, Date.now()));
-        }
-        return;
-      }
+      const failedAt = Date.now();
+      const failed = snapshot.filter((entry) => isExpendable(entry, failedAt));
+      const reason =
+        code === "native_terminal_not_running"
+          ? "the native parent is not running"
+          : "delivery to the native parent failed";
       deps.logger.warn(
-        { err: error, parentThreadId, dropped: snapshot.length },
-        "Dropped child notices: delivery to the native parent failed",
+        { err: error, parentThreadId, dropped: failed.length },
+        `${failed.length > 0 ? "Dropped" : "Kept"} child notices: ${reason}`,
       );
-      dropNotices(deps, snapshot);
+      dropNotices(deps, failed);
+      retryAfterFailure(mailbox, parentThreadId, snapshot);
     }
   } finally {
     mailbox.attempting = false;
@@ -532,6 +582,13 @@ export function sweepNativeParentNotices(deps: NativeParentNoticeDeps): void {
   for (const parentThreadId of listParentsWithNativeParentNotices(deps.db)) {
     const mailbox = mailboxFor(deps, parentThreadId);
     if (mailbox.attempting) continue;
-    schedule(mailbox, parentThreadId, rateCapRemainingMs(deps, parentThreadId));
+    schedule(
+      mailbox,
+      parentThreadId,
+      Math.max(
+        rateCapRemainingMs(deps, parentThreadId),
+        mailbox.retryAt - Date.now(),
+      ),
+    );
   }
 }

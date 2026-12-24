@@ -47,6 +47,9 @@ import {
 import { requestChildThreadNeedsAttentionNotification } from "../../src/services/interactions/pending-interaction-parent-notice.js";
 import { recordNativeTerminalActivity } from "../../src/services/threads/native-terminal-activity.js";
 import { DAEMON_RESTARTED_PENDING_INTERACTION_REASON } from "../../src/services/interactions/pending-interactions.js";
+import * as nativeTerminalThreads from "../../src/services/threads/native-terminal-threads.js";
+import { ApiError } from "../../src/errors.js";
+import { QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS } from "@bb/domain/queued-message-inbox";
 import * as parentMessages from "../../src/services/threads/parent-system-messages.js";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
@@ -1977,5 +1980,245 @@ describe("child notices survive a server restart", () => {
     } finally {
       tui.stop();
     }
+  }, 30_000);
+});
+
+describe("inbox notices when delivery to the native parent fails", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const FAILURES = [
+    {
+      name: "another error",
+      create: () => new Error("The paste failed"),
+    },
+    {
+      name: "a CLI that is not running",
+      create: () =>
+        new ApiError(409, "native_terminal_not_running", "Not running"),
+    },
+    {
+      name: "an occupied input box",
+      create: () =>
+        new ApiError(409, "native_terminal_input_occupied", "Occupied"),
+    },
+  ];
+
+  async function failingParent() {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    const send = nativeTerminalThreads.sendNativeTerminalMessage;
+    let failure: (() => Error) | null = null;
+    const attempts = vi
+      .spyOn(nativeTerminalThreads, "sendNativeTerminalMessage")
+      .mockImplementation(async (...args) => {
+        if (failure !== null) throw failure();
+        return send(...args);
+      });
+    const warn = vi.spyOn(fixture.harness.deps.logger, "warn");
+    return {
+      attempts,
+      failWith: (next: (() => Error) | null) => {
+        failure = next;
+      },
+      fixture,
+      rows: () => listNativeParentNotices(fixture.harness.db, thread.id),
+      thread,
+      tui,
+      warn,
+      dropWarnings: () =>
+        warn.mock.calls.filter((call) => String(call[1]).startsWith("Dropped")),
+    };
+  }
+
+  function notify(
+    fixture: Fixture,
+    parentThreadId: string,
+    text: string,
+    holdWhileIdle: boolean,
+  ) {
+    enqueueNativeParentNotice(fixture.harness.deps, {
+      holdWhileIdle,
+      input: [{ type: "text", text, mentions: [] }],
+      message: {
+        systemMessageKind: "child-completed",
+        systemMessageSubject: null,
+      },
+      parentThreadId,
+    });
+  }
+
+  function expireHold(fixture: Fixture, text: string, expiredForMs: number) {
+    fixture.harness.db.$client
+      .prepare(
+        "UPDATE fork_native_parent_notices SET hold_until = ? WHERE text = ?",
+      )
+      .run(Date.now() - expiredForMs, text);
+  }
+
+  it("keeps the held row of a failed batch and delivers it with the next one", async () => {
+    const parent = await failingParent();
+    const { attempts, failWith, fixture, rows, thread, tui } = parent;
+    try {
+      failWith(() => new Error("The paste failed"));
+      notify(fixture, thread.id, "Held one", true);
+      notify(fixture, thread.id, "Urgent two", false);
+      await waitFor(() => parent.warn.mock.calls.length > 0, 10_000);
+      expect(attempts).toHaveBeenCalledTimes(1);
+      expect(rows().map((row) => row.text)).toEqual(["Held one"]);
+      expect(parent.dropWarnings()).toEqual([
+        [expect.objectContaining({ dropped: 1 }), expect.any(String)],
+      ]);
+      failWith(null);
+      notify(fixture, thread.id, "Later three", false);
+      await waitFor(() => rows().length === 0, 10_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain("Held one");
+      expect(tui.pastes()[0]).toContain("Later three");
+      expect(tui.pastes()[0]).not.toContain("Urgent two");
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("retries an all-held batch of an active parent after 60 seconds, not sooner", async () => {
+    const parent = await failingParent();
+    const { attempts, failWith, fixture, rows, thread, tui } = parent;
+    try {
+      setParentTurn(fixture, thread.id, "working");
+      failWith(() => new Error("The paste failed"));
+      notify(fixture, thread.id, "Held one", true);
+      await waitFor(() => parent.warn.mock.calls.length > 0, 10_000);
+      expect(rows()).toHaveLength(1);
+      expect(parent.dropWarnings()).toEqual([]);
+      failWith(null);
+      await sleep(3_500);
+      passTime(fixture, 30_000);
+      await sleep(500);
+      passTime(fixture, 20_000);
+      await sleep(500);
+      expect(attempts).toHaveBeenCalledTimes(1);
+      passTime(fixture, 10_000);
+      await waitFor(() => rows().length === 0, 10_000);
+      expect(attempts).toHaveBeenCalledTimes(2);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain("Held one");
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it.each(FAILURES)(
+    "keeps an inbox row with an expired hold through $name",
+    async ({ create }) => {
+      const parent = await failingParent();
+      const { attempts, failWith, fixture, rows, thread, tui } = parent;
+      try {
+        failWith(create);
+        notify(fixture, thread.id, "Held one", true);
+        expireHold(fixture, "Held one", 1_000);
+        await waitFor(() => attempts.mock.calls.length > 0, 10_000);
+        passTime(fixture, 11 * 60_000);
+        await waitFor(() => attempts.mock.calls.length > 1, 10_000);
+        await sleep(500);
+        const settled = attempts.mock.calls.length;
+        await sleep(3_500);
+        passTime(fixture, 30_000);
+        await sleep(500);
+        passTime(fixture, 20_000);
+        await sleep(500);
+        expect(attempts).toHaveBeenCalledTimes(settled);
+        expect(rows()).toHaveLength(1);
+        expect(parent.dropWarnings()).toEqual([]);
+        failWith(null);
+        passTime(fixture, 10_000);
+        await waitFor(() => rows().length === 0, 10_000);
+        expect(tui.pastes()).toHaveLength(1);
+        expect(tui.pastes()[0]).toContain("Held one");
+      } finally {
+        tui.stop();
+      }
+    },
+    40_000,
+  );
+
+  it.each(FAILURES)(
+    "drops inbox rows past the second limit on $name and counts them",
+    async ({ create }) => {
+      const parent = await failingParent();
+      const { failWith, fixture, rows, thread, tui } = parent;
+      try {
+        failWith(create);
+        for (const text of ["Old one", "Old two", "Recent three"]) {
+          notify(fixture, thread.id, text, true);
+        }
+        const past = QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS + 1_000;
+        expireHold(fixture, "Old one", past);
+        expireHold(fixture, "Old two", past);
+        expireHold(fixture, "Recent three", 1_000);
+        await waitFor(() => rows().length < 3, 10_000);
+        expect(rows().map((row) => row.text)).toEqual(["Recent three"]);
+        expect(parent.dropWarnings()).toEqual([
+          [expect.objectContaining({ dropped: 2 }), expect.any(String)],
+        ]);
+      } finally {
+        tui.stop();
+      }
+    },
+    30_000,
+  );
+
+  it("does not make a notice that arrives during a failing delivery wait 60 seconds", async () => {
+    const parent = await failingParent();
+    const { failWith, fixture, rows, thread, tui } = parent;
+    try {
+      let arrived = false;
+      failWith(() => {
+        if (!arrived) {
+          arrived = true;
+          notify(fixture, thread.id, "Later two", false);
+          failWith(null);
+        }
+        return new Error("The paste failed");
+      });
+      notify(fixture, thread.id, "Held one", true);
+      await waitFor(() => rows().length === 0, 10_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain("Held one");
+      expect(tui.pastes()[0]).toContain("Later two");
+    } finally {
+      tui.stop();
+    }
+  }, 30_000);
+
+  it("does not let the sweep retry a refusing chat parent before 60 seconds", async () => {
+    const fixture = await createFixture();
+    const parent = seedThread(fixture.harness.deps, {
+      environmentId: fixture.environmentId,
+      projectId: fixture.projectId,
+      providerId: "claude-code",
+      status: "idle",
+    });
+    const queue = vi
+      .spyOn(parentMessages, "queueParentSystemMessage")
+      .mockResolvedValue(false);
+    notify(fixture, parent.id, "Child 1 finished", false);
+    await waitFor(() => queue.mock.calls.length > 0, 10_000);
+    await sleep(500);
+    passTime(fixture, 30_000);
+    await sleep(500);
+    expect(queue).toHaveBeenCalledTimes(1);
+    passTime(fixture, 31_000);
+    await waitFor(() => queue.mock.calls.length > 1, 10_000);
   }, 30_000);
 });
