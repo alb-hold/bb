@@ -781,7 +781,6 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
                   }))}
                   isConversationCollapsed={false}
                   isOpen
-                  metadataContent={null}
                   onClose={() => undefined}
                   onCollapse={() => undefined}
                   onTabReorder={() => undefined}

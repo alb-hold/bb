@@ -259,7 +259,8 @@ export async function admitNativeTerminalDispatch(
       pluginId: outcome.waiter.pluginId,
       reason: dispatchWaitReasonForPass(outcome),
     },
-    sendAt: outcome.waiter.sendAt,
+    sendAt: null,
+    recheckAt: outcome.waiter.recheckAt,
   });
 }
 
@@ -268,6 +269,7 @@ function recordNativeTerminalWait(
   args: Omit<NativeTerminalAdmissionArgs, "admitted" | "sendNow"> & {
     waitingOn: QueuedMessageWaitingOn;
     sendAt: number | null;
+    recheckAt?: number | null;
   },
 ): NativeTerminalAdmissionOutcome {
   const model = getNativeTerminalThread(deps.db, args.thread.id)?.model ?? null;
@@ -286,6 +288,7 @@ function recordNativeTerminalWait(
     },
     waitingOn: args.waitingOn,
     sendAt: args.sendAt,
+    recheckAt: args.recheckAt ?? null,
     claimed: args.claimed,
     placement: "back",
   });
@@ -405,7 +408,7 @@ export async function dispatchClaimedNativeTerminalMessages(
     }
   };
   const settleClaimedRows = () => {
-    settleQueueRowDispatched({ row: lead });
+    settleQueueRowDispatched({ rows: args.claimed });
     deps.hub.notifyThread(args.thread.id, ["queue-changed"]);
   };
   const systemNotice =

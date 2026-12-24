@@ -73,7 +73,7 @@ it("hides empty homepage sections and keeps populated sections visible in Chromi
   function Populated() { return <div>populated section body</div>; }
   setPluginSlotRegistrations("empty", makePluginRegistrationSet({ homepageSections: [{ id: "empty", title: "Empty", component: Empty }] }));
   setPluginSlotRegistrations("populated", makePluginRegistrationSet({ homepageSections: [{ id: "populated", title: "Populated", component: Populated }] }));
-  const { container } = render(<MemoryRouter initialEntries={["/"]}><PluginHomepageSections /></MemoryRouter>);
+  const { container } = render(<MemoryRouter initialEntries={["/"]}><PluginHomepageSections projectId={null} /></MemoryRouter>);
   expect(container.querySelectorAll("[data-testid=plugin-homepage-sections] > section")).toHaveLength(2);
   const result = await runChromiumMeasure<
     Array<{
@@ -119,7 +119,7 @@ it("keeps the desktop composer anchored when plugin homepage sections mount late
         compactScrollContent={
           <div data-testid="recents-probe" style={{ height: 190 }}>Recents</div>
         }
-        homepageSections={<PluginHomepageSections />}
+        homepageSections={<PluginHomepageSections projectId={null} />}
       />
     </MemoryRouter>,
   );

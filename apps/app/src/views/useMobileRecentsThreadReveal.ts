@@ -1,3 +1,4 @@
+import { useCompactSidebarPages } from "@/hooks/queries/compact-sidebar-pages";
 import { useEffect, useMemo, useRef } from "react";
 import { useSetAtom } from "jotai";
 import type { ThreadListEntry } from "@bb/domain";
@@ -114,7 +115,8 @@ function collectSelectedChain(
 
 export function useMobileRecentsThreadReveal(): void {
   const { threadId: selectedThreadId } = useRouteState();
-  const { data: navigation, isPlaceholderData } = useSidebarNavigation();
+  const { data: bootstrap, isPlaceholderData } = useSidebarNavigation();
+  const { data: navigation } = useCompactSidebarPages(bootstrap);
   const projectedPreview =
     useSidebarNavigationPreviewWithSelected(selectedThreadId);
   const setCollapsedThreadIds = useSetAtom(mobileRecentsCollapsedThreadIdsAtom);

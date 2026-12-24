@@ -131,6 +131,7 @@ describe("a cold send into a deleted workspace folder", () => {
           });
 
           const response = await acceptThreadSendRequest(harness.deps, {
+            senderUserId: null,
             payload: sendPayload,
             thread,
           });
@@ -201,6 +202,7 @@ describe("a cold send into a deleted workspace folder", () => {
       );
 
       const response = await acceptThreadSendRequest(harness.deps, {
+        senderUserId: null,
         payload: sendPayload,
         thread,
       });

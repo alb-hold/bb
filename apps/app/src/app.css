@@ -343,9 +343,10 @@
       flex-shrink: 1 !important;
     }
 
+    /* !important: the trigger's max-w-full utility outranks this layer. */
     [data-promptbox-shell] [data-promptbox-project-control] {
       flex-shrink: 0;
-      max-inline-size: 10rem;
+      max-inline-size: 10rem !important;
     }
   }
 
@@ -366,6 +367,22 @@
     [data-new-thread-footer] [data-promptbox-compact-label],
     [data-new-thread-footer] [data-promptbox-hide-branch-compact] {
       display: inline-flex !important;
+    }
+
+    /*
+     * Shorten the project name before the footer wraps. The context group
+     * keeps an 11.5rem minimum, just over its buttons' minimums, so the agent
+     * controls move to their own line only when the context buttons cannot
+     * fit beside them. No footer button may shrink narrower than its icon
+     * and chevron.
+     */
+    [data-new-thread-footer] button {
+      min-inline-size: 2.75rem !important;
+    }
+
+    [data-new-thread-footer] [data-promptbox-project-control] {
+      flex-shrink: 1 !important;
+      min-inline-size: 5rem !important;
     }
   }
 }
@@ -408,6 +425,10 @@
   [data-follow-up-composer] {
     --follow-up-composer-container-compact: true;
   }
+}
+
+:root[data-touch-text-selection] [data-touch-selection-passthrough] {
+  pointer-events: none;
 }
 
 @container follow-up-composer style(--follow-up-composer-container-compact: true) {

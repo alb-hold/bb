@@ -153,6 +153,7 @@ function config(overrides: Partial<AccountPoolConfig> = {}): AccountPoolConfig {
     anthropicUpstreamBaseUrl: "https://api.anthropic.com",
     codexUpstreamBaseUrl: "https://chatgpt.com/backend-api/codex",
     switchThreshold: 0.98,
+    accountSelection: "stay",
     parentMode: "proxy",
     ...overrides,
   };
@@ -420,7 +421,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {
@@ -459,7 +465,12 @@ describe("Subscription picker", () => {
         {
           pluginId: "account-pool",
           composer: {
-            scope: { kind: "thread", threadId: "thr_existing" },
+            scope: {
+              kind: "thread",
+              threadId: "thr_existing",
+              projectId: "proj_1",
+              environmentId: null,
+            },
             selection: { providerId: "claude-code" },
           },
           rpc: {
@@ -528,7 +539,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {
@@ -579,7 +595,12 @@ describe("Subscription picker", () => {
       {
         pluginId: "account-pool",
         composer: {
-          scope: { kind: "thread", threadId: "thr_existing" },
+          scope: {
+            kind: "thread",
+            threadId: "thr_existing",
+            projectId: "proj_1",
+            environmentId: null,
+          },
           selection: { providerId: "claude-code" },
         },
         rpc: {
@@ -2420,39 +2441,82 @@ describe("Account Pool settings", () => {
     },
   );
 
-  it("edits Advanced config fields and shows URL validation inline", async () => {
-    const nextConfig = config({
-      anthropicUpstreamBaseUrl: "https://proxy.example.com",
-    });
+  it("saves the selected account selection order", async () => {
     const slot = render([account()], {
-      "config.set": () => nextConfig,
+      "config.set": () => config({ accountSelection: "spread" }),
+    });
+    const trigger = await slot.findByRole("button", {
+      name: "Account selection",
+    });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+    fireEvent.pointerDown(trigger);
+    fireEvent.click(await slot.findByText("Spread load"));
+    await waitFor(() =>
+      expect(slot.rpcCalls).toContainEqual({
+        method: "config.set",
+        input: { accountSelection: "spread" },
+      }),
+    );
+    await waitFor(() => expect(trigger.textContent).toContain("Spread load"));
+  });
+
+  it("edits the switch threshold as a percentage and saves it as a fraction", async () => {
+    const slot = render([account()], {
+      "config.set": () => config({ switchThreshold: 0.9 }),
     });
     fireEvent.click(await slot.findByRole("button", { name: "Advanced" }));
-    const anthropic = await slot.findByLabelText("Anthropic upstream base URL");
-    if (!(anthropic instanceof HTMLInputElement)) {
-      throw new Error("Expected the Anthropic config field to be an input.");
+    const threshold = await slot.findByLabelText("Quota switch threshold");
+    if (!(threshold instanceof HTMLInputElement)) {
+      throw new Error("Expected the threshold config field to be an input.");
     }
-    await waitFor(() =>
-      expect(anthropic.value).toBe("https://api.anthropic.com"),
-    );
-    expect(slot.getByLabelText("Codex upstream base URL")).toBeTruthy();
-    expect(slot.getByLabelText("Quota switch threshold")).toBeTruthy();
+    await waitFor(() => expect(threshold.value).toBe("98"));
 
-    fireEvent.change(anthropic, { target: { value: "ftp://invalid.example" } });
-    fireEvent.blur(anthropic);
-    expect(await slot.findByText("Must be an HTTP or HTTPS URL.")).toBeTruthy();
+    fireEvent.change(threshold, { target: { value: "150" } });
+    fireEvent.blur(threshold);
+    expect(
+      await slot.findByText("Must be above 0% and at most 100%."),
+    ).toBeTruthy();
     expect(slot.rpcCalls.some((call) => call.method === "config.set")).toBe(
       false,
     );
 
-    fireEvent.change(anthropic, {
-      target: { value: "https://proxy.example.com" },
-    });
-    fireEvent.blur(anthropic);
+    fireEvent.change(threshold, { target: { value: "90" } });
+    fireEvent.blur(threshold);
     await waitFor(() =>
       expect(slot.rpcCalls).toContainEqual({
         method: "config.set",
-        input: { anthropicUpstreamBaseUrl: "https://proxy.example.com" },
+        input: { switchThreshold: 0.9 },
+      }),
+    );
+    await waitFor(() => expect(threshold.value).toBe("90"));
+  });
+
+  it("rotates the token of the machine whose row was clicked", async () => {
+    const slot = render([account()], {
+      "status.get": () => ({
+        ...status(),
+        hosts: [
+          { hostId: "host-one", hostName: "bee", mintedAt: 1, lastUsedAt: 2 },
+          { hostId: "host-two", hostName: null, mintedAt: 1, lastUsedAt: null },
+        ],
+      }),
+      "token.rotate": () => ({
+        hostId: "host-two",
+        hostName: null,
+        mintedAt: 3,
+        lastUsedAt: null,
+      }),
+    });
+    fireEvent.click(await slot.findByRole("button", { name: "Advanced" }));
+    fireEvent.click(
+      await slot.findByRole("button", {
+        name: "Rotate the token for host-two",
+      }),
+    );
+    await waitFor(() =>
+      expect(slot.rpcCalls).toContainEqual({
+        method: "token.rotate",
+        input: { machine: "host-two" },
       }),
     );
   });

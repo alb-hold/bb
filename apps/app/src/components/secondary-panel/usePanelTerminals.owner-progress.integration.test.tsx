@@ -6,6 +6,7 @@ import {
   createProject,
   createTerminalSession,
   createThread,
+  getOwnerUserId,
   upsertHost,
 } from "../../../../../packages/db/src/index.js";
 import { createMigratedConnection } from "../../../../../packages/db/src/testing.js";
@@ -92,6 +93,7 @@ function createThreadWithTerminals() {
     status: "ready",
   });
   const thread = createThread(database, noopNotifier, {
+    createdByUserId: getOwnerUserId(database),
     environmentId: environment.id,
     parentNotifications: "auto",
     projectId: project.id,

@@ -146,8 +146,14 @@ function removeLock(lock: string): void {
   } catch {
     return;
   }
-  if (stats.isDirectory()) rmSync(lock, { force: true, recursive: true });
-  else unlinkSync(lock);
+  if (stats.isDirectory()) {
+    rmSync(lock, {
+      force: true,
+      maxRetries: 20,
+      recursive: true,
+      retryDelay: 5,
+    });
+  } else unlinkSync(lock);
 }
 
 function startHook(

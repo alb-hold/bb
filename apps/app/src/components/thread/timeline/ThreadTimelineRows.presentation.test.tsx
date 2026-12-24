@@ -9,11 +9,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PluginTimelineRendererProps } from "@get-bb/plugin-sdk";
 import {
   commandRow,
-  turnRow,
   ECHO_RECEIPT_PRESENTATION,
   extensionRow,
   planStepsRow,
   toolRow,
+  turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
 import {
   resetPluginSlotStoreForTest,

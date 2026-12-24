@@ -156,6 +156,7 @@ function tell(
   },
 ) {
   return acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     payload: {
       input: textInput(args.text),
       mode: args.mode ?? "inbox",
@@ -628,6 +629,7 @@ describe("inbox tell stored shape and restart", () => {
         status: "idle",
       });
       await acceptThreadSendRequest(harness.deps, {
+        senderUserId: null,
         payload: {
           input: textInput("scheduled note"),
           mode: "queue-if-active",

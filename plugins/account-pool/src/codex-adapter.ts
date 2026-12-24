@@ -15,6 +15,7 @@ import {
 } from "./credentials.js";
 import type { ProviderAdapter } from "./provider-adapter.js";
 import {
+  failedUsageRefresh,
   fetchOAuthRefresh,
   filterRequestHeaders,
   mountedUpstreamUrl,
@@ -262,6 +263,7 @@ const usageResponseSchema = z
     rate_limit_reached_type: z.object({ type: z.string().min(1) }).nullish(),
     rate_limit: z
       .object({
+        allowed: z.boolean().nullish(),
         primary_window: usageWindowSchema.nullish(),
         secondary_window: usageWindowSchema.nullish(),
       })
@@ -273,6 +275,7 @@ const usageResponseSchema = z
 function windowFromUsage(
   slot: LimitWindowSlot,
   value: z.infer<typeof usageWindowSchema> | null | undefined,
+  allowed: boolean | null | undefined,
   now: number,
 ): LimitWindow | null {
   if (value === null || value === undefined) return null;
@@ -292,7 +295,7 @@ function windowFromUsage(
     windowMinutes: windowMinutesFromSeconds(value.limit_window_seconds),
     utilization,
     resetAt: reset,
-    status: utilization >= 1 ? "rejected" : "allowed",
+    status: allowed === false || utilization >= 1 ? "rejected" : "allowed",
     observedAt: now,
     source: "usage",
   };
@@ -337,8 +340,10 @@ export function codexQuotaFromUsage(
       reasonRestriction = null;
   }
   const restriction =
-    control?.reached === true ||
-    (individual != null && individual.remaining_percent <= 0)
+    (reasonRestriction === null ||
+      reasonRestriction.reason === "spend_control_reached") &&
+    (control?.reached === true ||
+      (individual != null && individual.remaining_percent <= 0))
       ? {
           reason: "spend_control_reached",
           resetAt:
@@ -366,10 +371,16 @@ export function codexQuotaFromUsage(
       data.rate_limit === undefined
         ? previous.limitWindows
         : orderedWindows([
-            windowFromUsage("primary", data.rate_limit?.primary_window, now),
+            windowFromUsage(
+              "primary",
+              data.rate_limit?.primary_window,
+              data.rate_limit?.allowed,
+              now,
+            ),
             windowFromUsage(
               "secondary",
               data.rate_limit?.secondary_window,
+              data.rate_limit?.allowed,
               now,
             ),
           ]),
@@ -510,7 +521,7 @@ export function createCodexAdapter(options: {
         secret.kind !== "oauth" ||
         context.account.codexAccountId === undefined
       )
-        return;
+        return { kind: "done" };
       const signal = AbortSignal.any([
         AbortSignal.timeout(USAGE_REQUEST_TIMEOUT_MS),
         ...(context.signal === undefined ? [] : [context.signal]),
@@ -526,16 +537,12 @@ export function createCodexAdapter(options: {
         signal,
       });
       signal.throwIfAborted();
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error("Usage refresh failed.");
-      }
+      if (!response.ok) return failedUsageRefresh(response, context.now());
       const parsed = usageResponseSchema.safeParse(
         await response.json().catch(() => null),
       );
       signal.throwIfAborted();
-      if (!parsed.success)
-        throw new Error("Usage refresh returned unreadable data.");
+      if (!parsed.success) return { kind: "failed" };
       if (parsed.data.plan_type != null) {
         await context.accounts.setSubscriptionType(
           context.account.id,
@@ -550,8 +557,7 @@ export function createCodexAdapter(options: {
         context.quotas.get(context.account.id),
         context.now(),
       );
-      if (quota === null)
-        throw new Error("Usage refresh returned unreadable data.");
+      if (quota === null) return { kind: "failed" };
       signal.throwIfAborted();
       await writeQuotaIfCurrent(
         context.accounts,
@@ -561,6 +567,7 @@ export function createCodexAdapter(options: {
           context.quotas.put(quota);
         },
       );
+      return { kind: "done" };
     },
     errorResponse(status, message, headers) {
       return Response.json(
@@ -572,6 +579,20 @@ export function createCodexAdapter(options: {
           },
         },
         { status, headers },
+      );
+    },
+    quotaExhaustedResponse(message, resetAt, headers) {
+      return Response.json(
+        {
+          error: {
+            message,
+            type: "usage_limit_reached",
+            ...(resetAt === null
+              ? {}
+              : { resets_at: Math.ceil(resetAt / 1_000) }),
+          },
+        },
+        { status: 429, headers },
       );
     },
   };

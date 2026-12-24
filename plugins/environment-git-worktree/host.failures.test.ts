@@ -155,6 +155,7 @@ describe("worktree removal when its machinery fails", () => {
       pathKey: "thr_fail",
       path: target.path,
       ownedBranch: null,
+      folderBranches: [],
     });
 
     expect(result).toMatchObject({
@@ -183,6 +184,7 @@ describe("worktree removal when its machinery fails", () => {
       pathKey: "thr_fail",
       path: null,
       ownedBranch: null,
+      folderBranches: [],
     });
 
     expect(result.status).toBe("failed");

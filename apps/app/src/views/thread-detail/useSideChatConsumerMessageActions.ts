@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { ThreadResponse } from "@bb/server-contract";
-import type { ThreadTimelineConsumerMessageAction } from "@/components/thread/timeline/types";
 import { useCreateThreadQueuedMessage } from "@/hooks/mutations/thread-runtime-mutations";
+import { collectThreadChatMessageActions } from "@/lib/plugin-message-actions";
+import type { PluginMessageActionSlot } from "@/lib/plugin-slots";
 import { SIDE_CHAT_PLUGIN_ID } from "@/lib/side-chat-plugin";
 
 export function useSideChatConsumerMessageActions(
@@ -9,7 +10,7 @@ export function useSideChatConsumerMessageActions(
     ThreadResponse,
     "id" | "originKind" | "originPluginId" | "parentThreadId" | "sourceThreadId"
   >,
-): ThreadTimelineConsumerMessageAction[] {
+): readonly PluginMessageActionSlot[] {
   const sendToSourceThread = useCreateThreadQueuedMessage();
   const isSideChatThread =
     thread.originKind === "fork" && thread.originPluginId === SIDE_CHAT_PLUGIN_ID;
@@ -21,23 +22,33 @@ export function useSideChatConsumerMessageActions(
   return useMemo(
     () =>
       isSideChatThread && sourceThreadId !== null
-        ? [
-            {
-              id: "send-to-main",
-              pluginId: null,
-              icon: "ArrowTurnBackward",
-              label: "Send to main thread",
-              roles: ["assistant"],
-              run: (message) => {
-                if (isPending) return;
-                mutate({
-                  id: sourceThreadId,
-                  input: [{ type: "text", text: message.text, mentions: [] }],
-                  senderThreadId: threadId,
-                });
+        ? collectThreadChatMessageActions({
+            pluginId: SIDE_CHAT_PLUGIN_ID,
+            retiredActions: undefined,
+            actions: [
+              {
+                id: "send-to-main",
+                title: "Send to main thread",
+                icon: "ArrowTurnBackward",
+                experimental_item: ({ message }) =>
+                  message.role === "assistant"
+                    ? {
+                        label: "Send to main thread",
+                        run: () => {
+                          if (isPending) return;
+                          mutate({
+                            id: sourceThreadId,
+                            input: [
+                              { type: "text", text: message.text, mentions: [] },
+                            ],
+                            senderThreadId: threadId,
+                          });
+                        },
+                      }
+                    : null,
               },
-            },
-          ]
+            ],
+          })
         : [],
     [isPending, isSideChatThread, mutate, sourceThreadId, threadId],
   );

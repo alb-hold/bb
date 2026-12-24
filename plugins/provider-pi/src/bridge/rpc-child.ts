@@ -1,13 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { PassThrough, Writable } from "node:stream";
 import {
+  BRIDGE_JSON_RPC_ERRORS,
   experimental_isProviderBridgeRecording,
   experimental_killPortableProcess,
   experimental_readBoundedLines,
   experimental_recordProviderChildIo,
   experimental_spawnPortableProcess,
-  sanitizeInheritedChildProcessEnv,
-  withoutBridgeRuntimeEnv,
 } from "@get-bb/plugin-sdk/provider-bridge";
 
 import { PiBridgeChannel } from "./bridge-channel.js";
@@ -60,6 +59,15 @@ export class PiRpcChildExitedError extends Error {
   }
 }
 
+export class PiRpcTimeoutError extends Error {
+  readonly code = BRIDGE_JSON_RPC_ERRORS.PROVIDER_TIMEOUT;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "PiRpcTimeoutError";
+  }
+}
+
 interface PendingRequest {
   resolve: (response: PiRpcResponse) => void;
   reject: (error: Error) => void;
@@ -86,19 +94,6 @@ export function resolvePiLaunch(env: NodeJS.ProcessEnv): {
     throw new Error(`${PI_BRIDGE_ARGS_ENV} must be a JSON array of strings`);
   }
   return { command, args: parsed };
-}
-
-export function buildPiChildEnv(
-  overrides: Record<string, string>,
-): NodeJS.ProcessEnv {
-  const inheritedEnv = withoutBridgeRuntimeEnv(
-    sanitizeInheritedChildProcessEnv({ env: process.env }),
-  );
-  delete inheritedEnv.PI_BB_TOOLS_FILE;
-  return {
-    ...inheritedEnv,
-    ...overrides,
-  };
 }
 
 export class PiRpcChild {
@@ -132,7 +127,7 @@ export class PiRpcChild {
         this.kill();
       },
     });
-    const launch = resolvePiLaunch(process.env);
+    const launch = resolvePiLaunch(args.env);
     try {
       this.child = experimental_spawnPortableProcess({
         command: launch.command,
@@ -224,7 +219,9 @@ export class PiRpcChild {
           : setTimeout(() => {
               this.pending.delete(id);
               reject(
-                new Error(`pi did not answer ${String(command.type)} in time`),
+                new PiRpcTimeoutError(
+                  `pi did not answer ${String(command.type)} in time`,
+                ),
               );
             }, timeoutMs);
       timer?.unref?.();

@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
-
+import { accountPlan } from "./contracts.js";
+import { displayPlanLabel } from "./display.js";
 import {
   accountUsageWindows,
   usagePlanLabel,
-  usagePlan,
   usageWindowLabel,
   windowResetState,
 } from "./usage-source.js";
-
-import { displayPlanLabel } from "./display.js";
 
 describe("usage presentation labels", () => {
   it("uses legacy quota fields when normalized windows are empty", () => {
@@ -61,25 +59,25 @@ describe("usage presentation labels", () => {
 
   it("names Claude plans after the Max and Ultra rename", () => {
     expect(
-      usagePlan({
+      accountPlan({
         subscriptionType: "max",
         rateLimitTier: "default_claude_max_20x",
       }),
     ).toEqual({ id: "ultra", label: "Ultra" });
     expect(
-      usagePlan({
+      accountPlan({
         subscriptionType: "max",
         rateLimitTier: "default_claude_max_5x",
       }),
     ).toEqual({ id: "max", label: "Max" });
-    expect(usagePlan({ subscriptionType: "max", rateLimitTier: null })).toEqual(
-      { id: "max", label: "Max" },
-    );
-    expect(usagePlan({ subscriptionType: "pro", rateLimitTier: null })).toEqual(
-      { id: "pro", label: "Pro" },
-    );
     expect(
-      usagePlan({ subscriptionType: null, rateLimitTier: null }),
+      accountPlan({ subscriptionType: "max", rateLimitTier: null }),
+    ).toEqual({ id: "max", label: "Max" });
+    expect(
+      accountPlan({ subscriptionType: "pro", rateLimitTier: null }),
+    ).toEqual({ id: "pro", label: "Pro" });
+    expect(
+      accountPlan({ subscriptionType: null, rateLimitTier: null }),
     ).toBeNull();
   });
 

@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import type { DbConnection } from "../connection.js";
 
 const OBSERVATIONS_TABLE = "fork_workspace_file_observations";
@@ -233,4 +234,44 @@ function pruneWorkspaceCollisionTables(db: DbConnection, now: number): void {
       `DELETE FROM ${COLLISIONS_TABLE} WHERE rowid NOT IN (SELECT rowid FROM ${COLLISIONS_TABLE} ORDER BY noticed_at DESC LIMIT ${MAX_ROWS})`,
     )
     .run();
+}
+
+export interface WorkspaceNeighbour {
+  id: string;
+  title: string | null;
+  status: string;
+}
+
+const activeWorkspaceNeighboursStatements = new WeakMap<
+  Database.Database,
+  Database.Statement<[string, string, string, number], WorkspaceNeighbour>
+>();
+
+export function listActiveWorkspaceNeighbours(
+  db: Pick<DbConnection, "$client">,
+  args: {
+    hostId: string;
+    path: string;
+    excludeThreadId: string;
+    limit: number;
+  },
+): WorkspaceNeighbour[] {
+  let statement = activeWorkspaceNeighboursStatements.get(db.$client);
+  if (statement === undefined) {
+    statement = db.$client.prepare<
+      [string, string, string, number],
+      WorkspaceNeighbour
+    >(
+      `SELECT t.id AS id, t.title AS title, t.status AS status
+       FROM threads t
+       INNER JOIN environments e ON e.id = t.environment_id
+       WHERE e.host_id = ? AND e.path = ? AND e.provider_owns_path = 0
+         AND t.id <> ? AND t.status IN ('starting', 'active')
+         AND t.archived_at IS NULL AND t.deleted_at IS NULL
+       ORDER BY t.updated_at DESC
+       LIMIT ?`,
+    );
+    activeWorkspaceNeighboursStatements.set(db.$client, statement);
+  }
+  return statement.all(args.hostId, args.path, args.excludeThreadId, args.limit);
 }

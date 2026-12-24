@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { z } from "zod";
+import { serverRouteSchema, type ServerRoute } from "@bb/server-contract";
 import type {
   ThreadParentNotifications,
   ThreadTimelinePendingTodos,
@@ -8,8 +10,10 @@ import {
   resolveContextSnapshot,
   type ContextSnapshot,
 } from "../context-env.js";
+import type { BbSdk } from "@bb/sdk";
 import { cliFetch, createCliBbSdk } from "../client.js";
-import { outputJson } from "./helpers.js";
+import { reportCommandResult } from "../command-result.js";
+import { getErrorMessage } from "./helpers.js";
 import {
   type ThreadEnvironmentInfo,
   fetchEnvironmentInfo,
@@ -23,9 +27,23 @@ interface StatusServerPayload {
   launchId: string | null;
 }
 
+const statusHealthSchema = z.object({
+  ok: z.literal(true),
+  version: z.string(),
+  commit: z.string(),
+  launchId: z.string().optional(),
+});
+
+const statusServerSchema = z.object({
+  serverId: z.string().min(1),
+  routes: z.array(serverRouteSchema),
+});
+
 interface StatusPayload {
   server: StatusServerPayload | null;
   dataDir: string | null;
+  serverId: string | null;
+  routes: ServerRoute[];
   project: { id: string; name: string } | null;
   thread: {
     id: string;
@@ -49,6 +67,25 @@ interface StatusCommandOptions {
   json?: boolean;
 }
 
+async function fetchStatusWithEnvironment(args: {
+  sdk: BbSdk;
+  projectId: string | undefined;
+  threadId: string | undefined;
+}) {
+  const status = await args.sdk.status.get({
+    projectId: args.projectId,
+    threadId: args.threadId,
+  });
+  const environmentId = status.thread?.environmentId;
+  const environmentInfo = environmentId
+    ? await args.sdk.environments.get({ environmentId }).then(
+        (environment) => fetchEnvironmentInfo({ environment, sdk: args.sdk }),
+        () => null,
+      )
+    : null;
+  return { status, environmentInfo };
+}
+
 type ResolveServerUrl = () => string;
 type ResolveStatusContext = () => ContextSnapshot;
 
@@ -68,6 +105,8 @@ export function registerStatusCommand(
         const payload: StatusPayload = {
           server: null,
           dataDir: null,
+          serverId: null,
+          routes: [],
           project: null,
           thread: null,
           childThreads: null,
@@ -76,53 +115,59 @@ export function registerStatusCommand(
         };
 
         let serverAvailable = false;
+        let serverError: string | null = null;
 
-        await Promise.all([
-          (async () => {
-            try {
-              const response = await cliFetch(`${getUrl()}/health`);
-              if (response.ok) {
-                const health = (await response.json()) as {
-                  ok?: unknown;
-                  version?: unknown;
-                  commit?: unknown;
-                  launchId?: unknown;
-                };
-                if (
-                  health.ok === true &&
-                  typeof health.version === "string" &&
-                  typeof health.commit === "string"
-                ) {
-                  payload.server = {
-                    version: health.version,
-                    commit: health.commit,
-                    launchId:
-                      typeof health.launchId === "string"
-                        ? health.launchId
-                        : null,
-                  };
-                }
-              }
-            } catch {}
-          })(),
-          (async () => {
-            try {
-              const response = await cliFetch(
-                `${getUrl()}/api/v1/system/config`,
-              );
-              if (response.ok) {
-                const config = (await response.json()) as { dataDir?: unknown };
-                if (typeof config.dataDir === "string") {
-                  payload.dataDir = config.dataDir;
-                  serverAvailable = true;
-                }
-              }
-            } catch {}
-          })(),
-        ]);
+        const sdk = createCliBbSdk(getUrl());
+        const [configResult, healthResult, pluginsResult, statusResult] =
+          await Promise.allSettled([
+            cliFetch(`${getUrl()}/api/v1/system/config`),
+            cliFetch(`${getUrl()}/health`).then(async (response) => {
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return statusHealthSchema.safeParse(await response.json());
+            }),
+            sdk.plugins.list(),
+            context.projectId || context.threadId
+              ? fetchStatusWithEnvironment({
+                  sdk,
+                  projectId: context.projectId,
+                  threadId: context.threadId,
+                })
+              : null,
+          ]);
+
+        if (healthResult.status === "fulfilled" && healthResult.value.success) {
+          const { version, commit, launchId } = healthResult.value.data;
+          payload.server = { version, commit, launchId: launchId ?? null };
+        }
+
+        try {
+          if (configResult.status === "rejected") {
+            throw configResult.reason;
+          }
+          const response = configResult.value;
+          if (response.ok) {
+            const config = (await response.json()) as { dataDir?: unknown };
+            const server = statusServerSchema.safeParse(config);
+            if (server.success) {
+              payload.serverId = server.data.serverId;
+              payload.routes = server.data.routes;
+            }
+            if (typeof config.dataDir === "string") {
+              payload.dataDir = config.dataDir;
+              serverAvailable = true;
+            }
+          } else {
+            serverError = `HTTP ${response.status}`;
+          }
+        } catch (error) {
+          serverError = getErrorMessage(error);
+        }
 
         if (serverAvailable) {
-          const { plugins } = await createCliBbSdk(getUrl()).plugins.list();
+          if (pluginsResult.status === "rejected") {
+            throw pluginsResult.reason;
+          }
+          const { plugins } = pluginsResult.value;
           payload.pluginsNeedingAttention = plugins
             .filter(
               (p) =>
@@ -132,12 +177,15 @@ export function registerStatusCommand(
             .map((p) => ({ id: p.id, status: p.status }));
         }
 
-        if (context.projectId || context.threadId) {
-          const sdk = createCliBbSdk(getUrl());
-          const status = await sdk.status.get({
-            projectId: context.projectId,
-            threadId: context.threadId,
-          });
+        if (serverError === null && statusResult.status === "rejected") {
+          throw statusResult.reason;
+        }
+        if (
+          serverError === null &&
+          statusResult.status === "fulfilled" &&
+          statusResult.value
+        ) {
+          const { status, environmentInfo } = statusResult.value;
 
           if (status.project) {
             payload.project = {
@@ -148,14 +196,6 @@ export function registerStatusCommand(
           }
 
           if (status.thread) {
-            let environmentInfo: ThreadEnvironmentInfo | null = null;
-            if (status.thread.environmentId) {
-              environmentInfo = await fetchEnvironmentInfo({
-                environmentId: status.thread.environmentId,
-                sdk,
-              });
-            }
-
             payload.pendingTodos = status.pendingTodos;
             payload.thread = {
               id: status.thread.id,
@@ -178,82 +218,120 @@ export function registerStatusCommand(
           }
         }
 
-        if (outputJson(opts, payload)) return;
-
-        if (serverAvailable && payload.project) {
-          console.log(
-            `Project: ${payload.project.name} (${payload.project.id})`,
-          );
-        } else if (context.projectId) {
-          console.log(`Project: ${context.projectId}`);
-        } else {
-          console.log("Project: (not set)");
+        if (serverError === null && healthResult.status === "rejected") {
+          serverError = getErrorMessage(healthResult.reason);
         }
 
-        console.log("");
+        const missingContext = [
+          ...(context.projectId && payload.project === null
+            ? [`project ${context.projectId}`]
+            : []),
+          ...(context.threadId && payload.thread === null
+            ? [`thread ${context.threadId}`]
+            : []),
+        ];
 
-        if (serverAvailable && payload.thread) {
-          console.log(`Thread: ${payload.thread.id}`);
-          console.log(`  Status: ${payload.thread.status}`);
-          if (payload.thread.title) {
-            console.log(`  Title: ${payload.thread.title}`);
-          }
-          if (payload.thread.pinnedAt !== null) {
-            console.log(
-              `  Pinned: ${new Date(payload.thread.pinnedAt).toLocaleString()}`,
-            );
-          }
-          if (payload.thread.parentThreadId) {
-            console.log(`  Parent: ${payload.thread.parentThreadId}`);
-            console.log(
-              `  Parent notifications: ${payload.thread.parentNotifications}`,
-            );
-          }
-          if (payload.thread.environment) {
-            printEnvironmentInfo(payload.thread.environment);
-          }
-
-          if (payload.childThreads && payload.childThreads.length > 0) {
-            console.log("");
-            console.log(`Child threads: ${payload.childThreads.length}`);
-            for (const mt of payload.childThreads) {
-              const title = mt.title ? `"${mt.title}"` : "";
-              console.log(`  ${mt.id}  ${mt.status}  ${title}`);
+        reportCommandResult(opts, payload, {
+          text: () => {
+            if (serverAvailable && payload.project) {
+              console.log(
+                `Project: ${payload.project.name} (${payload.project.id})`,
+              );
+            } else if (context.projectId) {
+              console.log(`Project: ${context.projectId}`);
+            } else {
+              console.log("Project: (not set)");
             }
-          }
 
-          printPendingTodos(payload.pendingTodos);
-        } else if (context.threadId) {
-          console.log(`Thread: ${context.threadId}`);
-        } else {
-          console.log("Thread: (not set)");
-        }
+            console.log("");
 
-        if (payload.server) {
-          console.log("");
-          console.log("Server:");
-          console.log(`  Version: ${payload.server.version}`);
-          console.log(`  Commit: ${payload.server.commit}`);
-          console.log(`  Launch ID: ${payload.server.launchId ?? "(not set)"}`);
-        }
+            if (serverAvailable && payload.thread) {
+              console.log(`Thread: ${payload.thread.id}`);
+              console.log(`  Status: ${payload.thread.status}`);
+              if (payload.thread.title) {
+                console.log(`  Title: ${payload.thread.title}`);
+              }
+              if (payload.thread.pinnedAt !== null) {
+                console.log(
+                  `  Pinned: ${new Date(payload.thread.pinnedAt).toLocaleString()}`,
+                );
+              }
+              if (payload.thread.parentThreadId) {
+                console.log(`  Parent: ${payload.thread.parentThreadId}`);
+                console.log(
+                  `  Parent notifications: ${payload.thread.parentNotifications}`,
+                );
+              }
+              if (payload.thread.environment) {
+                printEnvironmentInfo(payload.thread.environment);
+              }
 
-        if (payload.dataDir) {
-          console.log("");
-          console.log(`Data dir: ${payload.dataDir}`);
-        }
+              if (payload.childThreads && payload.childThreads.length > 0) {
+                console.log("");
+                console.log(`Child threads: ${payload.childThreads.length}`);
+                for (const mt of payload.childThreads) {
+                  const title = mt.title ? `"${mt.title}"` : "";
+                  console.log(`  ${mt.id}  ${mt.status}  ${title}`);
+                }
+              }
 
-        const attention = payload.pluginsNeedingAttention;
-        if (attention.length > 0) {
-          console.log("");
-          console.log(
-            `${attention.length} plugin${attention.length === 1 ? "" : "s"} not running (${attention.map((p) => `${p.id}: ${p.status}`).join(", ")}). Run bb plugin list.`,
-          );
-        }
+              printPendingTodos(payload.pendingTodos);
+            } else if (context.threadId) {
+              console.log(`Thread: ${context.threadId}`);
+            } else {
+              console.log("Thread: (not set)");
+            }
 
-        if (!context.projectId && !context.threadId) {
-          console.log("");
-          console.log("Tip: run bb guide for help getting started.");
-        }
+            if (payload.server) {
+              console.log("");
+              console.log("Server:");
+              console.log(`  Version: ${payload.server.version}`);
+              console.log(`  Commit: ${payload.server.commit}`);
+              console.log(
+                `  Launch ID: ${payload.server.launchId ?? "(not set)"}`,
+              );
+            }
+
+            if (payload.dataDir) {
+              console.log("");
+              console.log(`Data dir: ${payload.dataDir}`);
+            }
+
+            if (payload.routes.length > 0) {
+              console.log(`Reachable at:`);
+              for (const route of payload.routes) {
+                console.log(`  ${route.url}  (${route.displayName})`);
+              }
+            }
+
+            const attention = payload.pluginsNeedingAttention;
+            if (attention.length > 0) {
+              console.log("");
+              console.log(
+                `${attention.length} plugin${attention.length === 1 ? "" : "s"} not running (${attention.map((p) => `${p.id}: ${p.status}`).join(", ")}). Run bb plugin list.`,
+              );
+            }
+
+            if (!context.projectId && !context.threadId) {
+              console.log("");
+              console.log("Tip: run bb guide for help getting started.");
+            }
+          },
+          failure:
+            serverError !== null
+              ? {
+                  message: `The bb server at ${getUrl()} did not answer: ${serverError}`,
+                  code: "server_unreachable",
+                  hint: null,
+                }
+              : missingContext.length > 0
+                ? {
+                    message: `The context ${missingContext.join(" and ")} was not found on the server`,
+                    code: "context_not_found",
+                    hint: "Check BB_PROJECT_ID and BB_THREAD_ID.",
+                  }
+                : null,
+        });
       }),
     );
 }

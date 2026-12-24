@@ -168,7 +168,8 @@ afterEach(() => {
 });
 
 function UnseenThread() {
-  const { placement, hasUnseenTimelineEvents } = useThreadUnreadDividerState({
+  const { placement, hasUnseenTimelineEvents, landOnDivider } =
+    useThreadUnreadDividerState({
     routeThreadId: THREAD_ID,
     bootstrapQuery: {
       dataUpdatedAt: 0,
@@ -199,9 +200,13 @@ function UnseenThread() {
       })}
       timelineEnabled={true}
       timelineHost={{
+        instanceMessageActions: [],
         environmentHostName: null,
-        hasUnseenTimelineEvents: hasUnseenTimelineEvents,
-        includePluginMessageActions: false,
+        leadingContent: null,
+        messageActionSurface: "thread-view",
+        onTitleAction: null,
+        hasUnseenTimelineEvents,
+        unreadDividerAutoScroll: landOnDivider,
         unreadDividerPlacement: placement,
       }}
     />

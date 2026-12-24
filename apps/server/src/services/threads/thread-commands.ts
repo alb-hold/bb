@@ -1,11 +1,11 @@
 import type { ProjectExecutionDefaults } from "@bb/domain";
 import {
-  environments,
+  getEnvironment,
+  getThread,
+  hasLiveChildThread,
+  getLatestStoredInputAcceptedProviderThreadId,
   hasStoredSpawnAgentToolCall,
-  liveThread,
-  threads,
 } from "@bb/db";
-import { and, eq } from "drizzle-orm";
 import {
   PromptInput,
   PromptMode,
@@ -135,9 +135,8 @@ export type PreparedTurnSubmitCommandPayload = Omit<
 
 interface RuntimeExecutionOptionsArgs {
   deps: Pick<AppDeps, "db" | "providerRegistry" | "lifecycleDedupers">;
-  workspacePath: string;
   execution: ResolvedThreadExecutionOptions;
-  hostId: string;
+  host: { id: string; workspacePath: string } | null;
   input: PromptInput[];
   permissionEscalation: PermissionEscalation;
   projectId: string;
@@ -209,11 +208,15 @@ function resolvePromptMode(
 function toRuntimeExecutionOptions(
   args: RuntimeExecutionOptionsArgs,
 ): RuntimeThreadExecutionOptions {
-  const permissionMode = clampPermissionModeToHost(args.deps, {
-    hostId: args.hostId,
-    permissionMode: args.execution.permissionMode,
-    providerId: args.providerId,
-  });
+  const { host } = args;
+  const permissionMode =
+    host === null
+      ? args.execution.permissionMode
+      : clampPermissionModeToHost(args.deps, {
+          hostId: host.id,
+          permissionMode: args.execution.permissionMode,
+          providerId: args.providerId,
+        });
   const promptMode = resolvePromptMode(args.deps.providerRegistry, {
     input: args.input,
     providerId: args.providerId,
@@ -230,24 +233,25 @@ function toRuntimeExecutionOptions(
     args.deps.db,
     args.threadId,
   );
-  const checkoutPath = projectCheckoutPathOnHost(
-    args.deps,
-    args.projectId,
-    args.hostId,
-  );
+  const checkoutPath =
+    host === null
+      ? undefined
+      : projectCheckoutPathOnHost(args.deps, args.projectId, host.id);
   const model =
-    args.deps.lifecycleDedupers.providerModelCatalogs.getCachedModel(
-      args.deps,
-      {
-        hostId: args.hostId,
-        providerId: args.providerId,
-        workspacePaths:
-          checkoutPath === undefined
-            ? [args.workspacePath]
-            : [args.workspacePath, checkoutPath],
-        model: args.execution.model,
-      },
-    );
+    host === null
+      ? null
+      : args.deps.lifecycleDedupers.providerModelCatalogs.getCachedModel(
+          args.deps,
+          {
+            hostId: host.id,
+            providerId: args.providerId,
+            workspacePaths:
+              checkoutPath === undefined
+                ? [host.workspacePath]
+                : [host.workspacePath, checkoutPath],
+            model: args.execution.model,
+          },
+        );
   const reasoningLevel =
     model === null ||
     model.supportedReasoningEfforts.some(
@@ -288,6 +292,27 @@ function toRuntimeExecutionOptions(
     approvalReviewer: "user",
     permissionEscalation: args.permissionEscalation,
   };
+}
+
+export function buildServerPlacedExecutionOptions(
+  deps: Pick<AppDeps, "db" | "providerRegistry" | "lifecycleDedupers">,
+  args: {
+    execution: ResolvedThreadExecutionOptions;
+    input: PromptInput[];
+    permissionEscalation: PermissionEscalation;
+    thread: Pick<Thread, "id" | "projectId" | "providerId">;
+  },
+): RuntimeThreadExecutionOptions {
+  return toRuntimeExecutionOptions({
+    deps,
+    execution: args.execution,
+    host: null,
+    input: args.input,
+    permissionEscalation: args.permissionEscalation,
+    projectId: args.thread.projectId,
+    providerId: args.thread.providerId,
+    threadId: args.thread.id,
+  });
 }
 
 export async function buildExecutionOptions(
@@ -337,15 +362,22 @@ export async function buildThreadStartCommand(
       ? { inputGroups: args.inputGroups }
       : {}),
     options: toRuntimeExecutionOptions({
-      ...args,
       deps,
-      hostId: args.environment.hostId,
-      workspacePath: runtimeContext.workspacePath,
+      execution: args.execution,
+      host: {
+        id: args.environment.hostId,
+        workspacePath: runtimeContext.workspacePath,
+      },
       input: args.input,
+      permissionEscalation: args.permissionEscalation,
+      projectId: args.projectId,
+      providerId: args.providerId,
       threadId: args.thread.id,
     }),
     instructions: runtimeContext.instructions,
+    additionalWorkspaceFolders: runtimeContext.additionalWorkspaceFolders,
     dynamicTools: runtimeContext.dynamicTools,
+    mcpServers: runtimeContext.mcpServers,
     contributedEnv: runtimeContext.contributedEnv,
     injectedSkillSources: runtimeContext.injectedSkillSources,
     instructionMode: runtimeContext.instructionMode,
@@ -371,11 +403,17 @@ function buildPreparedTurnSubmitCommandPayload(
       ? { inputGroups: args.inputGroups }
       : {}),
     options: toRuntimeExecutionOptions({
-      ...args,
+      deps: args.deps,
+      execution: args.execution,
+      host: {
+        id: args.hostId,
+        workspacePath: args.runtimeContext.workspacePath,
+      },
       input: args.input,
+      permissionEscalation: args.permissionEscalation,
       projectId: args.runtimeContext.projectId,
       providerId: args.runtimeContext.providerId,
-      workspacePath: args.runtimeContext.workspacePath,
+      threadId: args.threadId,
     }),
     target: args.target,
     resumeContext: {
@@ -386,8 +424,16 @@ function buildPreparedTurnSubmitCommandPayload(
       providerId: args.runtimeContext.providerId,
       bridgeLaunch,
       providerThreadId: args.providerThreadId,
+      providerThreadPrompted:
+        getLatestStoredInputAcceptedProviderThreadId(
+          args.deps.db,
+          args.threadId,
+        ) === args.providerThreadId,
       instructions: args.runtimeContext.instructions,
+      additionalWorkspaceFolders:
+        args.runtimeContext.additionalWorkspaceFolders,
       dynamicTools: args.runtimeContext.dynamicTools,
+      mcpServers: args.runtimeContext.mcpServers,
       contributedEnv: args.runtimeContext.contributedEnv,
       injectedSkillSources: args.runtimeContext.injectedSkillSources,
       instructionMode: args.runtimeContext.instructionMode,
@@ -451,19 +497,6 @@ function requireProviderThreadId(
   return providerThreadId;
 }
 
-function threadHasLiveChildren(
-  deps: Pick<AppDeps, "db">,
-  threadId: string,
-): boolean {
-  const row = deps.db
-    .select({ id: threads.id })
-    .from(threads)
-    .where(and(eq(threads.parentThreadId, threadId), liveThread))
-    .limit(1)
-    .get();
-  return row !== undefined;
-}
-
 export function dispatchThreadRenameCommand(
   deps: CommandResultSideEffectsDeps,
   args: DispatchThreadRenameCommandArgs,
@@ -497,11 +530,7 @@ export function syncThreadTitleToProvider(
   if (!thread.title || !thread.environmentId) {
     return;
   }
-  const environment = deps.db
-    .select()
-    .from(environments)
-    .where(eq(environments.id, thread.environmentId))
-    .get();
+  const environment = getEnvironment(deps.db, thread.environmentId);
   if (environment?.status !== "ready" || !environment.path) {
     return;
   }
@@ -517,11 +546,7 @@ export function dispatchArchivedThreadProviderArchiveCommand(
   deps: CommandResultSideEffectsDeps,
   args: DispatchArchivedThreadProviderArchiveCommandArgs,
 ): boolean {
-  const thread = deps.db
-    .select()
-    .from(threads)
-    .where(eq(threads.id, args.threadId))
-    .get();
+  const thread = getThread(deps.db, args.threadId);
   if (!thread || thread.archivedAt === null || thread.deletedAt !== null) {
     return false;
   }
@@ -531,11 +556,7 @@ export function dispatchArchivedThreadProviderArchiveCommand(
     return false;
   }
 
-  const environment = deps.db
-    .select()
-    .from(environments)
-    .where(eq(environments.id, thread.environmentId))
-    .get();
+  const environment = getEnvironment(deps.db, thread.environmentId);
   if (!environment) {
     return false;
   }
@@ -553,7 +574,7 @@ export function dispatchArchivedThreadProviderArchiveCommand(
   }
 
   if (
-    threadHasLiveChildren(deps, thread.id) ||
+    hasLiveChildThread(deps.db, thread.id) ||
     hasStoredSpawnAgentToolCall(deps.db, thread.id)
   ) {
     return false;

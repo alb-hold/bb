@@ -50,6 +50,7 @@ import { GeminiLoginError, type GeminiLogin } from "./gemini-login.js";
 
 const DESCRIPTION = [
   "Automatic routing prefers the account with the most remaining headroom across its binding quota windows. Equal headroom prefers the account whose used quota resets faster, then lower priority. A 10-point headroom hysteresis keeps new conversations on the active account until another leads by at least 10 points.",
+  "accountSelection decides where new conversations and failovers go: stay (the default) uses headroom balancing for Claude and Gemini and priority order for Codex; first starts on the first eligible account; spread picks the account with the fewest recent conversations and best weekly pace; expiring-first spends quota resetting soonest first. Except with stay, an account that just failed with a server error or connection failure goes last for one minute.",
   "Conversation affinity stays on its account until that account becomes ineligible; explicit thread selections remain pinned.",
   "New conversations prefer accounts below switchThreshold. Existing conversations retain accepted included usage. Paid extra usage follows provider refusal of included usage.",
   "When this bb server runs inside another bb server's thread, parent proxy routes its pooled traffic through that parent; isolate neutralises the inherited routing.",
@@ -309,6 +310,7 @@ function formatConfig(config: AccountPoolConfig): string {
     `anthropicUpstreamBaseUrl: ${config.anthropicUpstreamBaseUrl}`,
     `codexUpstreamBaseUrl: ${config.codexUpstreamBaseUrl}`,
     `switchThreshold: ${config.switchThreshold}`,
+    `accountSelection: ${config.accountSelection}`,
     `parentMode: ${config.parentMode}`,
   ].join("\n");
 }
@@ -344,11 +346,14 @@ function parseConfigUpdate(
       switchThreshold: Number(value),
     });
   }
+  if (key === "accountSelection") {
+    return accountPoolConfigSetInputSchema.parse({ accountSelection: value });
+  }
   if (key === "parentMode") {
     return accountPoolConfigSetInputSchema.parse({ parentMode: value });
   }
   throw new PluginCliError(
-    "Config key must be anthropicUpstreamBaseUrl, codexUpstreamBaseUrl, switchThreshold, or parentMode.",
+    "Config key must be anthropicUpstreamBaseUrl, codexUpstreamBaseUrl, switchThreshold, accountSelection, or parentMode.",
     { code: "invalid_value" },
   );
 }
@@ -359,20 +364,6 @@ function json(value: object): string {
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-async function attempt(
-  work: () => Promise<PluginCliResult>,
-): Promise<PluginCliResult> {
-  try {
-    return await work();
-  } catch (error) {
-    if (error instanceof PluginCliError) throw error;
-    throw new PluginCliError(
-      error instanceof Error ? error.message : String(error),
-      { code: "pool_command_failed" },
-    );
-  }
 }
 
 async function runGeminiLogin(
@@ -487,126 +478,125 @@ export function registerPoolCli(
           constraints: [
             { kind: "exactly-one", options: ["login", "import", "api-key"] },
           ],
-          run: (input, ctx) =>
-            attempt(async () => {
-              const provider = input.options.provider;
-              if (input.options["dry-run"] === true) {
-                if (!input.options.import || provider !== "gemini")
-                  throw new PluginCliError(
-                    "--dry-run works only with --provider gemini --import.",
-                    { code: "invalid_value" },
-                  );
-                if (
-                  input.options.label !== undefined ||
-                  input.options.priority !== undefined
-                )
-                  throw new PluginCliError(
-                    "--dry-run adds nothing, so it takes no --label or --priority.",
-                    { code: "invalid_value" },
-                  );
-                const probe = await operations.probeImport(
-                  accountImportProbeInputSchema.parse({
-                    provider,
-                    ...(input.options.home === undefined
-                      ? {}
-                      : { home: input.options.home }),
-                  }),
+          run: async (input, ctx) => {
+            const provider = input.options.provider;
+            if (input.options["dry-run"] === true) {
+              if (!input.options.import || provider !== "gemini")
+                throw new PluginCliError(
+                  "--dry-run works only with --provider gemini --import.",
+                  { code: "invalid_value" },
                 );
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, probe })
-                    : formatImportProbe(probe),
-                };
-              }
-              if (input.options.login) {
-                if (provider === "gemini") {
-                  if (input.options.home !== undefined)
-                    throw new PluginCliError(
-                      "--home belongs to --import; --login signs in to a fresh private folder of its own.",
-                      { code: "invalid_value" },
-                    );
-                  return runGeminiLogin(
-                    geminiLogin,
-                    {
-                      ...(input.options.label === undefined
-                        ? {}
-                        : { label: input.options.label }),
-                      ...(input.options.priority === undefined
-                        ? {}
-                        : { priority: input.options.priority }),
-                      json: input.options.json === true,
-                    },
-                    ctx.signal,
-                  );
-                }
-                if (input.options.priority !== undefined)
+              if (
+                input.options.label !== undefined ||
+                input.options.priority !== undefined
+              )
+                throw new PluginCliError(
+                  "--dry-run adds nothing, so it takes no --label or --priority.",
+                  { code: "invalid_value" },
+                );
+              const probe = await operations.probeImport(
+                accountImportProbeInputSchema.parse({
+                  provider,
+                  ...(input.options.home === undefined
+                    ? {}
+                    : { home: input.options.home }),
+                }),
+              );
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? json({ ok: true, probe })
+                  : formatImportProbe(probe),
+              };
+            }
+            if (input.options.login) {
+              if (provider === "gemini") {
+                if (input.options.home !== undefined)
                   throw new PluginCliError(
-                    "--priority cannot be combined with --login for Claude or Codex; set it afterwards with `{{BB_CLI}} pool account priority`.",
+                    "--home belongs to --import; --login signs in to a fresh private folder of its own.",
                     { code: "invalid_value" },
                   );
-                if (provider === "codex") {
-                  const started = await codexLogin.start();
-                  return {
-                    exitCode: 0,
-                    stdout: input.options.json
-                      ? json({ ok: true, login: started })
-                      : `${[
-                          "Open this URL to sign in to Codex:",
-                          started.verificationUri,
-                          "",
-                          `Enter this code: ${started.userCode}`,
-                          `Session ID: ${started.sessionId}`,
-                          "",
-                          "After authorizing, wait for the account to be added with:",
-                          `{{BB_CLI}} pool account login-poll --session ${started.sessionId}${input.options.label === undefined ? "" : ` --label ${shellQuote(input.options.label)}`}`,
-                        ].join("\n")}\n`,
-                  };
-                }
-                const started = login.start();
+                return runGeminiLogin(
+                  geminiLogin,
+                  {
+                    ...(input.options.label === undefined
+                      ? {}
+                      : { label: input.options.label }),
+                    ...(input.options.priority === undefined
+                      ? {}
+                      : { priority: input.options.priority }),
+                    json: input.options.json === true,
+                  },
+                  ctx.signal,
+                );
+              }
+              if (input.options.priority !== undefined)
+                throw new PluginCliError(
+                  "--priority cannot be combined with --login for Claude or Codex; set it afterwards with `{{BB_CLI}} pool account priority`.",
+                  { code: "invalid_value" },
+                );
+              if (provider === "codex") {
+                const started = await codexLogin.start();
                 return {
                   exitCode: 0,
                   stdout: input.options.json
                     ? json({ ok: true, login: started })
                     : `${[
-                        "Open this URL to sign in to Claude:",
-                        started.authorizeUrl,
+                        "Open this URL to sign in to Codex:",
+                        started.verificationUri,
                         "",
+                        `Enter this code: ${started.userCode}`,
                         `Session ID: ${started.sessionId}`,
                         "",
-                        "After signing in, pipe the code shown on the final page into:",
-                        `printf '%s\\n' \"$CLAUDE_AUTH_CODE\" | {{BB_CLI}} pool account login-complete --session ${started.sessionId} --code-stdin${input.options.label === undefined ? "" : ` --label ${shellQuote(input.options.label)}`}`,
+                        "After authorizing, wait for the account to be added with:",
+                        `{{BB_CLI}} pool account login-poll --session ${started.sessionId}${input.options.label === undefined ? "" : ` --label ${shellQuote(input.options.label)}`}`,
                       ].join("\n")}\n`,
                 };
               }
-              const imported = input.options.import;
-              if (!imported && provider !== "claude") {
-                throw new PluginCliError(
-                  "Anthropic API keys require --provider claude.",
-                  { code: "invalid_value" },
-                );
-              }
-              const parsed = accountAddInputSchema.parse({
-                provider,
-                source: imported
-                  ? {
-                      kind: "import",
-                      ...(input.options.home === undefined
-                        ? {}
-                        : { home: input.options.home }),
-                    }
-                  : { kind: "api-key", apiKey: input.options["api-key"] },
-                label: input.options.label ?? null,
-                priority: input.options.priority,
-              });
-              const account = await operations.add(parsed);
+              const started = login.start();
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Added ${account.label} (${account.id}).\n`,
+                  ? json({ ok: true, login: started })
+                  : `${[
+                      "Open this URL to sign in to Claude:",
+                      started.authorizeUrl,
+                      "",
+                      `Session ID: ${started.sessionId}`,
+                      "",
+                      "After signing in, pipe the code shown on the final page into:",
+                      `printf '%s\\n' \"$CLAUDE_AUTH_CODE\" | {{BB_CLI}} pool account login-complete --session ${started.sessionId} --code-stdin${input.options.label === undefined ? "" : ` --label ${shellQuote(input.options.label)}`}`,
+                    ].join("\n")}\n`,
               };
-            }),
+            }
+            const imported = input.options.import;
+            if (!imported && provider !== "claude") {
+              throw new PluginCliError(
+                "Anthropic API keys require --provider claude.",
+                { code: "invalid_value" },
+              );
+            }
+            const parsed = accountAddInputSchema.parse({
+              provider,
+              source: imported
+                ? {
+                    kind: "import",
+                    ...(input.options.home === undefined
+                      ? {}
+                      : { home: input.options.home }),
+                  }
+                : { kind: "api-key", apiKey: input.options["api-key"] },
+              label: input.options.label ?? null,
+              priority: input.options.priority,
+            });
+            const account = await operations.add(parsed);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Added ${account.label} (${account.id}).\n`,
+            };
+          },
         }),
         "account sign-in-again": cliCommand({
           summary:
@@ -621,46 +611,45 @@ export function registerPoolCli(
           ],
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
-              });
-              const account = await operations.requireReauthorizable(id, null);
-              if (account.provider === "codex") {
-                const started = await codexLogin.start({ accountId: id });
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, accountId: id, login: started })
-                    : `${[
-                        `Open this URL to sign in to Codex as the account behind ${account.label}:`,
-                        started.verificationUri,
-                        "",
-                        `Enter this code: ${started.userCode}`,
-                        `Session ID: ${started.sessionId}`,
-                        "",
-                        "After authorizing, wait for the sign-in to finish with:",
-                        `{{BB_CLI}} pool account login-poll --session ${started.sessionId}`,
-                      ].join("\n")}\n`,
-                };
-              }
-              const started = login.start({ accountId: id });
+          run: async (input) => {
+            const { id } = accountIdInputSchema.parse({
+              id: input.positionals.id,
+            });
+            const account = await operations.requireReauthorizable(id, null);
+            if (account.provider === "codex") {
+              const started = await codexLogin.start({ accountId: id });
               return {
                 exitCode: 0,
                 stdout: input.options.json
                   ? json({ ok: true, accountId: id, login: started })
                   : `${[
-                      `Open this URL to sign in to Claude as the account behind ${account.label}:`,
-                      started.authorizeUrl,
+                      `Open this URL to sign in to Codex as the account behind ${account.label}:`,
+                      started.verificationUri,
                       "",
+                      `Enter this code: ${started.userCode}`,
                       `Session ID: ${started.sessionId}`,
                       "",
-                      "After signing in, pipe the code shown on the final page into:",
-                      `printf '%s\\n' \"$CLAUDE_AUTH_CODE\" | {{BB_CLI}} pool account login-complete --session ${started.sessionId} --code-stdin`,
+                      "After authorizing, wait for the sign-in to finish with:",
+                      `{{BB_CLI}} pool account login-poll --session ${started.sessionId}`,
                     ].join("\n")}\n`,
               };
-            }),
+            }
+            const started = login.start({ accountId: id });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, accountId: id, login: started })
+                : `${[
+                    `Open this URL to sign in to Claude as the account behind ${account.label}:`,
+                    started.authorizeUrl,
+                    "",
+                    `Session ID: ${started.sessionId}`,
+                    "",
+                    "After signing in, pipe the code shown on the final page into:",
+                    `printf '%s\\n' \"$CLAUDE_AUTH_CODE\" | {{BB_CLI}} pool account login-complete --session ${started.sessionId} --code-stdin`,
+                  ].join("\n")}\n`,
+            };
+          },
         }),
         "account local": cliCommand({
           summary:
@@ -668,16 +657,15 @@ export function registerPoolCli(
           description:
             "Add a Claude, Codex or Gemini login to the pool with `{{BB_CLI}} pool account add --provider <claude|codex|gemini> --import`. Other providers can't be pooled.",
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const logins = await operations.localLogins();
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ logins })
-                  : `${formatLocalLogins(logins)}\n`,
-              };
-            }),
+          run: async (input) => {
+            const logins = await operations.localLogins();
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ logins })
+                : `${formatLocalLogins(logins)}\n`,
+            };
+          },
         }),
         "account login-poll": cliCommand({
           summary: "Wait for a Codex or Gemini login to complete",
@@ -692,79 +680,78 @@ export function registerPoolCli(
             },
             json: JSON_OPTION,
           },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const parsed = codexLoginPollInputSchema.parse({
-                sessionId: input.options.session,
-                ...(input.options.label === undefined
-                  ? {}
-                  : { label: input.options.label }),
-              });
-              if (geminiLogin.has(parsed.sessionId)) {
-                if (parsed.label !== undefined)
-                  throw new PluginCliError(
-                    "A Gemini sign-in takes its label from `account add --login --label`; drop --label here.",
-                    { code: "invalid_value" },
-                  );
-                const result = await geminiLogin.wait(
-                  parsed.sessionId,
-                  ctx.signal,
+          run: async (input, ctx) => {
+            const parsed = codexLoginPollInputSchema.parse({
+              sessionId: input.options.session,
+              ...(input.options.label === undefined
+                ? {}
+                : { label: input.options.label }),
+            });
+            if (geminiLogin.has(parsed.sessionId)) {
+              if (parsed.label !== undefined)
+                throw new PluginCliError(
+                  "A Gemini sign-in takes its label from `account add --login --label`; drop --label here.",
+                  { code: "invalid_value" },
                 );
-                if (result.status === "complete")
-                  return {
-                    exitCode: 0,
-                    stdout: input.options.json
-                      ? json({ ok: true, account: result.account })
-                      : `Added ${result.account.label} (${result.account.id}).\n`,
-                  };
-                throw new PluginCliError(result.message, {
-                  code: `gemini_${result.reason}`,
-                });
+              const result = await geminiLogin.wait(
+                parsed.sessionId,
+                ctx.signal,
+              );
+              if (result.status === "complete")
+                return {
+                  exitCode: 0,
+                  stdout: input.options.json
+                    ? json({ ok: true, account: result.account })
+                    : `Added ${result.account.label} (${result.account.id}).\n`,
+                };
+              throw new PluginCliError(result.message, {
+                code: `gemini_${result.reason}`,
+              });
+            }
+            const target = codexLogin.targetOf(parsed.sessionId);
+            const signal = ctx.signal;
+            const cancel = () => codexLogin.cancel(parsed);
+            signal?.addEventListener("abort", cancel, { once: true });
+            try {
+              if (signal?.aborted) {
+                cancel();
+                throw (
+                  signal.reason ?? new Error("Codex login was cancelled.")
+                );
               }
-              const target = codexLogin.targetOf(parsed.sessionId);
-              const signal = ctx.signal;
-              const cancel = () => codexLogin.cancel(parsed);
-              signal?.addEventListener("abort", cancel, { once: true });
-              try {
+              while (true) {
+                await wait(
+                  codexLogin.nextPollDelayMs(parsed.sessionId),
+                  undefined,
+                  { signal },
+                );
+                const result = await codexLogin.poll(parsed);
                 if (signal?.aborted) {
-                  cancel();
                   throw (
                     signal.reason ?? new Error("Codex login was cancelled.")
                   );
                 }
-                while (true) {
-                  await wait(
-                    codexLogin.nextPollDelayMs(parsed.sessionId),
-                    undefined,
-                    { signal },
-                  );
-                  const result = await codexLogin.poll(parsed);
-                  if (signal?.aborted) {
-                    throw (
-                      signal.reason ?? new Error("Codex login was cancelled.")
-                    );
-                  }
-                  if (result.status === "complete") {
-                    return {
-                      exitCode: 0,
-                      stdout: input.options.json
-                        ? json({ ok: true, account: result.account })
-                        : `${target === null ? "Added" : "Signed in again to"} ${result.account.label} (${result.account.id}).\n`,
-                    };
-                  }
-                  if (result.status === "error") {
-                    throw new PluginCliError(result.message, {
-                      code: "codex_login_failed",
-                    });
-                  }
+                if (result.status === "complete") {
+                  return {
+                    exitCode: 0,
+                    stdout: input.options.json
+                      ? json({ ok: true, account: result.account })
+                      : `${target === null ? "Added" : "Signed in again to"} ${result.account.label} (${result.account.id}).\n`,
+                  };
                 }
-              } catch (error) {
-                if (signal?.aborted) codexLogin.cancel(parsed);
-                throw error;
-              } finally {
-                signal?.removeEventListener("abort", cancel);
+                if (result.status === "error") {
+                  throw new PluginCliError(result.message, {
+                    code: "codex_login_failed",
+                  });
+                }
               }
-            }),
+            } catch (error) {
+              if (signal?.aborted) codexLogin.cancel(parsed);
+              throw error;
+            } finally {
+              signal?.removeEventListener("abort", cancel);
+            }
+          },
         }),
         "account login-complete": cliCommand({
           summary: "Complete a Claude browser login with its manual code",
@@ -788,87 +775,83 @@ export function registerPoolCli(
             },
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attempt(async () => {
-              const parsed = loginCompleteInputSchema.parse({
-                sessionId: input.options.session,
-                pasted: input.options.code,
-                ...(input.options.label === undefined
-                  ? {}
-                  : { label: input.options.label }),
-              });
-              const target = login.targetOf(parsed.sessionId);
-              const account = await login.complete(parsed);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `${target === null ? "Added" : "Signed in again to"} ${account.label} (${account.id}).\n`,
-              };
-            }),
+          run: async (input) => {
+            const parsed = loginCompleteInputSchema.parse({
+              sessionId: input.options.session,
+              pasted: input.options.code,
+              ...(input.options.label === undefined
+                ? {}
+                : { label: input.options.label }),
+            });
+            const target = login.targetOf(parsed.sessionId);
+            const account = await login.complete(parsed);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `${target === null ? "Added" : "Signed in again to"} ${account.label} (${account.id}).\n`,
+            };
+          },
         }),
         "account list": cliCommand({
           summary: "List pool accounts and observed quota",
           aliases: ["account ls"],
           suggestFor: ["accounts", "list", "ls"],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const accounts = await operations.list();
-              const display = await operations.display();
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ accounts })
-                  : `${formatAccounts(accounts, display)}\n`,
-              };
-            }),
+          run: async (input) => {
+            const accounts = await operations.list();
+            const display = await operations.display();
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ accounts })
+                : `${formatAccounts(accounts, display)}\n`,
+            };
+          },
         }),
         "account remove": cliCommand({
           summary: "Remove an account and its secret token file",
           aliases: ["account rm", "account delete"],
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+          run: async (input) => {
+            const { id } = accountIdInputSchema.parse({
+              id: input.positionals.id,
+            });
+            if (!(await operations.remove(id))) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
               });
-              if (!(await operations.remove(id))) {
-                throw new PluginCliError(`Account ${id} does not exist.`, {
-                  code: "account_not_found",
-                });
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, removed: id })
-                  : `Removed ${id}.\n`,
-              };
-            }),
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, removed: id })
+                : `Removed ${id}.\n`,
+            };
+          },
         }),
         "account enable": cliCommand({
           summary: "Enable an account",
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+          run: async (input) => {
+            const { id } = accountIdInputSchema.parse({
+              id: input.positionals.id,
+            });
+            const account = await operations.enable(id);
+            if (account === null) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
               });
-              const account = await operations.enable(id);
-              if (account === null) {
-                throw new PluginCliError(`Account ${id} does not exist.`, {
-                  code: "account_not_found",
-                });
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Enabled ${id}.\n`,
-              };
-            }),
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Enabled ${id}.\n`,
+            };
+          },
         }),
         "account disable": cliCommand({
           summary: "Disable an account",
@@ -881,29 +864,13 @@ export function registerPoolCli(
                 "Disable every enabled record of the subscription this account belongs to",
             },
           },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
-              });
-              if (input.options.subscription) {
-                const accounts = await operations.disableSubscription(id);
-                if (accounts === null) {
-                  throw new PluginCliError(`Account ${id} does not exist.`, {
-                    code: "account_not_found",
-                  });
-                }
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, accounts })
-                    : accounts.length === 0
-                      ? `No record of the subscription of ${id} was enabled.\n`
-                      : `Disabled ${accounts.map((account) => account.id).join(", ")}.\n`,
-                };
-              }
-              const account = await operations.disable(id);
-              if (account === null) {
+          run: async (input) => {
+            const { id } = accountIdInputSchema.parse({
+              id: input.positionals.id,
+            });
+            if (input.options.subscription) {
+              const accounts = await operations.disableSubscription(id);
+              if (accounts === null) {
                 throw new PluginCliError(`Account ${id} does not exist.`, {
                   code: "account_not_found",
                 });
@@ -911,10 +878,25 @@ export function registerPoolCli(
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Disabled ${id}.\n`,
+                  ? json({ ok: true, accounts })
+                  : accounts.length === 0
+                    ? `No record of the subscription of ${id} was enabled.\n`
+                    : `Disabled ${accounts.map((account) => account.id).join(", ")}.\n`,
               };
-            }),
+            }
+            const account = await operations.disable(id);
+            if (account === null) {
+              throw new PluginCliError(`Account ${id} does not exist.`, {
+                code: "account_not_found",
+              });
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Disabled ${id}.\n`,
+            };
+          },
         }),
         "account priority": cliCommand({
           summary: "Set an account's position in the failover priority order",
@@ -927,35 +909,34 @@ export function registerPoolCli(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const raw = input.positionals.priority;
-              if (!/^-?\d+$/.test(raw.trim())) {
-                throw new PluginCliError(
-                  `invalid value '${raw}' for <priority>. Expected a whole number`,
-                  { code: "invalid_value" },
-                );
-              }
-              const parsed = accountPriorityInputSchema.parse({
-                accountId: input.positionals.id,
-                priority: Number(raw),
-              });
-              const account = await operations.setPriority(
-                parsed.accountId,
-                parsed.priority,
+          run: async (input) => {
+            const raw = input.positionals.priority;
+            if (!/^-?\d+$/.test(raw.trim())) {
+              throw new PluginCliError(
+                `invalid value '${raw}' for <priority>. Expected a whole number`,
+                { code: "invalid_value" },
               );
-              if (account === null) {
-                throw new PluginCliError("Account not found.", {
-                  code: "account_not_found",
-                });
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Set ${account.label} priority to ${account.priority}.\n`,
-              };
-            }),
+            }
+            const parsed = accountPriorityInputSchema.parse({
+              accountId: input.positionals.id,
+              priority: Number(raw),
+            });
+            const account = await operations.setPriority(
+              parsed.accountId,
+              parsed.priority,
+            );
+            if (account === null) {
+              throw new PluginCliError("Account not found.", {
+                code: "account_not_found",
+              });
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Set ${account.label} priority to ${account.priority}.\n`,
+            };
+          },
         }),
         "account rename": cliCommand({
           summary: "Rename an account",
@@ -964,25 +945,24 @@ export function registerPoolCli(
             { name: "label", description: "New account label", required: true },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const parsed = accountRenameInputSchema.parse({
-                id: input.positionals.id,
-                label: input.positionals.label,
+          run: async (input) => {
+            const parsed = accountRenameInputSchema.parse({
+              id: input.positionals.id,
+              label: input.positionals.label,
+            });
+            const account = await operations.rename(parsed.id, parsed.label);
+            if (account === null) {
+              throw new PluginCliError("Account not found.", {
+                code: "account_not_found",
               });
-              const account = await operations.rename(parsed.id, parsed.label);
-              if (account === null) {
-                throw new PluginCliError("Account not found.", {
-                  code: "account_not_found",
-                });
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : `Renamed account to ${account.label}.\n`,
-              };
-            }),
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : `Renamed account to ${account.label}.\n`,
+            };
+          },
         }),
         "account reorder": cliCommand({
           summary: "Set the complete failover order for one provider",
@@ -1002,50 +982,48 @@ export function registerPoolCli(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const parsed = accountReorderInputSchema.parse({
-                provider: input.positionals.provider,
-                accountIds: input.positionals["account-id"],
-              });
-              await operations.reorder(parsed.provider, parsed.accountIds);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      provider: parsed.provider,
-                      accountIds: parsed.accountIds,
-                    })
-                  : `Updated ${parsed.provider} account order.\n`,
-              };
-            }),
+          run: async (input) => {
+            const parsed = accountReorderInputSchema.parse({
+              provider: input.positionals.provider,
+              accountIds: input.positionals["account-id"],
+            });
+            await operations.reorder(parsed.provider, parsed.accountIds);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({
+                    ok: true,
+                    provider: parsed.provider,
+                    accountIds: parsed.accountIds,
+                  })
+                : `Updated ${parsed.provider} account order.\n`,
+            };
+          },
         }),
         "account refresh": cliCommand({
           summary:
             "Refresh one account's observed usage; retries an errored OAuth login and clears the error on success",
           positionals: [ACCOUNT_ID_POSITIONAL],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { id } = accountIdInputSchema.parse({
-                id: input.positionals.id,
+          run: async (input) => {
+            const { id } = accountIdInputSchema.parse({
+              id: input.positionals.id,
+            });
+            const account = await operations.refreshUsage(id);
+            if (account === null) {
+              throw new PluginCliError("Account not found.", {
+                code: "account_not_found",
               });
-              const account = await operations.refreshUsage(id);
-              if (account === null) {
-                throw new PluginCliError("Account not found.", {
-                  code: "account_not_found",
-                });
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, account })
-                  : account.error === null
-                    ? `Refreshed usage for ${id}.\n`
-                    : `Account ${id} is still in error: ${account.error}\n`,
-              };
-            }),
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, account })
+                : account.error === null
+                  ? `Refreshed usage for ${id}.\n`
+                  : `Account ${id} is still in error: ${account.error}\n`,
+            };
+          },
         }),
         select: cliCommand({
           summary: "Show or select a subscription for one idle conversation",
@@ -1067,58 +1045,56 @@ export function registerPoolCli(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const target = threadSelectionInputSchema.parse({
-                threadId: input.positionals["thread-id"],
-                provider: input.positionals.provider,
-              });
-              const requested = input.positionals["account-id"];
-              const selection =
-                requested === undefined
-                  ? await operations.selectedAccount(
-                      target.threadId,
-                      target.provider,
-                    )
-                  : await operations.selectAccount(
-                      target.threadId,
-                      target.provider,
-                      threadSelectionSetSchema.parse({
-                        ...target,
-                        accountId: requested === "automatic" ? null : requested,
-                      }).accountId,
-                    );
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ...target, ...selection })
-                  : `${target.threadId}: ${selection.accountId ?? "Automatic"}\n`,
-              };
-            }),
+          run: async (input) => {
+            const target = threadSelectionInputSchema.parse({
+              threadId: input.positionals["thread-id"],
+              provider: input.positionals.provider,
+            });
+            const requested = input.positionals["account-id"];
+            const selection =
+              requested === undefined
+                ? await operations.selectedAccount(
+                    target.threadId,
+                    target.provider,
+                  )
+                : await operations.selectAccount(
+                    target.threadId,
+                    target.provider,
+                    threadSelectionSetSchema.parse({
+                      ...target,
+                      accountId: requested === "automatic" ? null : requested,
+                    }).accountId,
+                  );
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ...target, ...selection })
+                : `${target.threadId}: ${selection.accountId ?? "Automatic"}\n`,
+            };
+          },
         }),
         status: cliCommand({
           summary: "Show hub, machine token, routing, and account status",
           suggestFor: ["info", "hub"],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const [poolStatus, routedThreadsWithoutLocalLogin] =
-                await Promise.all([
-                  operations.status(),
-                  operations.routedThreadsWithoutLocalLogin(),
-                ]);
-              const display = await operations.display();
-              const status: PoolStatusReport = {
-                ...poolStatus,
-                routedThreadsWithoutLocalLogin,
-              };
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json(status)
-                  : `${formatStatus(status, display)}\n`,
-              };
-            }),
+          run: async (input) => {
+            const [poolStatus, routedThreadsWithoutLocalLogin] =
+              await Promise.all([
+                operations.status(),
+                operations.routedThreadsWithoutLocalLogin(),
+              ]);
+            const display = await operations.display();
+            const status: PoolStatusReport = {
+              ...poolStatus,
+              routedThreadsWithoutLocalLogin,
+            };
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json(status)
+                : `${formatStatus(status, display)}\n`,
+            };
+          },
         }),
         routing: cliCommand({
           summary: "Enable or disable pooled routing for one provider",
@@ -1137,38 +1113,36 @@ export function registerPoolCli(
             },
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attempt(async () => {
-              const parsed = routingSetInputSchema.parse({
-                provider: input.positionals.provider,
-                enabled: !input.options.off,
-              });
-              await operations.setRouting(parsed.provider, parsed.enabled);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      provider: parsed.provider,
-                      enabled: parsed.enabled,
-                    })
-                  : `${parsed.enabled ? "Enabled" : "Disabled"} ${parsed.provider} Account Pooler routing.\n`,
-              };
-            }),
+          run: async (input) => {
+            const parsed = routingSetInputSchema.parse({
+              provider: input.positionals.provider,
+              enabled: !input.options.off,
+            });
+            await operations.setRouting(parsed.provider, parsed.enabled);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({
+                    ok: true,
+                    provider: parsed.provider,
+                    enabled: parsed.enabled,
+                  })
+                : `${parsed.enabled ? "Enabled" : "Disabled"} ${parsed.provider} Account Pooler routing.\n`,
+            };
+          },
         }),
         config: cliCommand({
           summary: "Show Account Pooler routing configuration",
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const current = config.get();
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, config: current })
-                  : `${formatConfig(current)}\n`,
-              };
-            }),
+          run: async (input) => {
+            const current = config.get();
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, config: current })
+                : `${formatConfig(current)}\n`,
+            };
+          },
         }),
         "config set": cliCommand({
           summary: "Update one Account Pooler routing configuration value",
@@ -1176,32 +1150,31 @@ export function registerPoolCli(
             {
               name: "key",
               description:
-                "anthropicUpstreamBaseUrl, codexUpstreamBaseUrl, switchThreshold, or parentMode",
+                "anthropicUpstreamBaseUrl, codexUpstreamBaseUrl, switchThreshold, accountSelection, or parentMode",
               required: true,
             },
             {
               name: "value",
               description:
-                "HTTP(S) URL for the upstream keys, a number above 0 and at most 1 for switchThreshold (the quota fraction from which other accounts are preferred), proxy or isolate for parentMode",
+                "HTTP(S) URL for the upstream keys, a number above 0 and at most 1 for switchThreshold (the quota fraction from which other accounts are preferred), stay, first, spread, or expiring-first for accountSelection, proxy or isolate for parentMode",
               required: true,
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const next = await config.set(
-                parseConfigUpdate(
-                  input.positionals.key,
-                  input.positionals.value,
-                ),
-              );
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, config: next })
-                  : `${formatConfig(next)}\n`,
-              };
-            }),
+          run: async (input) => {
+            const next = await config.set(
+              parseConfigUpdate(
+                input.positionals.key,
+                input.positionals.value,
+              ),
+            );
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, config: next })
+                : `${formatConfig(next)}\n`,
+            };
+          },
         }),
         parent: cliCommand({
           summary:
@@ -1214,27 +1187,26 @@ export function registerPoolCli(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const mode = input.positionals.mode;
-              if (mode === undefined) {
-                const status = await operations.status();
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, parent: status.parent })
-                    : `${formatParent(status.parent)}\n`,
-                };
-              }
-              const parentMode = parentModeSchema.parse(mode);
-              const next = await config.set({ parentMode });
+          run: async (input) => {
+            const mode = input.positionals.mode;
+            if (mode === undefined) {
+              const status = await operations.status();
               return {
                 exitCode: 0,
                 stdout: input.options.json
-                  ? json({ ok: true, parentMode: next.parentMode })
-                  : `Set the Account Pooler parent mode to ${next.parentMode}.\n`,
+                  ? json({ ok: true, parent: status.parent })
+                  : `${formatParent(status.parent)}\n`,
               };
-            }),
+            }
+            const parentMode = parentModeSchema.parse(mode);
+            const next = await config.set({ parentMode });
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, parentMode: next.parentMode })
+                : `Set the Account Pooler parent mode to ${next.parentMode}.\n`,
+            };
+          },
         }),
         "token rotate": cliCommand({
           summary: "Rotate one machine's Account Pooler bearer token",
@@ -1252,19 +1224,18 @@ export function registerPoolCli(
             },
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attempt(async () => {
-              const { machine } = tokenRotateInputSchema.parse({
-                machine: input.options.machine,
-              });
-              const token = await operations.rotateToken(machine);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, token })
-                  : `Rotated the Account Pooler token for ${token.hostName ?? token.hostId}.\n`,
-              };
-            }),
+          run: async (input) => {
+            const { machine } = tokenRotateInputSchema.parse({
+              machine: input.options.machine,
+            });
+            const token = await operations.rotateToken(machine);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, token })
+                : `Rotated the Account Pooler token for ${token.hostName ?? token.hostId}.\n`,
+            };
+          },
         }),
         "route issue": cliCommand({
           summary:
@@ -1298,32 +1269,31 @@ export function registerPoolCli(
             proof: PROOF_OPTION,
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attempt(async () => {
-              try {
-                const issued = await actorRoutes.issue({
-                  threadId: input.options.thread,
-                  actorId: input.options.actor,
-                  proof: input.options.proof,
-                  ...(input.options.provider === undefined
-                    ? {}
-                    : { provider: input.options.provider }),
-                  rotate: input.options.rotate === true,
+          run: async (input) => {
+            try {
+              const issued = await actorRoutes.issue({
+                threadId: input.options.thread,
+                actorId: input.options.actor,
+                proof: input.options.proof,
+                ...(input.options.provider === undefined
+                  ? {}
+                  : { provider: input.options.provider }),
+                rotate: input.options.rotate === true,
+              });
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? json({ ok: true, ...issued })
+                  : `${issued.token}\n`,
+              };
+            } catch (error) {
+              if (error instanceof ActorRouteError)
+                throw new PluginCliError(error.message, {
+                  code: "route_issue_refused",
                 });
-                return {
-                  exitCode: 0,
-                  stdout: input.options.json
-                    ? json({ ok: true, ...issued })
-                    : `${issued.token}\n`,
-                };
-              } catch (error) {
-                if (error instanceof ActorRouteError)
-                  throw new PluginCliError(error.message, {
-                    code: "route_issue_refused",
-                  });
-                throw error;
-              }
-            }),
+              throw error;
+            }
+          },
         }),
         "route revoke": cliCommand({
           summary: "Revoke an actor's Account Pooler route tokens",
@@ -1351,55 +1321,53 @@ export function registerPoolCli(
             proof: PROOF_OPTION,
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attempt(async () => {
-              let result: { revoked: number };
-              try {
-                result = await actorRoutes.revoke({
-                  actorId: input.options.actor,
-                  proof: input.options.proof,
-                  ...(input.options.generation === undefined
-                    ? {}
-                    : { generation: input.options.generation }),
-                  ...(input.options.thread === undefined
-                    ? {}
-                    : { threadId: input.options.thread }),
+          run: async (input) => {
+            let result: { revoked: number };
+            try {
+              result = await actorRoutes.revoke({
+                actorId: input.options.actor,
+                proof: input.options.proof,
+                ...(input.options.generation === undefined
+                  ? {}
+                  : { generation: input.options.generation }),
+                ...(input.options.thread === undefined
+                  ? {}
+                  : { threadId: input.options.thread }),
+              });
+            } catch (error) {
+              if (error instanceof ActorRouteError)
+                throw new PluginCliError(error.message, {
+                  code: "route_revoke_refused",
                 });
-              } catch (error) {
-                if (error instanceof ActorRouteError)
-                  throw new PluginCliError(error.message, {
-                    code: "route_revoke_refused",
-                  });
-                throw error;
-              }
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, ...result })
-                  : `Revoked ${result.revoked} route${result.revoked === 1 ? "" : "s"} for actor ${input.options.actor}.\n`,
-              };
-            }),
+              throw error;
+            }
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, ...result })
+                : `Revoked ${result.revoked} route${result.revoked === 1 ? "" : "s"} for actor ${input.options.actor}.\n`,
+            };
+          },
         }),
         "route list": cliCommand({
           summary: "List issued actor routes (never prints token values)",
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const routes = await actorRoutes.list();
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, routes })
-                  : routes.length === 0
-                    ? "No actor routes.\n"
-                    : `${routes
-                        .map(
-                          (route) =>
-                            `${route.actorId}\t${route.threadId}\t${route.provider}\t${route.hostId}\t${route.accountId ?? "automatic"}\t${route.generation}\t${route.lastRoutedAt ?? "never"}`,
-                        )
-                        .join("\n")}\n`,
-              };
-            }),
+          run: async (input) => {
+            const routes = await actorRoutes.list();
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, routes })
+                : routes.length === 0
+                  ? "No actor routes.\n"
+                  : `${routes
+                      .map(
+                        (route) =>
+                          `${route.actorId}\t${route.threadId}\t${route.provider}\t${route.hostId}\t${route.accountId ?? "automatic"}\t${route.generation}\t${route.lastRoutedAt ?? "never"}`,
+                      )
+                      .join("\n")}\n`,
+            };
+          },
         }),
         "bypass get": cliCommand({
           summary: "Read Account Pooler bypass status for one thread",
@@ -1411,19 +1379,18 @@ export function registerPoolCli(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attempt(async () => {
-              const { threadId } = bypassGetInputSchema.parse({
-                threadId: input.positionals["thread-id"],
-              });
-              const result = await operations.getBypass(threadId);
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({ ok: true, ...result })
-                  : `Account Pooler bypass is ${result.bypassed ? "enabled" : "disabled"} for ${result.threadId}.\n`,
-              };
-            }),
+          run: async (input) => {
+            const { threadId } = bypassGetInputSchema.parse({
+              threadId: input.positionals["thread-id"],
+            });
+            const result = await operations.getBypass(threadId);
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({ ok: true, ...result })
+                : `Account Pooler bypass is ${result.bypassed ? "enabled" : "disabled"} for ${result.threadId}.\n`,
+            };
+          },
         }),
         bypass: cliCommand({
           summary: "Bypass Account Pooler routing for one thread",
@@ -1442,41 +1409,40 @@ export function registerPoolCli(
             },
             json: JSON_OPTION,
           },
-          run: (input, ctx) =>
-            attempt(async () => {
-              const threadId = input.positionals["thread-id"];
-              if (threadId === undefined) {
-                throw new PluginCliError(
-                  "missing required arguments: <thread-id>",
-                  {
-                    code: "missing_required",
-                    ...(ctx.threadId === undefined
-                      ? {}
-                      : {
-                          hint: `This thread is ${ctx.threadId}; re-run with bb pool bypass ${ctx.threadId}`,
-                        }),
-                  },
-                );
-              }
-              const parsed = bypassInputSchema.parse({
-                threadId,
-                bypassed: !input.options.off,
-              });
-              const result = await operations.setBypass(
-                parsed.threadId,
-                parsed.bypassed,
+          run: async (input, ctx) => {
+            const threadId = input.positionals["thread-id"];
+            if (threadId === undefined) {
+              throw new PluginCliError(
+                "missing required arguments: <thread-id>",
+                {
+                  code: "missing_required",
+                  ...(ctx.threadId === undefined
+                    ? {}
+                    : {
+                        hint: `This thread is ${ctx.threadId}; re-run with bb pool bypass ${ctx.threadId}`,
+                      }),
+                },
               );
-              return {
-                exitCode: 0,
-                stdout: input.options.json
-                  ? json({
-                      ok: true,
-                      threadId: result.threadId,
-                      bypassed: result.bypassed,
-                    })
-                  : `${result.bypassed ? "Enabled" : "Disabled"} Account Pooler bypass for ${result.threadId}.\n`,
-              };
-            }),
+            }
+            const parsed = bypassInputSchema.parse({
+              threadId,
+              bypassed: !input.options.off,
+            });
+            const result = await operations.setBypass(
+              parsed.threadId,
+              parsed.bypassed,
+            );
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? json({
+                    ok: true,
+                    threadId: result.threadId,
+                    bypassed: result.bypassed,
+                  })
+                : `${result.bypassed ? "Enabled" : "Disabled"} Account Pooler bypass for ${result.threadId}.\n`,
+            };
+          },
         }),
       },
     }),

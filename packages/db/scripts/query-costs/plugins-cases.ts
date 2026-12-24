@@ -17,10 +17,12 @@ import {
   deletePluginMarketplace,
   getPluginMarketplace,
   getPluginMarketplaceIcon,
+  listPluginMarketplaceIconMetadata,
   listPluginMarketplaceIcons,
   listPluginMarketplaces,
   recordPluginMarketplaceRefreshFailure,
   replacePluginMarketplaceIcons,
+  setPluginMarketplaceEnabled,
   upsertPluginMarketplace,
   type PluginMarketplaceIconRow,
   type PluginMarketplaceRow,
@@ -64,13 +66,10 @@ import {
 import {
   deleteInstalledPlugin,
   getInstalledPlugin,
-  getInstalledPluginRegistration,
   listInstalledPlugins,
   listInstalledPluginsFromMarketplace,
   listUnnormalizedPluginRegistrations,
-  markInstalledPluginRemoved,
   normalizeInstalledPluginRegistration,
-  restoreRemovedInstalledPlugin,
   setInstalledPluginDirectProvenance,
   setInstalledPluginEnabled,
   setInstalledPluginLastFailure,
@@ -78,6 +77,17 @@ import {
   setInstalledPluginUpdateState,
   upsertInstalledPlugin,
 } from "../../src/data/plugins.js";
+import {
+  clearUserPluginChoices,
+  deletePluginSourceInstall,
+  getPluginSourceInstall,
+  getUserPluginChoice,
+  listPluginSourceInstalls,
+  listUserPluginChoices,
+  recordUserPluginEnabledChoice,
+  recordUserPluginRemoval,
+  upsertPluginSourceInstall,
+} from "../../src/data/plugin-source-installs.js";
 import { eq } from "drizzle-orm";
 import { pluginArtifacts } from "../../src/schema.js";
 import { registerCostGroup, type QueryCostCase } from "./case.js";
@@ -90,6 +100,7 @@ import {
 
 const PLUGINS = "packages/db/src/data/plugins.ts";
 const ARTIFACTS = "packages/db/src/data/plugin-artifacts.ts";
+const SOURCE_INSTALLS = "packages/db/src/data/plugin-source-installs.ts";
 const MARKETPLACES = "packages/db/src/data/plugin-marketplaces.ts";
 const SCHEDULES = "packages/db/src/data/plugin-schedules.ts";
 const SNAPSHOTS = "packages/db/src/data/plugin-state-snapshots.ts";
@@ -123,11 +134,6 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   {
     name: `${PLUGINS}#getInstalledPlugin`,
     run: (db, _fixture, seed) => getInstalledPlugin(db, seed.npmPluginId),
-  },
-  {
-    name: `${PLUGINS}#getInstalledPluginRegistration`,
-    run: (db, _fixture, seed) =>
-      getInstalledPluginRegistration(db, seed.removedPluginId),
   },
   {
     name: `${PLUGINS}#listUnnormalizedPluginRegistrations`,
@@ -190,7 +196,6 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
         rootDir: seed.npmArtifact.path,
         version: seed.npmArtifact.version,
         enabled: true,
-        enabledFollowsDefault: false,
       }),
   },
   {
@@ -241,14 +246,51 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
     run: (db, _fixture, seed) => deleteInstalledPlugin(db, seed.npmPluginId),
   },
   {
-    name: `${PLUGINS}#restoreRemovedInstalledPlugin`,
-    run: (db, _fixture, seed) =>
-      restoreRemovedInstalledPlugin(db, seed.removedPluginId),
+    name: `${SOURCE_INSTALLS}#listPluginSourceInstalls`,
+    run: (db) => listPluginSourceInstalls(db),
   },
   {
-    name: `${PLUGINS}#markInstalledPluginRemoved`,
+    name: `${SOURCE_INSTALLS}#getPluginSourceInstall`,
+    run: (db, _fixture, seed) => getPluginSourceInstall(db, seed.npmPluginId),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#upsertPluginSourceInstall`,
     run: (db, _fixture, seed) =>
-      markInstalledPluginRemoved(db, seed.npmPluginId),
+      upsertPluginSourceInstall(db, {
+        pluginId: seed.gitPluginId,
+        sourceId: "query-costs",
+        sourceName: "Query costs",
+        installedBy: "source",
+        updatedAt: 1,
+      }),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#deletePluginSourceInstall`,
+    run: (db, _fixture, seed) =>
+      deletePluginSourceInstall(db, seed.gitPluginId),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#listUserPluginChoices`,
+    run: (db) => listUserPluginChoices(db),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#getUserPluginChoice`,
+    run: (db, _fixture, seed) => getUserPluginChoice(db, seed.removedPluginId),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#recordUserPluginRemoval`,
+    run: (db, _fixture, seed) =>
+      recordUserPluginRemoval(db, seed.npmPluginId, 1),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#recordUserPluginEnabledChoice`,
+    run: (db, _fixture, seed) =>
+      recordUserPluginEnabledChoice(db, seed.npmPluginId, false, 1),
+  },
+  {
+    name: `${SOURCE_INSTALLS}#clearUserPluginChoices`,
+    run: (db, _fixture, seed) =>
+      clearUserPluginChoices(db, seed.removedPluginId),
   },
   {
     name: `${ARTIFACTS}#createPluginArtifact`,
@@ -382,6 +424,10 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${SNAPSHOTS}#listPluginStateSnapshots`,
+    growsWith: {
+      history:
+        "Returns every plugin state snapshot, and the seed grows the snapshot count",
+    },
     run: (db, _fixture, seed) => listPluginStateSnapshots(db, seed.npmPluginId),
   },
   {
@@ -413,6 +459,10 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${SNAPSHOTS}#listDiscardablePluginStateSnapshots`,
+    growsWith: {
+      history:
+        "Returns every snapshot created before now, and the seed grows the snapshot count",
+    },
     run: (db) => {
       const now = Date.now();
       return listDiscardablePluginStateSnapshots(db, {
@@ -428,6 +478,10 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${SNAPSHOTS}#replacePluginSnapshotState`,
+    growsWith: {
+      history:
+        "Deletes and reinserts all of a plugin's kv rows, and the seed grows them",
+    },
     prepare: (db, _fixture, seed) => {
       snapshotState = {
         kv: listPluginKvRows(db, seed.biggestKvPluginId),
@@ -444,6 +498,10 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${SNAPSHOTS}#listGarbageCollectablePluginArtifacts`,
+    growsWith: {
+      history:
+        "Returns every collectable plugin artifact, and the seed grows the artifacts",
+    },
     run: (db) => {
       const now = Date.now();
       return listGarbageCollectablePluginArtifacts(db, {
@@ -469,6 +527,9 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${STORAGE}#deleteAllPluginKvValues`,
+    growsWith: {
+      history: "Deletes all of a plugin's kv rows, and the seed grows them",
+    },
     run: (db, _fixture, seed) =>
       deleteAllPluginKvValues(db, seed.biggestKvPluginId),
   },
@@ -503,6 +564,9 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${STORAGE}#listPluginKvRows`,
+    growsWith: {
+      history: "Returns all of a plugin's kv rows, and the seed grows them",
+    },
     run: (db, _fixture, seed) => listPluginKvRows(db, seed.biggestKvPluginId),
   },
   {
@@ -530,6 +594,7 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
     },
     run: (db) => {
       const {
+        enabled: _enabled,
         createdAt: _createdAt,
         updatedAt: _updatedAt,
         ...row
@@ -543,6 +608,11 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
     },
   },
   {
+    name: `${MARKETPLACES}#setPluginMarketplaceEnabled`,
+    run: (db, _fixture, seed) =>
+      setPluginMarketplaceEnabled(db, seed.marketplaceName, false),
+  },
+  {
     name: `${MARKETPLACES}#recordPluginMarketplaceRefreshFailure`,
     run: (db, _fixture, seed) =>
       recordPluginMarketplaceRefreshFailure(
@@ -554,8 +624,21 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${MARKETPLACES}#listPluginMarketplaceIcons`,
+    growsWith: {
+      history:
+        "Returns every icon of the marketplace, and the seed grows its icons",
+    },
     run: (db, _fixture, seed) =>
       listPluginMarketplaceIcons(db, seed.marketplaceName),
+  },
+  {
+    name: `${MARKETPLACES}#listPluginMarketplaceIconMetadata`,
+    growsWith: {
+      history:
+        "Returns every icon of the given marketplaces, and the seed grows its icons",
+    },
+    run: (db, _fixture, seed) =>
+      listPluginMarketplaceIconMetadata(db, [seed.marketplaceName]),
   },
   {
     name: `${MARKETPLACES}#getPluginMarketplaceIcon`,
@@ -564,6 +647,10 @@ const CASES: readonly QueryCostCase<PluginsSeed>[] = [
   },
   {
     name: `${MARKETPLACES}#replacePluginMarketplaceIcons`,
+    growsWith: {
+      history:
+        "Deletes and reinserts every icon of the marketplace, and the seed grows its icons",
+    },
     prepare: (db, _fixture, seed) => {
       marketplaceIcons = listPluginMarketplaceIcons(db, seed.marketplaceName);
     },

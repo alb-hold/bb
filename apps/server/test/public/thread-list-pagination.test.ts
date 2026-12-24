@@ -1,4 +1,4 @@
-import { projects, threads } from "@bb/db";
+import { getOwnerUserId, projects, threads } from "@bb/db";
 import { PERSONAL_PROJECT_ID } from "@bb/domain";
 import { createBbSdk } from "@bb/sdk/core";
 import { createHttpTransport } from "@bb/sdk/node";
@@ -17,6 +17,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id: `thr_paging_${i}`,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: PERSONAL_PROJECT_ID,
             providerId: "codex",
             status: "idle",
@@ -162,6 +163,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id: `thr_personal_old_${String(i).padStart(2, "0")}`,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: PERSONAL_PROJECT_ID,
             providerId: "codex",
             status: "idle",
@@ -177,6 +179,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id: `thr_global_${i}`,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: projectIds[i % projectIds.length]!,
             providerId: "codex",
             status: i === 2 ? "active" : "idle",
@@ -192,6 +195,7 @@ describe("thread list continuation", () => {
         .insert(threads)
         .values({
           id: "thr_real_3_bumped",
+          createdByUserId: getOwnerUserId(harness.db),
           projectId: "proj_real_3",
           providerId: "codex",
           status: "idle",
@@ -204,6 +208,7 @@ describe("thread list continuation", () => {
         .insert(threads)
         .values({
           id: "thr_child_of_global_1",
+          createdByUserId: getOwnerUserId(harness.db),
           projectId: "proj_real_1",
           parentThreadId: "thr_global_1",
           providerId: "codex",
@@ -287,6 +292,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: PERSONAL_PROJECT_ID,
             providerId: "codex",
             status: "idle",
@@ -326,6 +332,7 @@ describe("thread list continuation", () => {
         .insert(threads)
         .values({
           id: "thr_status_parent",
+          createdByUserId: getOwnerUserId(harness.db),
           projectId: PERSONAL_PROJECT_ID,
           providerId: "codex",
           status: "active",
@@ -343,6 +350,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: PERSONAL_PROJECT_ID,
             parentThreadId: "thr_status_parent",
             providerId: "codex",
@@ -387,6 +395,7 @@ describe("thread list continuation", () => {
           .insert(threads)
           .values({
             id: `thr_sdk_limited_${String(i).padStart(3, "0")}`,
+            createdByUserId: getOwnerUserId(harness.db),
             projectId: PERSONAL_PROJECT_ID,
             providerId: "codex",
             status: "idle",

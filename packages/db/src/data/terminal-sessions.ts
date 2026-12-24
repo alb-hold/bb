@@ -16,7 +16,13 @@ import type {
   TerminalSessionCloseReason,
   TerminalSessionStatus,
 } from "@bb/domain";
-import type { DbConnection, DbTransaction } from "../connection.js";
+import {
+  prepareCachedQuery,
+  rootConnectionOf,
+  type DbConnection,
+  type DbQueryConnection,
+  type DbTransaction,
+} from "../connection.js";
 import { createTerminalSessionId } from "../ids.js";
 import {
   forkTerminalOutput,
@@ -547,4 +553,50 @@ export function pruneExitedTerminalSessions(
     .run(args.exitedBefore, args.limit);
 
   return { deleted: result.changes };
+}
+
+export function listOpenTerminalSessionIdsOnHost(
+  db: TerminalSessionConnection,
+  hostId: string,
+): string[] {
+  return db
+    .select({ id: terminalSessions.id })
+    .from(terminalSessions)
+    .where(
+      and(
+        eq(terminalSessions.hostId, hostId),
+        inArray(terminalSessions.status, ["starting", "running", "disconnected"]),
+      ),
+    )
+    .all()
+    .map((row) => row.id);
+}
+
+const prepareListNativeTerminalAttentionThreadIds = (db: DbQueryConnection) => {
+  const root = rootConnectionOf(db);
+  if (root === undefined) {
+    throw new Error(
+      "Cached native terminal attention lookup needs a root database connection",
+    );
+  }
+  return root.$client.prepare<[string], { threadId: string }>(`
+    SELECT n.thread_id AS threadId
+    FROM fork_native_terminal_threads n
+    JOIN terminal_sessions t ON t.id = n.terminal_session_id AND t.status = 'running'
+    LEFT JOIN fork_terminal_attention a ON a.terminal_session_id = t.id AND a.cleared_at IS NULL
+    WHERE n.thread_id IN (SELECT value FROM json_each(?))
+      AND a.terminal_session_id IS NOT NULL
+  `);
+};
+
+export function listNativeTerminalAttentionThreadIds(
+  db: DbQueryConnection,
+  threadIds: readonly string[],
+): Set<string> {
+  if (threadIds.length === 0) return new Set();
+  const rows = prepareCachedQuery(
+    db,
+    prepareListNativeTerminalAttentionThreadIds,
+  ).all(JSON.stringify(threadIds));
+  return new Set(rows.map((row) => row.threadId));
 }

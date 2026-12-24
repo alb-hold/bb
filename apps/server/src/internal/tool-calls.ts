@@ -12,11 +12,9 @@ import {
   type ThreadEnvironmentLookupResult,
 } from "../services/lib/entity-lookup.js";
 import {
-  findPluginAgentTool,
-  invokePluginAgentTool,
-} from "../services/plugins/plugin-agent-contributions.js";
-import { deliverDetachedToolResult } from "../services/plugins/detached-tool-result-delivery.js";
-import { requirePluginToolCallRegistry } from "../services/plugins/plugin-tool-calls.js";
+  runThreadPluginToolCall,
+  unsupportedToolCallResponse,
+} from "../services/plugins/thread-tool-call.js";
 import {
   handleUpdateEnvironmentDirectoryToolCall,
   UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME,
@@ -48,7 +46,10 @@ function streamToolCallResponse(
     },
   });
   return new Response(body, {
-    headers: { "content-type": "application/json; charset=UTF-8" },
+    headers: {
+      "content-type": "application/json; charset=UTF-8",
+      "cache-control": "no-store, no-transform",
+    },
   });
 }
 
@@ -66,7 +67,7 @@ export function runAgentToolCall(
 ): Response | Promise<Response> {
   if (args.tool === UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME) {
     if (args.turnId === null) {
-      return Response.json(unsupportedToolResponse(args.tool));
+      return Response.json(unsupportedToolCallResponse(args.tool));
     }
     const turnId = args.turnId;
     return handleUpdateEnvironmentDirectoryToolCall(deps, {
@@ -77,43 +78,19 @@ export function runAgentToolCall(
     }).then((response) => Response.json(response));
   }
 
-  const pluginTool = findPluginAgentTool(args.tool);
-  if (pluginTool) {
-    const roundTrip = new AbortController();
-    const response = requirePluginToolCallRegistry().run({
-      pluginId: pluginTool.pluginId,
-      threadId: args.thread.id,
-      callId: args.callId,
-      toolName: args.tool,
-      roundTrip: AbortSignal.any([args.requestSignal, roundTrip.signal]),
-      invoke: (signal) =>
-        invokePluginAgentTool(pluginTool, {
-          input: args.input,
-          ctx: {
-            threadId: args.thread.id,
-            projectId: args.thread.projectId,
-            signal,
-          },
-        }),
-      onDetachedResult: (result) =>
-        deliverDetachedToolResult(deps, {
-          threadId: args.thread.id,
-          toolName: args.tool,
-          presentation: pluginTool.record.presentation,
-          response: result,
-        }),
-    });
+  const roundTrip = new AbortController();
+  const response = runThreadPluginToolCall(deps, {
+    arguments: args.input,
+    callId: args.callId,
+    roundTrip: AbortSignal.any([args.requestSignal, roundTrip.signal]),
+    thread: args.thread,
+    tool: args.tool,
+  });
+  if (response !== null) {
     return streamToolCallResponse(response, roundTrip);
   }
 
-  return Response.json(unsupportedToolResponse(args.tool));
-}
-
-function unsupportedToolResponse(tool: string): ToolCallResponse {
-  return {
-    success: false,
-    contentItems: [{ type: "inputText", text: `Unsupported tool: ${tool}` }],
-  };
+  return Response.json(unsupportedToolCallResponse(args.tool));
 }
 
 export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {

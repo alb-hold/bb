@@ -21,15 +21,13 @@ import {
   advanceEnvironmentProvisioning,
   cancelProviderEnvironmentCreation,
 } from "../environments/environment-engine.js";
-import { runtimeErrorLogFields } from "../lib/error-log-fields.js";
 import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import {
   appendSystemErrorEvent,
   appendThreadProvisioningEvent,
   appendThreadProvisioningEventInTransaction,
 } from "./thread-events.js";
-import { dispatchThreadRenameCommand } from "./thread-commands.js";
-import { inferThreadMetadata } from "./thread-metadata-inference.js";
+import { startThreadTitleGeneration } from "./thread-metadata-inference.js";
 import { resolveEnvironmentProvider } from "./thread-environment-placement.js";
 import {
   clearThreadProvisionSchedule,
@@ -126,7 +124,7 @@ export function failThreadProvisioning(
         {
           type: "step",
           key: "workspace-failed",
-          text: "Workspace setup failed",
+          text: "Environment setup failed",
           status: "failed",
           startedAt: Date.now(),
         },
@@ -170,7 +168,7 @@ export function queueChildSetupFailureNotification(
     parentThreadId: thread.parentThreadId,
     turnStatus: "failed",
     turnId: null,
-    failureContext: "failed during workspace setup before a turn began",
+    failureContext: "failed during environment setup before a turn began",
   });
 }
 
@@ -199,14 +197,17 @@ export async function ensureThreadProvisionEnvironmentReady(
           environmentId: thread.environmentId,
           provisioningId: context.state.provisioningId,
           status: "active",
-          entries: [
-            {
-              type: "step",
-              key: "workspace-started",
-              text: "Preparing workspace",
-              status: "started",
-            },
-          ],
+          entries:
+            intent.type === "provider"
+              ? []
+              : [
+                  {
+                    type: "step",
+                    key: "workspace-started",
+                    text: "Preparing environment",
+                    status: "started",
+                  },
+                ],
         },
       );
       saveThreadProvisionContext({
@@ -216,59 +217,12 @@ export async function ensureThreadProvisionEnvironmentReady(
         context,
       });
     }
-    if (context.request.environmentIntent.type === "provider") {
-      if (!context.request.titleProvided)
-        await inferThreadMetadata(deps, {
-          input: context.request.input,
-          provisioningId: context.state.provisioningId,
-          threadId: thread.id,
-          writeTranscript: true,
-        });
-    } else {
-      if (!context.request.titleProvided) {
-        void inferThreadMetadata(deps, {
-          input: context.request.input,
-          provisioningId: context.state.provisioningId,
-          threadId: thread.id,
-          writeTranscript: false,
-        })
-          .then((metadata) => {
-            if (!metadata.titleApplied || !metadata.title) {
-              return;
-            }
-            const titledThread = getThread(deps.db, thread.id);
-            const environment = titledThread?.environmentId
-              ? getEnvironment(deps.db, titledThread.environmentId)
-              : null;
-            if (
-              !titledThread ||
-              !environment ||
-              (titledThread.status !== "active" &&
-                titledThread.status !== "idle")
-            ) {
-              return;
-            }
-            dispatchThreadRenameCommand(deps, {
-              environment: {
-                id: environment.id,
-                hostId: environment.hostId,
-              },
-              providerId: titledThread.providerId,
-              threadId: titledThread.id,
-              title: metadata.title,
-            });
-          })
-          .catch((error) => {
-            deps.logger.warn(
-              {
-                threadId: thread.id,
-                ...runtimeErrorLogFields(deps.config, error),
-              },
-              "Failed to generate thread title",
-            );
-          });
-      }
-    }
+    if (!context.request.titleProvided)
+      startThreadTitleGeneration(deps, {
+        input: context.request.input,
+        projectId: thread.projectId,
+        threadId: thread.id,
+      });
   }
   if (
     getThreadProvisionContext(deps.db, thread.id)?.state.provisioningId !==

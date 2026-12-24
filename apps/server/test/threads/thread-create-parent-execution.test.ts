@@ -1,4 +1,4 @@
-import { setDisabledProviderIds, upsertProjectExecutionDefaults } from "@bb/db";
+import { getOwnerUserId, setDisabledProviderIds, upsertProjectExecutionDefaults } from "@bb/db";
 import type { ReasoningLevel } from "@bb/domain";
 import { availableModelFixture } from "../helpers/available-models.js";
 import { seedModelCatalog } from "../helpers/provider-model-catalogs.js";
@@ -204,6 +204,7 @@ describe("child creation execution defaults", () => {
           ],
         });
         const child = await createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           projectId: project.id,
           parentThreadId: parent.id,
           environment: { type: "reuse", environmentId: environment.id },

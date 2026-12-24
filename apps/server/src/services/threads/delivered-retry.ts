@@ -37,7 +37,13 @@ export function matchesStoredRequestInput(
 ): boolean {
   const wanted = promptInputKey(args.input);
   return listStoredClientTurnRequestRowsByKeys(db, {
-    keys: [{ threadId: args.threadId, requestId: args.requestId }],
+    keys: [
+      {
+        threadId: args.threadId,
+        requestId: args.requestId,
+        acceptedSequence: Number.MAX_SAFE_INTEGER,
+      },
+    ],
   }).some((row) => {
     const event = parseStoredEvent(row);
     if (event.type !== "client/turn/requested") return false;

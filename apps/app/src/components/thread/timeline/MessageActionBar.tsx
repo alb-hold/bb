@@ -1,16 +1,16 @@
 import {
+  forwardRef,
   useCallback,
   createContext,
   useRef,
   useState,
+  type ComponentPropsWithoutRef,
   type ReactNode,
   type RefObject,
 } from "react";
-import { CopyButton } from "../../ui/copy-button.js";
 import { Icon } from "@bb/shared-ui/icon";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
-import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,88 +26,68 @@ import {
 import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@bb/shared-ui/hover-reveal";
 import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
 import { cn } from "@bb/shared-ui/lib/utils";
-import type { PromptDraftAttachment } from "@bb/client-core";
-import { PluginItemIcon, pluginIconName } from "@/components/plugin/PluginIcon";
-import type { ThreadTimelinePluginMessageAction } from "./types.js";
+import { useCopiedFeedback } from "@bb/shared-ui/copy-button";
+import { CONTROL_HOVER_TRANSITION } from "@bb/shared-ui/motion";
+import { PluginItemIcon } from "@/components/plugin/PluginIcon";
+import type { ThreadTimelineMessageAction } from "./types.js";
+import {
+  useMessageActions,
+  type MessageActions,
+} from "@/lib/plugin-message-actions";
+import {
+  formatDayMessageTime,
+  formatShortMessageTime,
+  MessageTime,
+} from "@bb/shared-ui/message-time";
 import "./message-action-bar.css";
 
-function PluginActionIcon({
-  pluginId,
-  icon,
+export { formatShortMessageTime };
+
+function MessageActionIcon({
+  action,
+  confirmed,
   className,
 }: {
-  pluginId: string | null;
-  icon: string | null;
+  action: ThreadTimelineMessageAction;
+  confirmed: boolean;
   className?: string;
 }) {
-  return pluginId === null ? (
-    <Icon
-      name={pluginIconName(icon)}
-      className={cn("size-4 shrink-0", className)}
-      aria-hidden="true"
-    />
+  return confirmed ? (
+    <Icon name="Check" className={className} aria-hidden="true" />
   ) : (
-    <PluginItemIcon pluginId={pluginId} icon={icon} className={className} />
+    <PluginItemIcon
+      pluginId={action.pluginId}
+      icon={action.icon}
+      className={className}
+    />
   );
 }
 
 interface MessageActionBarProps {
   timestamp: number;
-  messageText: string;
   alignment: "start" | "end";
   mobileActionDisplay: "inline" | "overflow";
-  addToChatAttachments?: readonly PromptDraftAttachment[];
-  copyImageUrl?: string;
-  onAddToChat?: (
-    text: string,
-    attachments?: readonly PromptDraftAttachment[],
-  ) => void;
-  onCopyLink?: () => void;
-  onEdit?: () => void;
-  editLabel?: string;
-  onFork?: () => void;
-  disabled?: boolean;
-  pluginActions?: readonly ThreadTimelinePluginMessageAction[];
+  actions: MessageActions;
   footerAdornment?: ReactNode;
   metadata?: ReactNode;
 }
 
-interface MessageOverflowAction {
-  icon: "Copy" | "Link" | "Edit" | "MessageSquarePlus" | "Fork";
-  plugin?: { pluginId: string | null; icon: string | null };
-  key?: string;
-  label: string;
-  onSelect: () => void;
-  disabled?: boolean;
-  copyText?: string;
-  copyImageUrl?: string;
-  kind?: "copy";
+interface MessageActionRowMetrics {
+  actionWidth: number;
+  actionGap: number;
+  overflowTriggerGap: number;
 }
 
-function MessageActionIcon({
-  action,
-  className,
-  ariaHidden,
-}: {
-  action: MessageOverflowAction;
-  className?: string;
-  ariaHidden?: "true";
-}) {
-  return action.plugin ? (
-    <PluginActionIcon
-      pluginId={action.plugin.pluginId}
-      icon={action.plugin.icon}
-      className={className}
-    />
-  ) : (
-    <Icon name={action.icon} className={className} aria-hidden={ariaHidden} />
-  );
-}
-
-const DESKTOP_ACTION_WIDTH_PX = 20;
-const TOUCH_ACTION_WIDTH_PX = 44;
-const ACTION_ROW_GAP_PX = 8;
-const OVERFLOW_TRIGGER_GAP_PX = 4;
+export const DESKTOP_MESSAGE_ACTION_ROW_METRICS: MessageActionRowMetrics = {
+  actionWidth: 20,
+  actionGap: 8,
+  overflowTriggerGap: 4,
+};
+export const TOUCH_MESSAGE_ACTION_ROW_METRICS: MessageActionRowMetrics = {
+  actionWidth: 44,
+  actionGap: 8,
+  overflowTriggerGap: 4,
+};
 const OVERFLOW_TRIGGER_TIGHTEN_CLASS = "-ml-1 max-md:pointer-coarse:ml-0";
 
 interface MessageActionRowLayout {
@@ -118,11 +98,11 @@ interface MessageActionRowLayout {
 export function computeMessageActionRowLayout({
   actionCount,
   availableWidth,
-  actionWidth,
+  metrics: { actionWidth, actionGap, overflowTriggerGap },
 }: {
   actionCount: number;
   availableWidth: number | undefined;
-  actionWidth: number;
+  metrics: MessageActionRowMetrics;
 }): MessageActionRowLayout {
   if (actionCount <= 0) {
     return { inlineCount: 0, overflowCount: 0 };
@@ -135,11 +115,8 @@ export function computeMessageActionRowLayout({
     Math.min(
       actionCount,
       Math.floor(
-        (availableWidth -
-          actionWidth -
-          OVERFLOW_TRIGGER_GAP_PX +
-          ACTION_ROW_GAP_PX) /
-          (actionWidth + ACTION_ROW_GAP_PX),
+        (availableWidth - actionWidth - overflowTriggerGap + actionGap) /
+          (actionWidth + actionGap),
       ),
     ),
   );
@@ -191,11 +168,11 @@ export function useMeasuredWidth({
 function useMessageActionRowFit({
   enabled,
   actionCount,
-  actionWidth,
+  metrics,
 }: {
   enabled: boolean;
   actionCount: number;
-  actionWidth: number;
+  metrics: MessageActionRowMetrics;
 }): {
   slotRef: (node: HTMLElement | null) => void;
   rowRef: RefObject<HTMLDivElement | null>;
@@ -228,7 +205,7 @@ function useMessageActionRowFit({
           const nextInlineCount = computeMessageActionRowLayout({
             actionCount,
             availableWidth,
-            actionWidth,
+            metrics,
           }).inlineCount;
           if (nextInlineCount === inlineCount) return;
           inlineCount = nextInlineCount;
@@ -236,7 +213,7 @@ function useMessageActionRowFit({
         },
       });
     },
-    [enabled, actionCount, actionWidth],
+    [enabled, actionCount, metrics],
   );
   return {
     slotRef,
@@ -245,8 +222,7 @@ function useMessageActionRowFit({
   };
 }
 
-const ACTION_BUTTON_CLASS =
-  "inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+const ACTION_BUTTON_CLASS = `inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40`;
 const HOVER_REVEAL_CLASS = cn(
   "opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100",
   HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS,
@@ -258,7 +234,7 @@ const ACTION_TOOLTIP_SIDE = "bottom";
 const MENU_CONTENT_WIDTH_CLASS = "max-w-[min(16rem,calc(100vw-1rem))]";
 
 const ACTION_ROW_CLASS =
-  "flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 overflow-visible data-[menu-open]:[&_button]:opacity-100";
+  "flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 overflow-visible data-[menu-open]:[&_button]:opacity-100 data-[menu-open]:[&_[data-message-action-metadata]]:opacity-100";
 
 export const ACTION_ROW_METADATA_CLASS = cn(
   "hidden items-center gap-2 whitespace-nowrap text-xs text-subtle-foreground has-[>*>*]:flex",
@@ -275,38 +251,56 @@ export function findMessageActionTooltipCollisionBoundary(
   return node?.closest<HTMLElement>("[data-thread-window]") ?? undefined;
 }
 
+function useConfirmedRun(action: ThreadTimelineMessageAction) {
+  const { copied: confirmed, markCopied: markConfirmed } = useCopiedFeedback();
+  const run = () => {
+    if (confirmed) return;
+    void action.run("button", markConfirmed);
+  };
+  return { confirmed, run };
+}
+
+const InlineMessageAction = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentPropsWithoutRef<"button">, "className" | "onClick"> & {
+    action: ThreadTimelineMessageAction;
+    className: string;
+  }
+>(function InlineMessageAction({ action, className, ...rest }, ref) {
+  const { confirmed, run } = useConfirmedRun(action);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-compact-touch="action"
+      {...rest}
+      className={cn(ACTION_BUTTON_CLASS, className)}
+      onClick={run}
+      disabled={action.disabled}
+      aria-label={action.label}
+    >
+      <MessageActionIcon
+        action={action}
+        confirmed={confirmed}
+        className="size-3"
+      />
+    </button>
+  );
+});
+
 function DesktopMessageAction({
   action,
   className,
   collisionBoundary,
 }: {
-  action: MessageOverflowAction;
+  action: ThreadTimelineMessageAction;
   className: string;
   collisionBoundary: HTMLElement | undefined;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        {action.kind === "copy" ? (
-          <CopyButton
-            data-compact-touch="action"
-            text={action.copyText ?? ""}
-            imageUrl={action.copyImageUrl}
-            label={action.label}
-            className={className}
-          />
-        ) : (
-          <button
-            data-compact-touch="action"
-            type="button"
-            className={cn(ACTION_BUTTON_CLASS, className)}
-            onClick={action.onSelect}
-            disabled={action.disabled}
-            aria-label={action.label}
-          >
-            <MessageActionIcon action={action} className="size-3" />
-          </button>
-        )}
+        <InlineMessageAction action={action} className={className} />
       </TooltipTrigger>
       <TooltipContent
         side={ACTION_TOOLTIP_SIDE}
@@ -321,88 +315,49 @@ function DesktopMessageAction({
 function MessageActionMenuItems({
   actions,
 }: {
-  actions: readonly MessageOverflowAction[];
+  actions: readonly ThreadTimelineMessageAction[];
 }) {
   return actions.map((action) => (
     <DropdownMenuItem
-      key={action.key ?? action.label}
+      key={action.key}
       disabled={action.disabled}
-      onSelect={action.onSelect}
+      onSelect={() => {
+        void action.run("menu");
+      }}
       textValue={action.label}
     >
-      <MessageActionIcon action={action} ariaHidden="true" />
+      <MessageActionIcon action={action} confirmed={false} />
       {action.label}
     </DropdownMenuItem>
   ));
 }
 
-function formatMessageDay(date: Date, now: Date): string {
-  if (date.toDateString() === now.toDateString()) {
-    return "Today";
-  }
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-  });
-}
-
-export function formatShortMessageTime(timestamp: number, now: Date): string {
-  const date = new Date(timestamp);
-  const time = date.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return date.toDateString() === now.toDateString()
-    ? time
-    : `${formatMessageDay(date, now)}, ${time}`;
-}
-
 function MessageTimestampFooter({ timestamp }: { timestamp: number }) {
   const [now] = useState(() => new Date());
-  const date = new Date(timestamp);
-  const time = date.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const fullDate = date.toLocaleString(undefined, {
-    dateStyle: "full",
-    timeStyle: "long",
-  });
   return (
     <div
       className="mt-1 border-t border-border px-2 pt-2 pb-1 text-xs text-subtle-foreground"
       data-message-metadata=""
     >
-      <time dateTime={date.toISOString()} title={fullDate}>
-        {formatMessageDay(date, now)}, {time}
-      </time>
+      <MessageTime
+        timestamp={timestamp}
+        label={formatDayMessageTime(timestamp, now)}
+      />
     </div>
   );
 }
 
 export function MessageActionBar({
   timestamp,
-  messageText,
   alignment,
   mobileActionDisplay,
-  addToChatAttachments = [],
-  copyImageUrl,
-  onAddToChat,
-  onCopyLink,
-  onEdit,
-  editLabel = "Edit message",
-  onFork,
-  disabled,
-  pluginActions = [],
+  actions: source,
   footerAdornment,
   metadata,
 }: MessageActionBarProps) {
+  const actions = useMessageActions(source);
   const isCompactViewport = useIsCompactViewport();
   const isPointerCoarse = usePointerCoarse();
-  const hasCopy = messageText.length > 0 || copyImageUrl !== undefined;
-  const hasAddToChat =
-    (hasCopy || addToChatAttachments.length > 0) && onAddToChat !== undefined;
   const [collisionBoundary, setCollisionBoundary] = useState<
     HTMLElement | undefined
   >();
@@ -412,70 +367,9 @@ export function MessageActionBar({
     mobileActionDisplay === "inline"
       ? MOBILE_INLINE_ACTION_CLASS
       : MOBILE_OVERFLOW_ACTION_CLASS;
-  const handleAddToChat = useCallback(() => {
-    if (!onAddToChat) return;
-    if (addToChatAttachments.length > 0) {
-      onAddToChat(messageText, addToChatAttachments);
-      return;
-    }
-    onAddToChat(messageText);
-  }, [addToChatAttachments, messageText, onAddToChat]);
-  const inlineCandidates: MessageOverflowAction[] = [
-    ...(hasCopy
-      ? [
-          {
-            icon: "Copy" as const,
-            label: "Copy message",
-            onSelect: () => {
-              void copyToClipboardWithToast(messageText, {
-                errorMessage: "Failed to copy",
-                imageUrl: copyImageUrl,
-              });
-            },
-            copyText: messageText,
-            copyImageUrl,
-            kind: "copy" as const,
-          },
-        ]
-      : []),
-    ...(onEdit
-      ? [
-          {
-            icon: "Edit" as const,
-            label: editLabel,
-            onSelect: onEdit,
-          },
-        ]
-      : []),
-    ...pluginActions.map((action) => ({
-      icon: "Copy" as const,
-      plugin: { pluginId: action.pluginId, icon: action.icon },
-      key: action.key,
-      label: action.label,
-      onSelect: action.onSelect,
-    })),
-  ];
-  const trailingMenuActions: MessageOverflowAction[] = [
-    ...(hasAddToChat
-      ? [
-          {
-            icon: "MessageSquarePlus" as const,
-            label: "Add to chat",
-            onSelect: handleAddToChat,
-          },
-        ]
-      : []),
-    ...(onFork
-      ? [
-          {
-            icon: "Fork" as const,
-            label: "Fork into new thread",
-            onSelect: onFork,
-            disabled,
-          },
-        ]
-      : []),
-  ];
+  const inlineCandidates = actions.filter(
+    (action) => action.placement === "inline",
+  );
   const usesOverflowOnly = isCompactTouch && mobileActionDisplay === "overflow";
   const {
     slotRef: measureSlotRef,
@@ -484,28 +378,22 @@ export function MessageActionBar({
   } = useMessageActionRowFit({
     enabled: !usesOverflowOnly,
     actionCount: inlineCandidates.length,
-    actionWidth: isCompactTouch
-      ? TOUCH_ACTION_WIDTH_PX
-      : DESKTOP_ACTION_WIDTH_PX,
+    metrics: isCompactTouch
+      ? TOUCH_MESSAGE_ACTION_ROW_METRICS
+      : DESKTOP_MESSAGE_ACTION_ROW_METRICS,
   });
   const slotRef = (node: HTMLDivElement | null) => {
     measureSlotRef(node);
     setCollisionBoundary(findMessageActionTooltipCollisionBoundary(node));
   };
   const inlineCount = usesOverflowOnly ? 0 : fittedInlineCount;
-  const menuActions = [
-    ...(onCopyLink
-      ? [
-          {
-            icon: "Link" as const,
-            label: "Copy link",
-            onSelect: onCopyLink,
-          },
-        ]
-      : []),
-    ...inlineCandidates.slice(isCompactViewport ? 0 : inlineCount),
-    ...trailingMenuActions,
-  ];
+  const overflowedInline = inlineCandidates.slice(
+    isCompactViewport ? 0 : inlineCount,
+  );
+  const menuActions = actions.flatMap((action) => {
+    if (action.placement === "menu") return [action];
+    return action === inlineCandidates[0] ? overflowedInline : [];
+  });
 
   const rowClass = cn(
     ACTION_ROW_CLASS,
@@ -542,14 +430,14 @@ export function MessageActionBar({
                 .slice(0, inlineCount)
                 .map((action) => (
                   <DesktopMessageAction
-                    key={action.key ?? action.label}
+                    key={action.key}
                     action={action}
                     className={cn(HOVER_REVEAL_CLASS, mobileDirectActionClass)}
                     collisionBoundary={collisionBoundary}
                   />
                 ))
             )}
-            <DropdownMenu onOpenChange={setIsMenuOpen}>
+            <DropdownMenu modal={false} onOpenChange={setIsMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
@@ -588,34 +476,13 @@ export function MessageActionBar({
 function MobileInlineActions({
   actions,
 }: {
-  actions: readonly MessageOverflowAction[];
+  actions: readonly ThreadTimelineMessageAction[];
 }) {
-  return actions.map((action) =>
-    action.kind === "copy" ? (
-      <CopyButton
-        data-compact-touch="action"
-        key={action.key ?? action.label}
-        text={action.copyText ?? ""}
-        imageUrl={action.copyImageUrl}
-        label={action.label}
-        className={cn(HOVER_REVEAL_CLASS, MOBILE_INLINE_ACTION_CLASS)}
-      />
-    ) : (
-      <button
-        data-compact-touch="action"
-        key={action.key ?? action.label}
-        type="button"
-        className={cn(
-          ACTION_BUTTON_CLASS,
-          HOVER_REVEAL_CLASS,
-          MOBILE_INLINE_ACTION_CLASS,
-        )}
-        onClick={action.onSelect}
-        disabled={action.disabled}
-        aria-label={action.label}
-      >
-        <MessageActionIcon action={action} className="size-3" />
-      </button>
-    ),
-  );
+  return actions.map((action) => (
+    <InlineMessageAction
+      key={action.key}
+      action={action}
+      className={cn(HOVER_REVEAL_CLASS, MOBILE_INLINE_ACTION_CLASS)}
+    />
+  ));
 }

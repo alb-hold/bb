@@ -18,16 +18,9 @@ import {
 } from "@bb/agent-runtime";
 import type { Logger } from "@bb/logger";
 import { sliceUtf16Tail } from "@bb/text-utils";
-import {
-  type PendingInteractionCreate,
-  type PendingInteractionResolution,
-  type ThreadEvent,
-  threadScope,
-  turnScope,
-} from "@bb/domain";
+import { type ThreadEvent, threadScope, turnScope } from "@bb/domain";
 import type {
   HostDaemonActiveThread,
-  HostDaemonContributedEnvEntry,
   HostDaemonLoadedEnvironment,
   HostDaemonInjectedSkillSource,
 } from "@bb/host-daemon-contract";
@@ -64,7 +57,6 @@ import {
 } from "./provider-installation-gate.js";
 import type { SkillTreeTransport } from "./skill-trees.js";
 import { userExecutableProcessOptions } from "./user-executable-env.js";
-import { runSetupScript } from "./environment-lifecycle-script.js";
 import { runInSerialLane } from "./serial-lane.js";
 import { waitWhileProviderSignInRenews } from "./provider-sign-in-renewal.js";
 import { z } from "zod";
@@ -157,8 +149,15 @@ export interface RuntimeEntry {
   skillRoots: readonly AgentRuntimeSkillRoot[];
   retainedSkillCatalogHashes: Set<string>;
   workspace: HostWorkspace;
+  workspaceWriteRoots: readonly string[];
   path: string;
   terminals: Set<string>;
+}
+
+export interface ResolveThreadWorkspaceRootsArgs {
+  additionalWorkspaceFolders: readonly string[];
+  entry: RuntimeEntry;
+  threadId: string;
 }
 
 interface InjectedSkillsChangedNotification {
@@ -169,9 +168,6 @@ interface InjectedSkillsChangedNotification {
 export interface EnsureEnvironmentArgs {
   environmentId: string;
   injectedSkillSources?: readonly HostDaemonInjectedSkillSource[];
-  setupScriptTimeoutMs?: number | null;
-  setupOperation?: { id: string; resumeOnly: boolean } | null;
-  setupContributedEnv?: readonly HostDaemonContributedEnvEntry[];
   targetThreadId?: string;
   workspacePath?: string;
   provision?: ProvisionWorkspaceArgs;
@@ -217,9 +213,7 @@ export interface RuntimeManagerOptions {
   onDataDirSkillsWatchError?: (args: {
     error: DataDirSkillsWatchError;
   }) => void;
-  onInteractiveRequest?: (
-    request: PendingInteractionCreate,
-  ) => Promise<PendingInteractionResolution>;
+  onInteractiveRequest?: AgentRuntimeOptions["onInteractiveRequest"];
   onToolCall?: AgentRuntimeOptions["onToolCall"];
   onStderr?: AgentRuntimeOptions["onStderr"];
   onProcessExit?: AgentRuntimeOptions["onProcessExit"];
@@ -244,11 +238,6 @@ interface ReleaseThreadFromOtherEnvironmentsResult {
   activeTurnEnvironmentIds: string[];
   providerCheckpointId: string | null;
   releasedEnvironmentIds: string[];
-}
-
-interface RuntimeWorkspaceWriteRootsArgs {
-  threadStorageRootPath: string | null | undefined;
-  workspaceRoots: readonly string[];
 }
 
 interface PendingEnvironmentProvision {
@@ -319,7 +308,6 @@ export class RuntimeManager {
     Promise<RuntimeEntry>
   >();
   private readonly pendingCatalogHashes = new Map<string, string>();
-  private readonly setupOperationIds = new Map<string, string>();
   private readonly pendingEnvironmentProvisions = new Map<
     string,
     PendingEnvironmentProvision
@@ -341,6 +329,7 @@ export class RuntimeManager {
     string,
     ProviderMaintenanceRuntimeSlot
   >();
+  private readonly pendingMaintenanceShutdowns = new Set<Promise<void>>();
   private readonly retiredProviderMaintenanceSlots =
     new Set<ProviderMaintenanceRuntimeSlot>();
   private runtimesClosed = false;
@@ -366,14 +355,60 @@ export class RuntimeManager {
     this.ensureDataDirSkillsWatcher();
   }
 
-  private runtimeWorkspaceWriteRoots(
-    args: RuntimeWorkspaceWriteRootsArgs,
-  ): string[] {
-    const roots = [...args.workspaceRoots];
-    if (args.threadStorageRootPath) {
-      roots.push(args.threadStorageRootPath);
+  async resolveThreadWorkspaceRoots(
+    args: ResolveThreadWorkspaceRootsArgs,
+  ): Promise<{
+    additionalWorkspaceWriteRoots: string[];
+    additionalDirectories: string[];
+  }> {
+    for (const folderPath of args.additionalWorkspaceFolders) {
+      if (!path.isAbsolute(folderPath)) {
+        throw new WorkspaceError(
+          "invalid_path",
+          `Extra folder must be an absolute path: ${folderPath}`,
+        );
+      }
     }
-    return [...new Set(roots)];
+    const folderGitRoots = await Promise.all(
+      args.additionalWorkspaceFolders.map((folderPath) =>
+        this.folderGitWriteRoots(folderPath),
+      ),
+    );
+    const threadStorageRootPath = this.options.threadStorageRootPath;
+    const threadStoragePath = threadStorageRootPath
+      ? path.join(threadStorageRootPath, args.threadId)
+      : null;
+    if (threadStoragePath) {
+      await mkdir(threadStoragePath, { recursive: true });
+    }
+    const additionalDirectories = [
+      ...new Set([
+        ...args.additionalWorkspaceFolders,
+        ...(threadStoragePath ? [threadStoragePath] : []),
+      ]),
+    ];
+    return {
+      additionalWorkspaceWriteRoots: [
+        ...new Set([
+          ...args.entry.workspaceWriteRoots,
+          ...additionalDirectories,
+          ...folderGitRoots.flat(),
+        ]),
+      ],
+      additionalDirectories,
+    };
+  }
+
+  private async folderGitWriteRoots(folderPath: string): Promise<string[]> {
+    try {
+      const folder = await this.provisionHostWorkspace({ path: folderPath });
+      return await folder.getAdditionalWorkspaceWriteRoots();
+    } catch (error) {
+      if (error instanceof WorkspaceError && error.code === "path_not_found") {
+        return [];
+      }
+      throw error;
+    }
   }
 
   get(environmentId: string): RuntimeEntry | undefined {
@@ -789,6 +824,28 @@ export class RuntimeManager {
     ]);
   }
 
+  private async applySkillCatalogInPlace(
+    entry: RuntimeEntry,
+    skillConfig: RuntimeSkillConfig,
+  ): Promise<boolean> {
+    const result = await entry.runtime.reconfigureSkillRoots({
+      skillRoots: skillConfig.skillRoots,
+    });
+    if (!result.appliedToEveryProvider) {
+      return false;
+    }
+    const previousCatalogHash = entry.skillCatalogHash;
+    entry.retainedSkillCatalogHashes.clear();
+    if (previousCatalogHash !== null) {
+      entry.retainedSkillCatalogHashes.add(previousCatalogHash);
+    }
+    entry.retainedSkillCatalogHashes.add(skillConfig.catalogHash);
+    entry.skillCatalogHash = skillConfig.catalogHash;
+    entry.skillRoots = skillConfig.skillRoots;
+    await this.cleanupUnusedInjectedSkillStagingDirs([skillConfig.catalogHash]);
+    return true;
+  }
+
   private async ensureCompatibleEntry(
     args: EnsureCompatibleEntryArgs,
   ): Promise<RuntimeEntry | null> {
@@ -811,6 +868,10 @@ export class RuntimeManager {
       (args.entry.skillCatalogHash === null &&
         args.skillConfig.skillRoots.length === 0)
     ) {
+      return args.entry;
+    }
+
+    if (await this.applySkillCatalogInPlace(args.entry, args.skillConfig)) {
       return args.entry;
     }
 
@@ -881,8 +942,15 @@ export class RuntimeManager {
   private async shutdownProviderMaintenanceSlot(
     slot: ProviderMaintenanceRuntimeSlot,
   ): Promise<void> {
-    const runtime = await slot.runtime.catch(() => null);
-    await runtime?.shutdown();
+    const stopped = slot.runtime
+      .catch(() => null)
+      .then((runtime) => runtime?.shutdown());
+    this.pendingMaintenanceShutdowns.add(stopped);
+    try {
+      await stopped;
+    } finally {
+      this.pendingMaintenanceShutdowns.delete(stopped);
+    }
   }
 
   private async shutdownAllProviderMaintenanceRuntimes(): Promise<void> {
@@ -895,9 +963,10 @@ export class RuntimeManager {
     }
     this.providerMaintenanceSlots.clear();
     this.retiredProviderMaintenanceSlots.clear();
-    await Promise.all(
-      slots.map((slot) => this.shutdownProviderMaintenanceSlot(slot)),
-    );
+    await Promise.all([
+      ...this.pendingMaintenanceShutdowns,
+      ...slots.map((slot) => this.shutdownProviderMaintenanceSlot(slot)),
+    ]);
   }
 
   private clearProviderMaintenanceSlotIdleTimer(
@@ -1058,13 +1127,6 @@ export class RuntimeManager {
     if (this.runtimesClosed) {
       throw new Error("Host daemon runtimes are shutting down");
     }
-    const resumed = args.setupOperation?.resumeOnly === true;
-    if (
-      resumed &&
-      this.setupOperationIds.get(args.environmentId) !== args.setupOperation?.id
-    ) {
-      throw this.unknownSetupOutcome(args.environmentId);
-    }
     const pending = this.pendingEnvironmentEnsures.get(args.environmentId);
     if (pending) {
       await pending;
@@ -1113,12 +1175,6 @@ export class RuntimeManager {
       }
     }
 
-    if (args.setupOperation?.resumeOnly === true) {
-      throw this.unknownSetupOutcome(args.environmentId);
-    }
-    if (args.setupOperation != null) {
-      this.setupOperationIds.set(args.environmentId, args.setupOperation.id);
-    }
     const pendingProvision = this.createPendingEnvironmentProvision(
       args.environmentId,
     );
@@ -1184,7 +1240,7 @@ export class RuntimeManager {
     const workspace = await this.provisionHostWorkspace(args.provision);
     if (workspace.path !== args.workspacePath) {
       throw new Error(
-        `Workspace refresh for ${args.environmentId} returned ${workspace.path}, not ${args.workspacePath}`,
+        `Folder refresh for ${args.environmentId} returned ${workspace.path}, not ${args.workspacePath}`,
       );
     }
     if (entry) {
@@ -1253,14 +1309,7 @@ export class RuntimeManager {
     return entry;
   }
 
-  private unknownSetupOutcome(environmentId: string): Error {
-    return new Error(
-      `The setup outcome of environment ${environmentId} is unknown after interruption. Archive its threads, inspect the workspace, then run bb environment cleanup ${environmentId} --recover.`,
-    );
-  }
-
   async forgetEnvironment(environmentId: string): Promise<void> {
-    this.setupOperationIds.delete(environmentId);
     const entry = await this.shutDownEntry(environmentId);
     if (!entry) {
       return;
@@ -1578,7 +1627,6 @@ export class RuntimeManager {
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
     runtime = this.createRuntime({
       workspacePath,
-      additionalWorkspaceWriteRoots: [],
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
       threadStorageRootPath: this.options.threadStorageRootPath ?? undefined,
@@ -1619,19 +1667,8 @@ export class RuntimeManager {
 
     if (!provision) {
       throw new Error(
-        `Missing workspace path for environment ${args.environmentId}`,
+        `Missing folder path for environment ${args.environmentId}`,
       );
-    }
-
-    if (args.setupScriptTimeoutMs != null) {
-      await runSetupScript({
-        workspacePath: provision.path,
-        timeoutMs: args.setupScriptTimeoutMs,
-        contributedEnv: args.setupContributedEnv,
-        shellPath: this.getShellEnv().PATH,
-        signal: args.provisionSignal,
-        onProgress: provision.onProgress,
-      });
     }
 
     const workspace = await this.provisionHostWorkspace({
@@ -1640,17 +1677,12 @@ export class RuntimeManager {
     });
     const workspaceWriteRoots =
       await workspace.getAdditionalWorkspaceWriteRoots();
-    const additionalWorkspaceWriteRoots = this.runtimeWorkspaceWriteRoots({
-      threadStorageRootPath: this.options.threadStorageRootPath,
-      workspaceRoots: workspaceWriteRoots,
-    });
     let runtime: AgentRuntime | null = null;
     const shellEnv = this.getShellEnv();
     const shellEnvGeneration = this.shellEnvGeneration;
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
     runtime = this.createRuntime({
       workspacePath: workspace.path,
-      additionalWorkspaceWriteRoots,
       ...(args.skillConfig ? { skillRoots: args.skillConfig.skillRoots } : {}),
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
@@ -1730,6 +1762,7 @@ export class RuntimeManager {
       ),
       terminals: new Set<string>(),
       workspace,
+      workspaceWriteRoots,
       path: workspace.path,
     };
   }

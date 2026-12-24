@@ -1,4 +1,8 @@
-import { getThreadListIndicatorLabel, type ThreadListIndicatorKind } from "@bb/client-core";
+import {
+  getThreadListIndicatorLabel,
+  type ThreadListIndicatorKind,
+} from "@bb/client-core";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import type {
@@ -64,22 +68,22 @@ function PluginThreadRowStatusIndicator({
     size === "compact" ? "size-3.5" : SIDEBAR_STATUS_ICON_CLASS;
   if (status.tone === "running") {
     return (
-      <span
+      <ActivityMotion
+        motion="pulse"
         className={cn(
-          "inline-flex items-center justify-center motion-safe:animate-pulse",
+          "inline-flex items-center justify-center",
           iconSizeClass,
           "text-success",
         )}
       >
-        <Icon
-          name={pluginIconName(status.icon)}
-          className={cn(
-            "pointer-events-none shrink-0 animate-shine-icon",
-            iconSizeClass,
-          )}
+        <ActivityMotion
+          motion="shine"
+          icon={pluginIconName(status.icon)}
+          className="pointer-events-none"
+          iconClassName={cn("pointer-events-none shrink-0", iconSizeClass)}
           aria-label={status.label}
         />
-      </span>
+      </ActivityMotion>
     );
   }
 
@@ -178,13 +182,10 @@ export function ThreadStatusGlyph({
     case "working":
     case "working-draft":
       return (
-        <Icon
-          name="Loading"
-          className={cn(
-            "animate-spin motion-reduce:animate-none",
-            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
-            iconSizeClass,
-          )}
+        <ActivityMotion
+          motion="spin"
+          icon="Loading"
+          iconClassName={cn(SIDEBAR_WORKING_STATUS_COLOR_CLASS, iconSizeClass)}
           aria-label={statusLabel}
           aria-hidden={hideAccessibleLabel}
         />
@@ -258,25 +259,19 @@ export function ThreadStatusGlyph({
     case "goal":
     case "plan-mode":
       return (
-        <Icon
-          name={WORKING_ACTIVITY_ICONS[kind]}
-          className={cn(
-            "animate-shine-icon",
-            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
-            iconSizeClass,
-          )}
+        <ActivityMotion
+          motion="shine"
+          icon={WORKING_ACTIVITY_ICONS[kind]}
+          iconClassName={cn(SIDEBAR_WORKING_STATUS_COLOR_CLASS, iconSizeClass)}
           aria-label={threadIndicatorLabel(indicator) ?? undefined}
         />
       );
     case "runtime":
       return (
-        <Icon
-          name="Loading"
-          className={cn(
-            "animate-spin motion-reduce:animate-none",
-            SIDEBAR_WORKING_STATUS_COLOR_CLASS,
-            iconSizeClass,
-          )}
+        <ActivityMotion
+          motion="spin"
+          icon="Loading"
+          iconClassName={cn(SIDEBAR_WORKING_STATUS_COLOR_CLASS, iconSizeClass)}
           aria-label={threadIndicatorLabel(indicator) ?? undefined}
         />
       );

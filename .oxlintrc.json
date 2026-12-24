@@ -12,6 +12,7 @@
     "bb/no-comments": "error"
   },
   "ignorePatterns": [
+    "plugins/mcp-gateway/conformance/upstream/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/coverage/**",
@@ -90,6 +91,36 @@
           }
         ],
         "bb/no-blocking-child-process-call": "error"
+      }
+    },
+    {
+      "files": [
+        "apps/**/*.{ts,tsx,mts,cts}",
+        "packages/**/*.{ts,tsx,mts,cts}",
+        "plugins/**/*.{ts,tsx,mts,cts}"
+      ],
+      "rules": {
+        "bb/no-raw-child-process": "error"
+      }
+    },
+    {
+      "files": [
+        "packages/process-utils/src/**",
+        "packages/test-helpers/**",
+        "packages/provider-parity/**",
+        "apps/connect-next/**",
+        "apps/app/vite*.ts",
+        "**/test/**",
+        "**/__tests__/**",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*test-support.ts",
+        "**/test-fixture.ts",
+        "**/scripts/**",
+        "apps/desktop/src/bb-process.ts"
+      ],
+      "rules": {
+        "bb/no-raw-child-process": "off"
       }
     },
     {
@@ -242,13 +273,67 @@
       }
     },
     {
+      "files": ["apps/app/src/**/*.{ts,tsx}"],
+      "rules": {
+        "bb/core-plugin-sdk-app-binding": "error"
+      }
+    },
+    {
+      "files": [
+        "apps/app/src/**/*.test.{ts,tsx}",
+        "apps/app/src/**/*.stories.tsx",
+        "apps/app/src/test/**"
+      ],
+      "rules": {
+        "bb/core-plugin-sdk-app-binding": "off"
+      }
+    },
+    {
+      "files": ["apps/app/src/core-contributions/**/*.{ts,tsx}"],
+      "rules": {
+        "bb/core-contribution-imports": "error"
+      }
+    },
+    {
+      "files": [
+        "apps/app/src/core-contributions/**/*.test.{ts,tsx}",
+        "apps/app/src/core-contributions/**/*.stories.tsx"
+      ],
+      "rules": {
+        "bb/core-contribution-imports": "off"
+      }
+    },
+    {
       "files": [
         "apps/**/*.{ts,tsx}",
         "packages/**/*.{ts,tsx}",
         "plugins/**/*.{ts,tsx}"
       ],
       "rules": {
-        "bb/no-raw-resize-observer": "error"
+        "bb/no-raw-resize-observer": "error",
+        "bb/no-raw-activity-animation": "error"
+      }
+    },
+    {
+      "files": [
+        "apps/app/src/**/*.{ts,tsx}",
+        "apps/web/src/**/*.{ts,tsx}",
+        "packages/shared-ui/src/**/*.{ts,tsx}",
+        "plugins/**/*.{ts,tsx}"
+      ],
+      "rules": {
+        "bb/ime-safe-key-handlers": "error"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.stories.tsx",
+        "**/__tests__/**"
+      ],
+      "rules": {
+        "bb/ime-safe-key-handlers": "off"
       }
     },
     {
@@ -262,6 +347,17 @@
       ],
       "rules": {
         "bb/no-raw-resize-observer": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/shared-ui/src/components/ui/activity-motion.tsx",
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.stories.tsx"
+      ],
+      "rules": {
+        "bb/no-raw-activity-animation": "off"
       }
     }
   ]

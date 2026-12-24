@@ -35,7 +35,9 @@ import {
   COARSE_POINTER_PROMPT_ACTION_BUTTON_CLASS,
 } from "@bb/shared-ui/coarse-pointer-sizing";
 import { usePointerCoarse } from "@bb/shared-ui/hooks/use-pointer-coarse";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@bb/shared-ui/chrome-style-tokens";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { appToast } from "@/components/ui/app-toast";
@@ -438,12 +440,12 @@ export function ProgressiveComposer({
                     }
                   }}
                 >
-                  {props.handoff && (
+                  {props.destination && (
                     <div
                       inert={voiceActive ? true : undefined}
                       className="px-3 pt-1.5"
                     >
-                      {props.handoff}
+                      {props.destination}
                     </div>
                   )}
                   {props.voice && props.voice.failedRecordings.length > 0 && (
@@ -513,16 +515,14 @@ export function ProgressiveComposer({
                           }
                         }}
                         onKeyDown={(event) => {
-                          if (event.key === "Escape") {
+                          if (isNonImeKey(event, "Escape")) {
                             props.onEscape?.();
                             return;
                           }
                           if (
-                            event.key !== "Enter" ||
+                            !isNonImeKey(event, "Enter") ||
                             event.shiftKey ||
-                            composing.current ||
-                            event.nativeEvent.isComposing ||
-                            event.keyCode === 229
+                            composing.current
                           )
                             return;
                           event.preventDefault();
@@ -695,9 +695,10 @@ export function ProgressiveComposer({
                               )}
                             >
                               {props.submission?.isSubmitting || attaching ? (
-                                <Icon
-                                  name="Loading"
-                                  className="size-4 animate-spin motion-reduce:animate-none"
+                                <ActivityMotion
+                                  motion="spin"
+                                  icon="Loading"
+                                  iconClassName="size-4"
                                 />
                               ) : (
                                 <>

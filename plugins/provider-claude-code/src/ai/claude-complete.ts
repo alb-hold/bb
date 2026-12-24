@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { experimental_spawnHostProcess as spawn } from "@get-bb/plugin-sdk/process";
 import { Buffer } from "node:buffer";
 import os from "node:os";
 import { z } from "zod";

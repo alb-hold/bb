@@ -5,6 +5,7 @@ import {
 } from "@bb/server-contract";
 import type { Hono } from "hono";
 import { ApiError } from "../errors.js";
+import { operationComplete } from "../services/lib/operation-response.js";
 import { runAgentToolCall } from "../internal/tool-calls.js";
 import {
   updateNativeTerminalIdleReap,
@@ -101,7 +102,7 @@ export function registerNativeTerminalThreadRoutes(
       ...payload,
       confirms: payload.confirms ?? true,
     });
-    return context.json({ ok: true as const });
+    return context.json(operationComplete());
   });
 
   post(routes.updateIdleReap, (context, payload) =>

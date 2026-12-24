@@ -28,6 +28,7 @@ import {
   COARSE_POINTER_COMPACT_ICON_SIZE_SHRINK_CLASS,
   COARSE_POINTER_TEXT_SM_CLASS,
 } from "@bb/shared-ui/coarse-pointer-sizing";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { getBbDesktopInfo, getDesktopBrowserApi } from "@/lib/bb-desktop";
 import { observeSharedResize } from "@bb/shared-ui/lib/shared-resize-observer";
@@ -67,6 +68,8 @@ import {
 } from "@/lib/app-keybindings";
 import { isLocalOnlyUrl } from "@/lib/loopback-hostname";
 import { PluginBrowserToolbarActions } from "@/components/plugin/PluginBrowserToolbarActions";
+import { isImeComposing, isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
+import { sliceUtf16Head } from "@bb/text-utils";
 
 interface BrowserTabContentProps {
   tabId: string;
@@ -353,7 +356,10 @@ function BrowserChrome({
         />
         {isLoading ? (
           <span className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden">
-            <span className="block h-full w-1/3 animate-pulse bg-ring/70 motion-reduce:animate-none" />
+            <ActivityMotion
+              motion="pulse"
+              className="block h-full w-1/3 bg-ring/70"
+            />
           </span>
         ) : null}
       </div>
@@ -882,8 +888,8 @@ export function BrowserTabContent({
 
   const handleAddressKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.nativeEvent.isComposing) return;
-      if (event.key === "Escape") {
+      if (isImeComposing(event)) return;
+      if (isNonImeKey(event, "Escape")) {
         event.preventDefault();
         event.stopPropagation();
         setAddressDraft(currentUrl);
@@ -895,7 +901,7 @@ export function BrowserTabContent({
       }
       if (
         onOpenInNewTab === null ||
-        event.key !== "Enter" ||
+        !isNonImeKey(event, "Enter") ||
         event.shiftKey ||
         event.ctrlKey
       ) {
@@ -972,7 +978,10 @@ export function BrowserTabContent({
 
   const handleFindQueryChange = useCallback(
     (rawQuery: string) => {
-      const query = rawQuery.slice(0, BB_DESKTOP_BROWSER_MAX_FIND_TEXT_LENGTH);
+      const query = sliceUtf16Head(
+        rawQuery,
+        BB_DESKTOP_BROWSER_MAX_FIND_TEXT_LENGTH,
+      );
       setFindQuery(query);
       if (query.length === 0) {
         clearFind();

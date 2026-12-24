@@ -1246,66 +1246,69 @@ async function createGeminiFixture(
   });
   for (const [key, value] of Object.entries(options.kv ?? {}))
     await host.bb.storage.kv.set(key, value);
-  await createAccountPoolPlugin({
-    ...(options.now === undefined ? {} : { now: options.now }),
-    usageUrl: "data:application/json,{}",
-    codexRefreshUrl: `${google.url}/oauth`,
-    codexUsageUrl: `${google.url}/usage`,
-    ...(options.withCodex === true
-      ? {
-          importCodexCredentials: async () => ({
-            accessToken: "codex-fake-access",
-            refreshToken: "codex-fake-refresh",
-            idToken: "codex-fake-id",
-            accountId: "chatgpt-account-fake",
-            planType: null,
-            email: "codex@example.com",
-            expiresAt: Date.now() + 3_600_000,
-          }),
-        }
-      : {}),
-    geminiRefreshUrl: `${google.url}/token`,
-    geminiUserinfoUrl: `${google.url}/userinfo`,
-    geminiRuntimeUserAgent: async () => "antigravity/acp/1.5.0 (aidev_client; os_type=darwin; arch=arm64)",
-    geminiUpstreamBaseUrls: {
-      prod: `${google.url}/prod`,
-      daily: `${google.url}/daily`,
-    },
-    ...(options.loginControl === undefined
-      ? {}
-      : {
-          resolveGeminiRuntime: async () => {
-            await options.runtimeGate;
-            return {
+  const pluginFactory = () =>
+    createAccountPoolPlugin({
+      ...(options.now === undefined ? {} : { now: options.now }),
+      usageUrl: "data:application/json,{}",
+      codexRefreshUrl: `${google.url}/oauth`,
+      codexUsageUrl: `${google.url}/usage`,
+      ...(options.withCodex === true
+        ? {
+            importCodexCredentials: async () => ({
+              accessToken: "codex-fake-access",
+              refreshToken: "codex-fake-refresh",
+              idToken: "codex-fake-id",
+              accountId: "chatgpt-account-fake",
+              planType: null,
+              email: "codex@example.com",
+              expiresAt: Date.now() + 3_600_000,
+            }),
+          }
+        : {}),
+      geminiRefreshUrl: `${google.url}/token`,
+      geminiUserinfoUrl: `${google.url}/userinfo`,
+      geminiRuntimeUserAgent: async () =>
+        "antigravity/acp/1.5.0 (aidev_client; os_type=darwin; arch=arm64)",
+      geminiUpstreamBaseUrls: {
+        prod: `${google.url}/prod`,
+        daily: `${google.url}/daily`,
+      },
+      ...(options.loginControl === undefined
+        ? {}
+        : {
+            resolveGeminiRuntime: async () => {
+              await options.runtimeGate;
+              return {
+                command: process.execPath,
+                args: [FAKE_RUNTIME, options.loginControl as string],
+              };
+            },
+            geminiLoginBrowser: {
               command: process.execPath,
-              args: [FAKE_RUNTIME, options.loginControl as string],
-            };
-          },
-          geminiLoginBrowser: {
-            command: process.execPath,
-            args: [FAKE_CHROME, options.loginControl],
-          },
-          ...(options.loginTimeoutMs === undefined
-            ? {}
-            : { geminiLoginTimeoutMs: options.loginTimeoutMs }),
-          ...(options.loginStartupTimeoutMs === undefined
-            ? {}
-            : { geminiLoginStartupTimeoutMs: options.loginStartupTimeoutMs }),
-        }),
-    importGeminiCredentials: async (home?: string) => {
-      requestedHomes.push(home);
-      const found = home === undefined ? undefined : homes[home];
-      if (found !== undefined) return found;
-      const written =
-        home === undefined
-          ? null
-          : await fs
-              .readFile(path.join(home, "antigravity-acp", "acp_token.json"), "utf8")
-              .catch(() => null);
-      if (written === null) throw new Error("no fake login for that home");
-      return creds((JSON.parse(written) as { access: string }).access);
-    },
-  })(host.bb);
+              args: [FAKE_CHROME, options.loginControl],
+            },
+            ...(options.loginTimeoutMs === undefined
+              ? {}
+              : { geminiLoginTimeoutMs: options.loginTimeoutMs }),
+            ...(options.loginStartupTimeoutMs === undefined
+              ? {}
+              : { geminiLoginStartupTimeoutMs: options.loginStartupTimeoutMs }),
+          }),
+      importGeminiCredentials: async (home?: string) => {
+        requestedHomes.push(home);
+        const found = home === undefined ? undefined : homes[home];
+        if (found !== undefined) return found;
+        const written =
+          home === undefined
+            ? null
+            : await fs
+                .readFile(path.join(home, "antigravity-acp", "acp_token.json"), "utf8")
+                .catch(() => null);
+        if (written === null) throw new Error("no fake login for that home");
+        return creds((JSON.parse(written) as { access: string }).access);
+      },
+    });
+  await pluginFactory()(host.bb);
   const service = host.harness.behavior.runService("hub");
   let stopped: Promise<void> | null = null;
   const stop = () =>
@@ -1319,13 +1322,52 @@ async function createGeminiFixture(
     if (options.dataDir === undefined)
       await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
   });
-  await vi.waitFor(async () => {
-    expect(
-      statusSchema.parse(await host.harness.behavior.callRpc("status.get", null))
-        .accepting,
-    ).toBe(true);
-  });
-  return { host, requestedHomes, dataDir, hostDataDir, stop };
+  await vi.waitFor(
+    async () => {
+      expect(
+        statusSchema.parse(await host.harness.behavior.callRpc("status.get", null))
+          .accepting,
+      ).toBe(true);
+    },
+    { timeout: 20_000 },
+  );
+  const secretDir = path.join(host.bb.storage.experimental_directory(), "accounts");
+  const restart = async (kvOverrides: Record<string, unknown> = {}) => {
+    service.controller.abort();
+    await service.done;
+    for (const [key, value] of Object.entries(kvOverrides))
+      await host.bb.storage.kv.set(key, value);
+    const reloaded = await host.harness.lifecycle.reload(pluginFactory());
+    reloaded.bb.storage.database().pragma("synchronous = OFF");
+    const nextService = reloaded.harness.behavior.runService("hub");
+    let nextStopped: Promise<void> | null = null;
+    const stopNext = () =>
+      (nextStopped ??= (async () => {
+        nextService.controller.abort();
+        await nextService.done;
+        await reloaded.harness.lifecycle.dispose();
+      })());
+    cleanups.push(stopNext);
+    await vi.waitFor(
+      async () => {
+        expect(
+          statusSchema.parse(
+            await reloaded.harness.behavior.callRpc("status.get", null),
+          ).accepting,
+        ).toBe(true);
+      },
+      { timeout: 20_000 },
+    );
+    return {
+      host: reloaded,
+      requestedHomes,
+      dataDir,
+      hostDataDir,
+      secretDir: path.join(reloaded.bb.storage.experimental_directory(), "accounts"),
+      stop: stopNext,
+    };
+  };
+  return { host, requestedHomes, dataDir, hostDataDir, secretDir, stop, restart };
 }
 
 function creds(access: string): ImportedGeminiCredentials {
@@ -1451,15 +1493,7 @@ describe("Gemini account pool", () => {
       "/homes/n": creds("tok-noemail"),
       "/homes/a": creds("tok-a"),
     });
-    const secretFiles = async () =>
-      (
-        await fs.readdir(path.join(fixture.dataDir, "plugins"), {
-          recursive: true,
-          withFileTypes: true,
-        })
-      )
-        .filter((entry) => entry.isFile() && entry.parentPath.includes(`${path.sep}secrets`))
-        .map((entry) => path.join(entry.parentPath, entry.name));
+    const secretFiles = () => accountSecretFiles(fixture.secretDir);
     for (let attempt = 0; attempt < 2; attempt += 1)
       await expect(addGemini(fixture.host, "/homes/n", attempt)).rejects.toThrow(
         /could not read this Google account's email/u,
@@ -1861,7 +1895,7 @@ describe("Gemini account pool", () => {
     expect(await fs.readdir(control)).toEqual(["config.json"]);
     const loginRoot = path.join(fixture.dataDir, "plugins", "account-pool", "gemini-login");
     expect(await fs.readdir(loginRoot).catch(() => [])).toEqual([]);
-    expect(await accountSecretFiles(fixture.dataDir)).toEqual([]);
+    expect(await accountSecretFiles(fixture.secretDir)).toEqual([]);
     const listed = JSON.parse(
       (await cli.runCli(["account", "list", "--json"])).stdout,
     ) as { accounts: Array<{ provider: string }> };
@@ -1909,7 +1943,7 @@ describe("Gemini account pool", () => {
         (await cli.runCli(["account", "list", "--json"])).stdout,
       ) as { accounts: Array<{ provider: string }> };
       expect(listed.accounts.filter((account) => account.provider === "gemini")).toEqual([]);
-      expect(await accountSecretFiles(fixture.dataDir)).toEqual([]);
+      expect(await accountSecretFiles(fixture.secretDir)).toEqual([]);
       const loginRoot = path.join(fixture.dataDir, "plugins", "account-pool", "gemini-login");
       expect(await fs.readdir(loginRoot).catch(() => [])).toEqual([]);
       const browser = JSON.parse(
@@ -1963,7 +1997,7 @@ describe("Gemini account pool", () => {
       (await cli.runCli(["account", "list", "--json"])).stdout,
     ) as { accounts: Array<{ provider: string }> };
     expect(listed.accounts.filter((account) => account.provider === "gemini")).toEqual([]);
-    expect(await accountSecretFiles(fixture.dataDir)).toEqual([]);
+    expect(await accountSecretFiles(fixture.secretDir)).toEqual([]);
     const loginRoot = path.join(fixture.dataDir, "plugins", "account-pool", "gemini-login");
     expect(await fs.readdir(loginRoot).catch(() => [])).toEqual([]);
     await expect(fs.access(path.join(control, "browser.json"))).rejects.toThrow();
@@ -3345,18 +3379,8 @@ describe("Gemini bare family ids through the pool", () => {
       saved = await first.host.bb.storage.kv.get("gemini-served-models:v1");
       expect(saved).toEqual({ [added.id]: { served: expect.arrayContaining(["gemini-4-neon", "gemini-4-neon-medium"]), aliases: expect.any(Array) } });
     });
-    const kept: Record<string, unknown> = { "gemini-served-models:v1": saved };
-    for (const key of ["accounts:v1", "accounts:gemini:v1"]) {
-      const value = await first.host.bb.storage.kv.get(key);
-      if (value !== undefined && value !== null) kept[key] = value;
-    }
-    await first.stop();
     failList = true;
-    const restarted = await createGeminiFixture(
-      google,
-      { "/homes/a": creds("tok-a") },
-      { dataDir: first.dataDir, kv: kept },
-    );
+    const restarted = await first.restart({ "gemini-served-models:v1": saved });
     const env = await geminiEnv(restarted.host);
     const before = google.calls.filter((call) => call.method === "fetchAvailableModels").length;
     const response = await runtimeCall(restarted.host, env.token, {
@@ -3397,19 +3421,9 @@ describe("Gemini bare family ids through the pool", () => {
     upstreams.push(google.close);
     const first = await createGeminiFixture(google, { "/homes/a": creds("tok-a") });
     const added = await addGemini(first.host, "/homes/a", 0);
-    const kept: Record<string, unknown> = {
+    const fixture = await first.restart({
       "gemini-served-models:v1": { [added.id]: saved },
-    };
-    for (const key of ["accounts:v1", "accounts:gemini:v1"]) {
-      const value = await first.host.bb.storage.kv.get(key);
-      if (value !== undefined && value !== null) kept[key] = value;
-    }
-    await first.stop();
-    const fixture = await createGeminiFixture(
-      google,
-      { "/homes/a": creds("tok-a") },
-      { dataDir: first.dataDir, kv: kept },
-    );
+    });
     const env = await geminiEnv(fixture.host);
     const response = await runtimeCall(fixture.host, env.token, {
       path: "/gemini/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
@@ -3533,17 +3547,7 @@ describe("Gemini bare family ids through the pool", () => {
         [added.id]: { served: [], aliases: [] },
       });
     });
-    const kept: Record<string, unknown> = { "gemini-served-models:v1": saved };
-    for (const key of ["accounts:v1", "accounts:gemini:v1"]) {
-      const value = await first.host.bb.storage.kv.get(key);
-      if (value !== undefined && value !== null) kept[key] = value;
-    }
-    await first.stop();
-    const restarted = await createGeminiFixture(
-      google,
-      { "/homes/a": creds("tok-a") },
-      { dataDir: first.dataDir, kv: kept },
-    );
+    const restarted = await first.restart({ "gemini-served-models:v1": saved });
     expect(await restarted.host.bb.storage.kv.get("gemini-served-models:v1")).toEqual({
       [added.id]: { served: [], aliases: [] },
     });
@@ -4029,12 +4033,12 @@ describe("Antigravity sign-in from the app", () => {
         }>
       ).filter((account) => account.provider === "gemini");
     const stored = async () => {
-      const files = await accountSecretFiles(fixture.dataDir);
+      const files = await accountSecretFiles(fixture.secretDir);
       return Object.fromEntries(
         await Promise.all(
           files.map(async (file) => [
             file,
-            await fs.readFile(path.join(fixture.dataDir, file), "utf8"),
+            await fs.readFile(path.join(fixture.secretDir, file), "utf8"),
           ]),
         ),
       ) as Record<string, string>;

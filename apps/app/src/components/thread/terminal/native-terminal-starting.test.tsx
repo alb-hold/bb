@@ -119,7 +119,7 @@ describe("V3 UI: new native thread shows starting state before its terminal exis
     const { rerender } = render(
       <NativeThreadTerminalMain
         projectId="proj_starting"
-        runtime={{ displayStatus: "starting" }}
+        runtime={{ displayStatus: "starting", failure: null }}
         threadId="thr_starting"
         threadIsProvisioning
         view={baseView}
@@ -134,7 +134,7 @@ describe("V3 UI: new native thread shows starting state before its terminal exis
     rerender(
       <NativeThreadTerminalMain
         projectId="proj_starting"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_starting"
         threadIsProvisioning={false}
         view={baseView}
@@ -175,7 +175,7 @@ describe("V3 UI: new native thread shows starting state before its terminal exis
     rerender(
       <NativeThreadTerminalMain
         projectId="proj_starting"
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
         threadId="thr_starting"
         threadIsProvisioning={false}
         view={{ ...baseView, terminal: liveTerminal, hasOutput: false }}

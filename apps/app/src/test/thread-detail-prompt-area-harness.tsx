@@ -51,7 +51,8 @@ export const promptAreaMocks = {
     getCurrent: vi.fn(),
     mentions: [] as PromptTextMention[],
     updateAttachments: vi.fn(),
-    restoreIfEmpty: vi.fn(),
+    restoreUnsent: vi.fn(),
+    seedIfEmpty: vi.fn(),
     setDraft: vi.fn(),
     setTextAndMentions: vi.fn(),
     storageKey: "bb.promptbox.contents-proj_1-thr_1-3",
@@ -70,6 +71,7 @@ export const promptAreaMocks = {
   setServiceTier: vi.fn(),
   supportsServiceTier: false,
   toastError: vi.fn(),
+  toastWarning: vi.fn(),
   restoreThreadEnvironmentMutate: vi.fn(),
   unarchiveThreadMutate: vi.fn(),
   updateThreadMutate: vi.fn(),
@@ -659,7 +661,10 @@ vi.mock(
 );
 
 vi.mock("@/components/ui/app-toast", () => ({
-  appToast: { error: promptAreaMocks.toastError },
+  appToast: {
+    error: promptAreaMocks.toastError,
+    warning: promptAreaMocks.toastWarning,
+  },
 }));
 
 vi.mock("@/hooks/usePromptMentions", async () =>
@@ -761,6 +766,10 @@ vi.mock("@/hooks/mutations/thread-runtime-mutations", () => ({
     isPending: false,
     mutateAsync: promptAreaMocks.createThreadMutateAsync,
   }),
+  useStopThreadBackgroundTask: () => ({
+    isPending: false,
+    mutate: vi.fn(),
+  }),
   useDeleteThreadQueuedMessage: () => ({
     isPending: false,
     mutateAsync: promptAreaMocks.deleteQueuedMessageMutateAsync,
@@ -833,11 +842,14 @@ vi.mock("@/hooks/queries/thread-queries", () => ({
   ) => interactions ?? [],
 }));
 
-vi.mock("@/hooks/queries/thread-panel-queries", () => ({
+vi.mock("@/hooks/queries/thread-detail-queries", () => ({
   useThreadPromptHistory: (threadId: string, options: unknown) => {
     promptAreaMocks.useThreadPromptHistory(threadId, options);
     return { data: [] };
   },
+}));
+
+vi.mock("@/hooks/queries/thread-panel-queries", () => ({
   useThreadQueuedMessages: (threadId: string, options: unknown) => {
     promptAreaMocks.useThreadQueuedMessages(threadId, options);
     return { data: promptAreaMocks.queuedMessages };

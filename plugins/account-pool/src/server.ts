@@ -37,6 +37,7 @@ import { ActorRouteIssuer } from "./actor-routes.js";
 import {
   AVAILABILITY_PATH,
   AVAILABILITY_PROVIDERS_HEADER,
+  HUB_TOKEN_HEADER,
   PARENT_TOKEN_ENV,
   PARENT_URL_ENV,
   ParentAvailability,
@@ -51,6 +52,11 @@ import type {
 import type { GeminiOAuthClient } from "./gemini-adapter.js";
 import type { ImportedGeminiCredentials } from "./gemini-credentials.js";
 import { createHub, waitForDelay } from "./hub.js";
+import {
+  createPluginRouteHandler,
+  pluginRouteContract,
+  pluginRouteMethod,
+} from "./plugin-route.js";
 import {
   GEMINI_MODEL_ID,
   STATIC_GEMINI_MODEL_IDS,
@@ -85,6 +91,7 @@ import {
 import {
   AccountStore,
   HubTokenStore,
+  moveAccountSecretFiles,
   PoolAffinityStore,
   QUOTA_MIGRATIONS,
   QuotaStore,
@@ -140,6 +147,11 @@ const THREAD_SWEEP_LOOKUP_TIMEOUT_MS = 5_000;
 const THREAD_SWEEP_RETRY_MS = 60_000;
 const HUB_BASE_PATH = "/api/v1/plugins/account-pool/http";
 const CLAUDE_MODELS_ROUTE = "/claude/v1/models";
+const PLUGIN_ROUTE_PATH: Record<PoolProvider, string> = {
+  claude: "",
+  codex: "/v1",
+  gemini: "/gemini",
+};
 const HOST_PROXY_CALL_TIMEOUT_MS = 8_000;
 const HOST_PROXY_SYNC_DEBOUNCE_MS = 100;
 const HOST_PROXY_RETRY_MS = 2_000;
@@ -177,6 +189,7 @@ const PROVIDER_ROUTING_ENV: Record<PoolProvider, readonly string[]> = {
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_CUSTOM_HEADERS",
     "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
     "BB_CLAUDE_MODELS_URL",
     "HTTPS_PROXY",
@@ -197,6 +210,7 @@ interface PoolEnvEntry {
   name: string;
   value: string | { serverPath: string };
   reason: string;
+  recordValue?: boolean;
 }
 
 export function helloResponse(): Response {
@@ -241,11 +255,18 @@ export function createAccountPoolPlugin(
       },
     };
     const secretDir = path.join(
-      bb.server.experimental_dataDir,
-      "plugins",
-      bb.pluginId,
-      "secrets",
+      bb.storage.experimental_directory(),
       "accounts",
+    );
+    await moveAccountSecretFiles(
+      path.join(
+        bb.server.experimental_dataDir,
+        "plugins",
+        bb.pluginId,
+        "secrets",
+        "accounts",
+      ),
+      secretDir,
     );
     const accounts = new AccountStore(bb.storage.kv, secretDir, (id) => {
       bb.log.warn(
@@ -265,6 +286,10 @@ export function createAccountPoolPlugin(
     await hubTokens.initialize();
     const enrolledHosts = await bb.sdk.hosts.list();
     await hubTokens.prune(enrolledHosts.map((host) => host.id));
+    const installedPlugins = await bb.sdk.plugins.list();
+    await hubTokens.prunePlugins(
+      installedPlugins.plugins.map((plugin) => plugin.id),
+    );
     const lookupThread: ThreadLookup = async (threadId, signal) => {
       try {
         const thread = await bb.sdk.threads.get({ threadId, signal });
@@ -851,8 +876,11 @@ export function createAccountPoolPlugin(
           "Account Pooler retry availability for routed failed turns.",
       },
     );
-    registerUsageSource(bb, hub, (provider) =>
-      operations.isRoutingEnabled(provider),
+    registerUsageSource(
+      bb,
+      hub,
+      (provider) => operations.isRoutingEnabled(provider),
+      now,
     );
     bb.rpc.register(
       accountPoolRpcContract,
@@ -875,6 +903,22 @@ export function createAccountPoolPlugin(
       }
       return operations.hasUsableEnabledAccount(provider);
     };
+    bb.rpc.register(
+      pluginRouteContract,
+      {
+        [pluginRouteMethod]: createPluginRouteHandler({
+          canServe,
+          baseUrl: (provider) =>
+            `${bb.server.loopbackBaseUrl}${HUB_BASE_PATH}${PLUGIN_ROUTE_PATH[provider]}`,
+          tokenFor: (principal) => hubTokens.forHost(principal),
+        }),
+      },
+      {
+        experimental_discoverable: true,
+        experimental_description:
+          "Account Pooler routes for plugins that call a provider's model API from inside the bb server.",
+      },
+    );
     const subscriptionCacheEntries = async (): Promise<PoolEnvEntry[]> =>
       proxyingParent() === null &&
       (await operations.routesOnlyApiKeys("claude"))
@@ -885,6 +929,7 @@ export function createAccountPoolPlugin(
               value: "1",
               reason:
                 "Claude Code uses a 5-minute prompt cache behind a custom base URL; subscription accounts get the 1-hour cache Claude Code uses for a direct subscription login",
+              recordValue: true,
             },
           ];
     const claudePolicyEntries = async (): Promise<PoolEnvEntry[]> => [
@@ -893,12 +938,14 @@ export function createAccountPoolPlugin(
         value: "true",
         reason:
           "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
+        recordValue: true,
       },
       {
         name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
         value: "1",
         reason:
           "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
+        recordValue: true,
       },
     ];
     const actorRoutes = new ActorRouteIssuer({
@@ -979,6 +1026,7 @@ export function createAccountPoolPlugin(
         name: PARENT_URL_ENV,
         value: { serverPath: HUB_BASE_PATH },
         reason: "Account Pooler hub for nested bb servers on this machine",
+        recordValue: true,
       },
       {
         name: PARENT_TOKEN_ENV,
@@ -993,6 +1041,7 @@ export function createAccountPoolPlugin(
         value: "",
         reason:
           "Account Pooler is isolated from the parent bb server's pool on this instance",
+        recordValue: true,
       }));
     const revokeIfArchived = async (threadId: string): Promise<boolean> =>
       !(await threadTokens.settleThread(threadId));
@@ -1204,6 +1253,7 @@ export function createAccountPoolPlugin(
             name: "ANTHROPIC_BASE_URL",
             value: { serverPath: HUB_BASE_PATH },
             reason: "Routed through the Account Pooler hub",
+            recordValue: true,
           },
           proxy === null
             ? {
@@ -1217,10 +1267,17 @@ export function createAccountPoolPlugin(
                 reason: `Account Pooler token scoped to this ${scope ?? "thread"}; it puts Claude Code in claude.ai account mode so Artifacts work, and the hub swaps it for the selected account's credential`,
               },
           {
+            name: "ANTHROPIC_CUSTOM_HEADERS",
+            value: `${HUB_TOKEN_HEADER}: ${token}`,
+            reason:
+              "A remote machine's bb proxy replaces Authorization with its host key, so the hub reads this thread's token from its own header",
+          },
+          {
             name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
             value: "1",
             reason:
               "Claude Code otherwise refreshes this machine's own Claude login while routed, which can spend its single-use refresh token and sign it out",
+            recordValue: true,
           },
           ...(await claudePolicyEntries()),
           {
@@ -1228,6 +1285,7 @@ export function createAccountPoolPlugin(
             value: { serverPath: `${HUB_BASE_PATH}${CLAUDE_MODELS_ROUTE}` },
             reason:
               "Claude Code lists only its cached models behind a custom base URL; bb lists the pooled accounts' models from the hub",
+            recordValue: true,
           },
           ...(await subscriptionCacheEntries()),
           ...(proxy === null
@@ -1237,6 +1295,7 @@ export function createAccountPoolPlugin(
                   value: "",
                   reason:
                     "This bb server does not provide the Account Pooler Artifact proxy, so the parent thread's proxy settings are cleared",
+                  recordValue: true,
                 }))
               : []
             : [
@@ -1251,24 +1310,28 @@ export function createAccountPoolPlugin(
                   value: proxy.noProxy,
                   reason:
                     "Keeps the hub and loopback traffic, plus any NO_PROXY already set on the host, off the Account Pooler proxy",
+                  recordValue: true,
                 },
                 {
                   name: "NODE_EXTRA_CA_CERTS",
                   value: proxy.caPath,
                   reason:
                     "Trusts the Account Pooler proxy's certificate authority, which is limited to api.anthropic.com",
+                  recordValue: true,
                 },
                 {
                   name: "CLAUDE_CODE_ARTIFACT",
                   value: "1",
                   reason:
                     "Claude Code leaves Artifacts off in SDK sessions unless this is set",
+                  recordValue: true,
                 },
                 ...OUTRANKING_CLAUDE_CREDENTIALS.map((name) => ({
                   name,
                   value: "",
                   reason:
                     "Claude Code prefers this credential over the Account Pooler token, so a host value is cleared",
+                  recordValue: true,
                 })),
               ]),
         ];
@@ -1279,12 +1342,14 @@ export function createAccountPoolPlugin(
             value: entries.map((entry) => entry.name).join(","),
             reason:
               "Names the variables Claude Code must also take from its highest-precedence settings layer, because a host settings.json env block would otherwise replace the Account Pooler routing",
+            recordValue: true,
           },
           {
             name: CLAUDE_SETTINGS_ENV_PIN_PROVIDER,
             value: CLAUDE_PROVIDER_ID,
             reason:
               "Names the provider whose launches must apply that pin, so a native launch of another provider that inherits the marker ignores it",
+            recordValue: true,
           },
         ];
       }),
@@ -1299,6 +1364,7 @@ export function createAccountPoolPlugin(
           name: "CODEX_OPENAI_BASE_URL",
           value: { serverPath: `${HUB_BASE_PATH}/v1` },
           reason: "Routed through the Account Pooler hub",
+          recordValue: true,
         },
         {
           name: "CODEX_POOL_AUTH_TOKEN",

@@ -33,7 +33,6 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import AlertCircleIcon from "@hugeicons/core-free-icons/AlertCircleIcon";
-import Archive03Icon from "@hugeicons/core-free-icons/Archive03Icon";
 import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import ArrowLeft01Icon from "@hugeicons/core-free-icons/ArrowLeft01Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
@@ -80,7 +79,9 @@ import UnavailableIcon from "@hugeicons/core-free-icons/UnavailableIcon";
 import WorkflowCircle03Icon from "@hugeicons/core-free-icons/WorkflowCircle03Icon";
 import ZapIcon from "@hugeicons/core-free-icons/ZapIcon";
 import { useSyncExternalStore } from "react";
+import { parseMachineIconName } from "@bb/domain/machine-icon";
 import { cn } from "../../lib/utils";
+import { MachineKindIcon } from "./machine-icon";
 import {
   EXTENDED_ICON_NAMES,
   getAppIcon,
@@ -91,6 +92,7 @@ import {
   getExtendedIcons,
   subscribeExtendedIcons,
 } from "./icon-registry";
+import { ArchiveIcon } from "./archive-icon";
 
 const SectionAddStrokeRoundedIcon: IconSvgElement = [
   [
@@ -207,7 +209,7 @@ const CORE_ICON_MAP = {
   ArrowDown: ArrowDown02Icon,
   AlertCircle: AlertCircleIcon,
   AlertTriangle: Alert02Icon,
-  Archive: Archive03Icon,
+  Archive: ArchiveIcon,
   Bot: BotIcon,
   Bug: Bug01Icon,
   Check: Tick02Icon,
@@ -324,7 +326,24 @@ class IconErrorBoundary extends Component<
   }
 }
 
-export function Icon({ name, fallback = "Zap", ...props }: IconProps) {
+export function Icon(props: IconProps) {
+  const machine = parseMachineIconName(props.name);
+  if (machine !== null) {
+    return (
+      <MachineKindIcon
+        kind={machine.kind}
+        mark={machine.mark}
+        className={props.className}
+        style={props.style}
+        aria-hidden={props["aria-hidden"]}
+        aria-label={props["aria-label"]}
+      />
+    );
+  }
+  return <NamedIcon {...props} />;
+}
+
+function NamedIcon({ name, fallback = "Zap", ...props }: IconProps) {
   const ancestors = useContext(IconAncestors);
   const custom = useSyncExternalStore(
     subscribeAppIcons,

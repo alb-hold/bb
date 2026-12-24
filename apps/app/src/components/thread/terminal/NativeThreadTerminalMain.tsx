@@ -47,6 +47,8 @@ interface NativeThreadTerminalMainProps {
   view: NativeTerminalThread;
 }
 
+const noopOpenLink: MarkdownPreviewLinkHandler = () => false;
+
 function SessionIdentity({ id }: { id: string }) {
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1 text-muted-foreground">
@@ -270,9 +272,10 @@ export function NativeThreadTerminalMain({
           autoFocus={paneIsFocused && !isTouchDevice && !isComposerEngaged}
           isPanelOpen
           isPanelPersistedOpen
-          onOpenLink={onOpenLink}
+          onOpenLink={onOpenLink ?? noopOpenLink}
           onCloseStart={() => {}}
           onRetryStart={() => {}}
+          onSelectionAddToChat={null}
           target={{ kind: "thread", threadId }}
           terminalId={state.terminalId}
         />
@@ -394,9 +397,10 @@ export function NativeThreadTerminalMain({
             autoFocus={false}
             isPanelOpen
             isPanelPersistedOpen
-            onOpenLink={onOpenLink}
+            onOpenLink={onOpenLink ?? noopOpenLink}
             onCloseStart={() => {}}
             onRetryStart={() => openNative.mutate({ threadId })}
+            onSelectionAddToChat={null}
             target={{ kind: "thread", threadId }}
             terminalId={session.id}
           />

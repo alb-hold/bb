@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { threadCreateOriginSchema } from "./thread-create-origin.js";
-import { environmentWorkspaceDisplayKindSchema } from "./environment.js";
+import {
+  environmentHostLifecycleSchema,
+  environmentStatusSchema,
+  environmentWorkspaceDisplayKindSchema,
+} from "./environment.js";
 import {
   queuedMessageFailureReasonSchema,
   queuedMessagePayloadSchema,
@@ -30,6 +34,11 @@ export { threadActivityStateSchema } from "./thread-runtime-state.js";
 export { threadStatusSchema, threadStatusValues } from "./thread-status.js";
 export type { ThreadStatus } from "./thread-status.js";
 export { threadOriginKindSchema } from "./thread-origin-kind.js";
+export {
+  threadFailureKindSchema,
+  threadFailureKindValues,
+} from "./thread-failure-kind.js";
+export type { ThreadFailureKind } from "./thread-failure-kind.js";
 export type { ThreadOriginKind } from "./thread-origin-kind.js";
 
 /**
@@ -128,7 +137,7 @@ export const threadQueuedMessageSchema = z.object({
    * both hand out rows with no surrounding thread to read it from.
    */
   threadId: z.string(),
-  content: z.array(promptInputSchema).min(1),
+  content: z.array(promptInputSchema),
   model: z.string().min(1),
   reasoningLevel: reasoningLevelSchema,
   permissionMode: permissionModeSchema,
@@ -243,7 +252,21 @@ export const threadListIndicatorSchema = z.enum([
 ]);
 export type ThreadListIndicator = z.infer<typeof threadListIndicatorSchema>;
 
+/**
+ * The environments a thread works in apart from the one it runs in
+ * (`environmentId`): the ids of the environments the thread links, because it
+ * made them or because they were attached to it, that are not destroyed. Many
+ * threads can link one environment. Ready environments come before those
+ * still being prepared, the newest first within each. Empty when the thread
+ * links none.
+ *
+ * A thread that runs in no environment, as a server-hosted agent does, does
+ * its work in these.
+ */
+export const threadWorkEnvironmentIdsSchema = z.array(z.string());
+
 export const threadListEntrySchema = threadWithRuntimeSchema.extend({
+  statusChangedAt: z.number(),
   nativeTerminal: z.boolean().optional(),
   activity: threadActivityStateSchema,
   queuedWork: threadQueuedWorkSchema,
@@ -255,10 +278,13 @@ export const threadListEntrySchema = threadWithRuntimeSchema.extend({
   environmentName: z.string().nullable(),
   environmentBranchName: z.string().nullable(),
   environmentPath: z.string().nullable(),
+  environmentStatus: environmentStatusSchema.nullable(),
+  environmentHostLifecycle: environmentHostLifecycleSchema.nullable(),
   environmentProviderId: z.string().nullable(),
   environmentIsWorktree: z.boolean().nullable(),
   environmentWorkspaceDisplayKind: environmentWorkspaceDisplayKindSchema,
   rowState: threadRowStateSchema,
+  workEnvironmentIds: threadWorkEnvironmentIdsSchema,
 });
 export type ThreadListEntry = z.infer<typeof threadListEntrySchema>;
 

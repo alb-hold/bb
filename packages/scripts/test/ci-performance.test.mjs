@@ -11,11 +11,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
-import { affectedPluginForks } from "../../../scripts/lib/ci-plugin-forks.mjs";
+import {
+  affectedPluginForks,
+  selectForkablePluginDirs,
+} from "../../../scripts/lib/ci-plugin-forks.mjs";
 import {
   cacheCleanupPlan,
   listActionsCaches,
 } from "../../../scripts/lib/actions-cache.mjs";
+
+const packageManager = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("../../../package.json", import.meta.url)),
+    "utf8",
+  ),
+).packageManager;
 
 it("rejects a missing lockfile snapshot before starting CI jobs", ({
   skip,
@@ -60,12 +70,6 @@ it("isolates failed cache restores while preserving healthy caches through a rea
   );
   const root = mkdtempSync(join(tmpdir(), "bb-ci-cache-fallback-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const packageManager = JSON.parse(
-    readFileSync(
-      fileURLToPath(new URL("../../../package.json", import.meta.url)),
-      "utf8",
-    ),
-  ).packageManager;
   writeFileSync(
     join(root, "package.json"),
     JSON.stringify({
@@ -76,7 +80,7 @@ it("isolates failed cache restores while preserving healthy caches through a rea
   );
   const env = {
     ...process.env,
-    npm_config_store_dir: join(root, "store"),
+    pnpm_config_store_dir: join(root, "store"),
     GITHUB_STEP_SUMMARY: join(root, "summary.md"),
     GITHUB_ENV: join(root, "github-env"),
     RUNNER_TEMP: root,
@@ -134,14 +138,14 @@ it("isolates failed cache restores while preserving healthy caches through a rea
         return [line.slice(0, separator), line.slice(separator + 1)];
       }),
   );
-  expect(fallback.npm_config_store_dir).not.toBe(env.npm_config_store_dir);
+  expect(fallback.pnpm_config_store_dir).not.toBe(env.pnpm_config_store_dir);
   expect(fallback.TURBO_CACHE_DIR).toBeUndefined();
-  expect(existsSync(fallback.npm_config_store_dir)).toBe(true);
+  expect(existsSync(fallback.pnpm_config_store_dir)).toBe(true);
   const nextStore = execFileSync("pnpm", ["store", "path", "--silent"], {
     ...options,
     env: { ...env, ...fallback },
   }).trim();
-  expect(nextStore.startsWith(fallback.npm_config_store_dir)).toBe(true);
+  expect(nextStore.startsWith(fallback.pnpm_config_store_dir)).toBe(true);
   execFileSync("bash", [script], {
     ...options,
     env: {
@@ -197,32 +201,91 @@ it("checks both sides of plugin renames and falls back to full coverage for shar
 }, 30_000);
 
 it("partitions fork checks without losing plugins and rejects invalid shards", () => {
-  const script = fileURLToPath(
-    new URL("../../../scripts/check-plugin-forks.mjs", import.meta.url),
-  );
-  const list = (...args) =>
-    JSON.parse(
-      execFileSync(process.execPath, [script, "--list", ...args], {
-        encoding: "utf8",
-      }),
-    );
-  const plugins = list();
-  for (const count of [1, 2, 3, plugins.length + 1]) {
-    const shards = Array.from({ length: count }, (_, index) =>
-      list(`--shard=${index + 1}/${count}`),
-    );
+  const forkable = JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL("../../../scripts/forkable-plugins.json", import.meta.url),
+      ),
+      "utf8",
+    ),
+  ).plugins;
+  expect(forkable).toHaveLength(42);
+  const countPartitions = [1, 2, 3, forkable.length + 1];
+  for (const count of countPartitions) {
+    const shards = Array.from({ length: count }, (_, index) => {
+      const shardArg = `--shard=${index + 1}/${count}`;
+      const expected = forkable.filter(
+        (_, position) => position % count === index,
+      );
+      const actual = selectForkablePluginDirs(forkable, forkable, shardArg);
+      expect(actual).toEqual(expected);
+      return actual;
+    });
     const combined = shards.flat();
-    expect(combined.toSorted()).toEqual(plugins.toSorted());
+    expect(combined.toSorted()).toEqual(forkable.toSorted());
     expect(new Set(combined).size).toBe(combined.length);
     expect(
       Math.max(...shards.map((shard) => shard.length)) -
         Math.min(...shards.map((shard) => shard.length)),
     ).toBeLessThanOrEqual(1);
   }
-  const selected = plugins.slice(0, 2);
-  expect(list(...selected, "--shard=1/3")).toEqual([selected[0]]);
-  expect(list(...selected, "--shard=2/3")).toEqual([selected[1]]);
-  expect(list(...selected, "--shard=3/3")).toEqual([]);
+  const selected = forkable.slice(0, 2);
+  expect(selectForkablePluginDirs(selected, forkable, undefined)).toEqual(
+    selected,
+  );
+  expect(selectForkablePluginDirs(selected, forkable, "--shard=1/3")).toEqual([
+    selected[0],
+  ]);
+  expect(selectForkablePluginDirs(selected, forkable, "--shard=2/3")).toEqual([
+    selected[1],
+  ]);
+  expect(selectForkablePluginDirs(selected, forkable, "--shard=3/3")).toEqual(
+    [],
+  );
+  const invalidShards = [
+    "0/3",
+    "4/3",
+    "1/0",
+    "1.5/3",
+    "1/3junk",
+    "1/9007199254740992",
+  ];
+  for (const shard of invalidShards) {
+    expect(() =>
+      selectForkablePluginDirs(forkable, forkable, `--shard=${shard}`),
+    ).toThrow("--shard requires an index/count");
+  }
+  expect(() =>
+    selectForkablePluginDirs(["plugins/not-forkable"], forkable, "--shard=2/3"),
+  ).toThrow(
+    "plugins/not-forkable is not listed in scripts/forkable-plugins.json",
+  );
+});
+
+it("uses module selection and validates filtered CLI shards", () => {
+  const script = fileURLToPath(
+    new URL("../../../scripts/check-plugin-forks.mjs", import.meta.url),
+  );
+  const forkable = JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL("../../../scripts/forkable-plugins.json", import.meta.url),
+      ),
+      "utf8",
+    ),
+  ).plugins;
+  const selected = forkable.slice(0, 2);
+  const list = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, [script, "--list", ...args], {
+        encoding: "utf8",
+      }),
+    );
+  const cliSelection = list(...selected, "--shard=2/3");
+  expect(cliSelection).toEqual(
+    selectForkablePluginDirs(selected, forkable, "--shard=2/3"),
+  );
+  expect(list()).toEqual(forkable);
   for (const shard of [
     "0/3",
     "4/3",

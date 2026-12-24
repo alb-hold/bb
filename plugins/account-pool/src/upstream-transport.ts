@@ -106,21 +106,56 @@ const TRANSPORT_CODES = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",
   "ETIMEDOUT",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
 ]);
 
-export function transportErrorCode(error: unknown): string {
-  let cause = error;
-  for (let depth = 0; depth < 6 && cause instanceof Error; depth++) {
-    if (
-      "code" in cause &&
-      typeof cause.code === "string" &&
-      TRANSPORT_CODES.has(cause.code)
-    ) {
-      return withMemberCodes(cause, cause.code);
-    }
-    cause = cause.cause;
+const HOST_UNREACHABLE_CODES = new Set([
+  "ETIMEDOUT",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+]);
+
+const MAX_AGGREGATE_ERRORS_INSPECTED = 8;
+
+function findTransportError(
+  error: unknown,
+  depth: number,
+): { error: Error; code: string } | null {
+  if (depth >= 6 || !(error instanceof Error)) return null;
+  if (
+    "code" in error &&
+    typeof error.code === "string" &&
+    TRANSPORT_CODES.has(error.code)
+  ) {
+    return { error, code: error.code };
   }
-  return "unclassified transport error";
+  const fromCause = findTransportError(error.cause, depth + 1);
+  if (fromCause !== null) return fromCause;
+  if (error instanceof AggregateError) {
+    const limit = Math.min(error.errors.length, MAX_AGGREGATE_ERRORS_INSPECTED);
+    for (let index = 0; index < limit; index++) {
+      const fromInner = findTransportError(error.errors[index], depth + 1);
+      if (fromInner !== null) return fromInner;
+    }
+  }
+  return null;
+}
+
+export function transportErrorCode(error: unknown): string {
+  const found = findTransportError(error, 0);
+  return found === null
+    ? "unclassified transport error"
+    : withMemberCodes(found.error, found.code);
+}
+
+export function isHostUnreachableTransportError(error: unknown): boolean {
+  const found = findTransportError(error, 0);
+  return found !== null && HOST_UNREACHABLE_CODES.has(found.code);
 }
 
 function withMemberCodes(error: Error, code: string): string {

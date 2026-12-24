@@ -1,4 +1,5 @@
 import type { ThreadListEntry } from "@bb/domain";
+import { isSidebarProjectThread } from "./sidebar-project-thread.js";
 
 import { getCollapsedChildActivity, type CollapsedChildActivity } from "../thread/thread-activity.js";
 
@@ -20,11 +21,6 @@ export type ThreadComparator = (
   left: ThreadListEntry,
   right: ThreadListEntry,
 ) => number;
-
-type SidebarProjectThreadShape = Pick<
-  ThreadListEntry,
-  "originKind" | "visibility"
->;
 
 interface BuildThreadNodeArgs {
   ancestorThreadIds: ReadonlySet<string>;
@@ -189,10 +185,4 @@ export function buildChronologicalThreadList(
   }
 
   return buildSortedItems(rootNodes, compareThreads);
-}
-
-export function isSidebarProjectThread(
-  thread: SidebarProjectThreadShape,
-): boolean {
-  return thread.visibility !== "hidden";
 }

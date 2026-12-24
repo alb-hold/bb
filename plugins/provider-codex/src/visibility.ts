@@ -20,10 +20,6 @@ interface CodexNotificationRawEvent {
   params: JsonRpcMessage["params"];
 }
 
-interface CodexMcpStartupStatusRawEvent {
-  kind: "mcp-startup-status";
-}
-
 interface CodexRemoteControlStatusRawEvent {
   kind: "remote-control-status";
 }
@@ -39,7 +35,6 @@ interface CodexUnknownRawEvent {
 
 type CodexRawEvent =
   | CodexNotificationRawEvent
-  | CodexMcpStartupStatusRawEvent
   | CodexRemoteControlStatusRawEvent
   | CodexThreadSettingsUpdatedRawEvent
   | CodexUnknownRawEvent;
@@ -166,7 +161,7 @@ const CODEX_NOTIFICATION_COVERAGE = {
   "item/reasoning/textDelta": "normalized",
   "item/started": "normalized",
   "mcpServer/oauthLogin/completed": "unknown",
-  "mcpServer/startupStatus/updated": "noise",
+  "mcpServer/startupStatus/updated": "normalized",
   "model/verification": "unknown",
   "model/rerouted": "unknown",
   "model/safetyBuffering/updated": "unknown",
@@ -233,12 +228,6 @@ function isCodexServerNotificationMethod(
 }
 
 function parseCodexRawEvent(event: JsonRpcMessage): CodexRawEvent {
-  if (event.method === "mcpServer/startupStatus/updated") {
-    return {
-      kind: "mcp-startup-status",
-    };
-  }
-
   if (event.method === "remoteControl/status/changed") {
     return {
       kind: "remote-control-status",
@@ -269,9 +258,6 @@ function describeParsedCodexRawEvent(
   event: CodexRawEvent,
 ): ProviderRawEventDescription {
   switch (event.kind) {
-    case "mcp-startup-status":
-      return { kind: "mcpServer/startupStatus/updated", coverage: "noise" };
-
     case "remote-control-status":
       return { kind: "remoteControl/status/changed", coverage: "noise" };
 

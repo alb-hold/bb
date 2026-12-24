@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -31,7 +37,7 @@ function writeLane(
 }
 
 it.each(["valid", "rejected"])(
-  "waits for the planned tail and reports %s events",
+  "waits for the planned tail and reports %s events (test-change-reason: keep the late planned tail and unplanned extra in one controlled child delivery so the 60ms settle window is not racing a second child timer under host load)",
   async (mode) => {
     const dir = mkdtempSync(join(tmpdir(), "bb-parity-tail-test-"));
     const bridgePath = join(dir, "delayed-tail-bridge.mjs");
@@ -117,9 +123,8 @@ it.each(["valid", "rejected"])(
           "      process.stdout.write(delta(prefix) + '\\n');",
           "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');",
           "      tailTimer = setTimeout(() => {",
-          "        process.stdout.write(delta(tail) + '\\n');",
-          "        tailTimer = setTimeout(() => process.stdout.write(delta(extra) + '\\n'), 40);",
-          "      }, 100);",
+          "        process.stdout.write(delta(tail) + '\\n' + delta(extra) + '\\n');",
+          "      }, 260);",
           "    }",
           "  }",
           "});",
@@ -154,7 +159,7 @@ it.each(["valid", "rejected"])(
           },
         }),
         planFromCurrentLane: true,
-        settleMs: 60,
+        settleMs: 180,
         timeoutMs: 1_000,
       });
 
@@ -430,5 +435,49 @@ it("reports the exit and stderr when the bridge keeps crashing before initialize
     expect(fixture.launches()).toBe(2);
   } finally {
     fixture.cleanup();
+  }
+});
+
+it("removes the replay's state and workspace dirs when prepareState throws", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bb-parity-setup-throws-test-"));
+  const seen: string[] = [];
+  try {
+    writeLane(dir, "runtime→bridge", [
+      {
+        seq: 1,
+        line: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "thread/start",
+          params: {},
+        }),
+      },
+    ]);
+    writeLane(dir, "bridge→runtime", []);
+    await expect(
+      replayRecording({
+        recordingDir: dir,
+        providerId: "test-provider",
+        bridge: {
+          command: process.execPath,
+          args: ["-e", ""],
+          cwd: dir,
+          env: {},
+        },
+        createAssembler: () => ({ assembleMessage: () => [] }),
+        profile: {
+          dialect: "json-rpc",
+          env: () => ({}),
+          prepareState: ({ stateDir, workspaceDir }) => {
+            seen.push(stateDir, workspaceDir);
+            throw new Error("prepareState failed");
+          },
+        },
+      }),
+    ).rejects.toThrow("prepareState failed");
+    expect(seen).toHaveLength(2);
+    expect(seen.filter((path) => existsSync(path))).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

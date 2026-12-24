@@ -7,6 +7,7 @@ import {
   createThread,
   deleteExpiredRetainedEventOutputs,
   getCompletedEventOutputTruncationLimits,
+  getOwnerUserId,
   insertEvents,
   migrate,
   noopNotifier,
@@ -76,6 +77,7 @@ describe("database write byte instrumentation", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/test" },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       status: "idle",
       projectId: project.id,
       providerId: "claude-code",

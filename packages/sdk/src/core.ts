@@ -8,6 +8,10 @@ import {
   type EnvironmentsArea,
 } from "./areas/environments.js";
 import { createFilesArea, type FilesArea } from "./areas/files.js";
+import {
+  createAccessArea,
+  type ExperimentalAccessArea,
+} from "./areas/access.js";
 import type { GuideArea } from "./areas/guide.js";
 import {
   createDeviceHandoffArea,
@@ -61,6 +65,7 @@ export interface CreateBbSdkWithGuideArgs extends CreateBbSdkArgs {
 
 export interface BbSdkAreas extends BbRealtime {
   device: DeviceHandoffArea;
+  experimental_access: ExperimentalAccessArea;
   experimental_desktopBrowsers: ExperimentalDesktopBrowsersArea;
   experimental_promptHistory: ExperimentalPromptHistoryArea;
   experimental_server: ExperimentalServerArea;
@@ -97,6 +102,7 @@ export function createBbSdk(
   });
   const areas: BbSdkAreas = {
     device: createDeviceHandoffArea(sdkContext),
+    experimental_access: createAccessArea(sdkContext),
     experimental_desktopBrowsers: createDesktopBrowsersArea(sdkContext),
     experimental_promptHistory: createPromptHistoryArea(sdkContext),
     experimental_server: createServerArea(sdkContext),

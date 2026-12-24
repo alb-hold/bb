@@ -1,4 +1,13 @@
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -10,6 +19,10 @@ import {
   registryPackages,
 } from "../../../scripts/lib/plugin-fork.mjs";
 import { rules } from "../../../scripts/oxlint-plugin.mjs";
+import {
+  checkPluginForkAndReleaseNodeModules,
+  copyPluginForkEvidence,
+} from "../../../scripts/lib/plugin-fork-workspace.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const forkablePlugins = JSON.parse(
@@ -208,6 +221,74 @@ describe("forkPluginPackageJson", () => {
         },
       ),
     ).toThrow("dependencies.@bb/client-core is a workspace package");
+  });
+});
+
+describe("fork plugin workspace cleanup", () => {
+  it("releases completed node_modules while preserving package evidence and honoring --keep", async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "bb-plugin-fork-cleanup-test-"));
+    const evidenceDir = join(workDir, "evidence");
+    const pluginDir = "plugins/thread-list";
+    const target = join(workDir, "thread-list");
+    const nodeModules = join(target, "node_modules");
+    try {
+      mkdirSync(nodeModules, { recursive: true });
+      writeFileSync(join(target, "package.json"), '{"name":"thread-list"}\n');
+      writeFileSync(
+        join(target, "package-lock.json"),
+        '{"lockfileVersion":3}\n',
+      );
+      writeFileSync(join(nodeModules, "installed"), "present");
+
+      await checkPluginForkAndReleaseNodeModules({
+        checkPlugin: async () => {
+          expect(existsSync(nodeModules)).toBe(true);
+        },
+        keep: false,
+        pluginDir,
+        workDir,
+      });
+
+      expect(existsSync(nodeModules)).toBe(false);
+      expect(readFileSync(join(target, "package.json"), "utf8")).toContain(
+        "thread-list",
+      );
+      expect(readFileSync(join(target, "package-lock.json"), "utf8")).toContain(
+        "lockfileVersion",
+      );
+      const result = { pluginDir, stage: "success" };
+      await copyPluginForkEvidence({ evidenceDir, pluginDir, result, workDir });
+      expect(
+        readFileSync(join(evidenceDir, "thread-list", "package.json"), "utf8"),
+      ).toContain("thread-list");
+      expect(
+        readFileSync(
+          join(evidenceDir, "thread-list", "package-lock.json"),
+          "utf8",
+        ),
+      ).toContain("lockfileVersion");
+      expect(
+        JSON.parse(
+          readFileSync(join(evidenceDir, "thread-list", "result.json"), "utf8"),
+        ),
+      ).toEqual(result);
+
+      const keptPluginDir = "plugins/account-pool";
+      const keptTarget = join(workDir, "account-pool");
+      const keptNodeModules = join(keptTarget, "node_modules");
+      mkdirSync(keptNodeModules, { recursive: true });
+      await checkPluginForkAndReleaseNodeModules({
+        checkPlugin: async () => {
+          expect(existsSync(keptNodeModules)).toBe(true);
+        },
+        keep: true,
+        pluginDir: keptPluginDir,
+        workDir,
+      });
+      expect(existsSync(keptNodeModules)).toBe(true);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
   });
 });
 

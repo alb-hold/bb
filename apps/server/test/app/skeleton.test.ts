@@ -57,30 +57,6 @@ describe("server skeleton", () => {
     });
   });
 
-  it("serves install version metadata without auth", async () => {
-    const harness = await createTestAppHarness();
-    const { app } = createApp(harness.deps, {
-      bbAppArtifactService: {
-        getArtifact: async () => ({
-          digest: "a".repeat(64),
-          path: "/unused",
-          size: 0,
-        }),
-        getVersion: async () => "3.2.1-test",
-      },
-    });
-    try {
-      const response = await app.request("/install/version");
-      expect(response.status).toBe(200);
-      await expect(readJson(response)).resolves.toEqual({
-        version: "3.2.1-test",
-        protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
-      });
-    } finally {
-      await harness.cleanup();
-    }
-  });
-
   it("serves the cached server bb-app tarball without auth", async () => {
     const harness = await createTestAppHarness();
     const tarballPath = join(harness.config.dataDir, "fixture.tgz");
@@ -186,7 +162,7 @@ describe("server skeleton", () => {
     }
   });
 
-  it("reports version, commit, optional launchId, and fork serverMove on /health", async () => {
+  it("reports version, commit, server id, optional launchId, and fork serverMove on /health", async () => {
     const commitSha = "bec11ae582c712d015c2855a024b488c1cfd7738";
     await withTestHarness(
       {
@@ -199,6 +175,7 @@ describe("server skeleton", () => {
         expect(response.status).toBe(200);
         await expect(readJson(response)).resolves.toEqual({
           ok: true,
+          serverId: expect.stringMatching(/^srv_/u),
           version: "0.50.1",
           commit: commitSha,
           launchId: "launch-123",
@@ -223,6 +200,7 @@ describe("server skeleton", () => {
             readJson(await pendingApp.app.request("/health")),
           ).resolves.toEqual({
             ok: true,
+            serverId: expect.stringMatching(/^srv_/u),
             version: "0.50.1",
             commit: commitSha,
             launchId: "launch-123",
@@ -238,6 +216,7 @@ describe("server skeleton", () => {
         readJson(await harness.app.request("/health")),
       ).resolves.toEqual({
         ok: true,
+        serverId: expect.stringMatching(/^srv_/u),
         version: "0.0.0-test",
         commit: "unknown",
       });

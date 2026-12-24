@@ -141,6 +141,7 @@ function describeError(error: unknown): string {
 
 type Watch = {
   dataDir: string;
+  storageDir: string;
   directory: string;
   threadId: string;
   digest: string;
@@ -431,8 +432,13 @@ function injectFaults(
     mutation.ok = true;
     return result;
   };
-  const inside = (file: unknown) =>
-    path.resolve(String(file)).startsWith(`${watch.dataDir}${path.sep}`);
+  const inside = (file: unknown) => {
+    const resolved = path.resolve(String(file));
+    return (
+      resolved.startsWith(`${watch.dataDir}${path.sep}`) ||
+      resolved.startsWith(`${watch.storageDir}${path.sep}`)
+    );
+  };
   const watched = (file: unknown) =>
     path.dirname(path.resolve(String(file))) === path.resolve(watch.directory);
   const isRecord = (file: unknown) =>
@@ -744,13 +750,8 @@ async function deletionOutcome(
   });
   const watch: Watch = {
     dataDir,
-    directory: path.join(
-      dataDir,
-      "plugins",
-      "account-pool",
-      "secrets",
-      "accounts",
-    ),
+    storageDir: path.resolve(pool0.bb.storage.experimental_directory()),
+    directory: path.join(pool0.bb.storage.experimental_directory(), "accounts"),
     threadId: thread.id,
     digest: createHash("sha256").update(thread.id).digest("hex"),
     kv: pool0.bb.storage.kv,
@@ -901,6 +902,7 @@ async function deletionOutcome(
       const pool = await live.harness.lifecycle.reload(async (bb) => {
         restoreFaults();
         losePower(watch);
+        watch.storageDir = path.resolve(bb.storage.experimental_directory());
         watch.kv = bb.storage.kv;
         captured.threadTokens = null;
         captured.hostTokens = null;

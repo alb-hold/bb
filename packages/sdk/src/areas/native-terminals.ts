@@ -7,6 +7,7 @@ import type {
   NativeTerminalMode,
   NativeTerminalOpenQuestion,
   NativeTerminalThread,
+  OperationResponse,
 } from "@bb/server-contract";
 import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
 
@@ -73,7 +74,7 @@ export interface NativeTerminalsArea {
   switchMode(
     args: NativeTerminalSwitchModeArgs,
   ): Promise<NativeTerminalThreadResult | null>;
-  reportActivity(args: NativeTerminalReportActivityArgs): Promise<{ ok: true }>;
+  reportActivity(args: NativeTerminalReportActivityArgs): Promise<OperationResponse>;
   updateIdleReap(
     args: NativeTerminalIdleReapArgs,
   ): Promise<{ approved: boolean }>;

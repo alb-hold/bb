@@ -106,6 +106,11 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Reload window",
         "Reload the current bb desktop window.",
       ),
+      paletteHiddenCommand(
+        "window.forceReload",
+        "Force reload window",
+        "Reload the current bb desktop window, bypassing the cache.",
+      ),
       command("history.back", "Go back", "Go back in this window's history."),
       command(
         "history.forward",
@@ -122,6 +127,11 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "settings.openServers",
         "Open server settings",
         "Open settings to add or manage bb servers.",
+      ),
+      paletteHiddenCommand(
+        "settings.search",
+        "Search settings",
+        "Focus the search field on the Settings page.",
       ),
       command(
         "sidebar.toggle",
@@ -253,12 +263,12 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
     ],
   },
   {
-    label: "Workspace",
+    label: "Files and terminal",
     commands: [
       command(
         "file.quickOpen",
         "Quick open file",
-        "Search workspace files in a new panel tab.",
+        "Search the thread's files in a new panel tab.",
       ),
       command(
         "terminal.open",
@@ -278,7 +288,7 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
       command(
         "workspace.openPreferred",
         "Open in preferred app",
-        "Open the workspace in the preferred editor or terminal.",
+        "Open the thread's folder in the preferred editor or terminal.",
       ),
     ],
   },

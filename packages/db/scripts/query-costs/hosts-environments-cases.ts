@@ -4,41 +4,86 @@ import {
   recordProvisionedEnvironmentWorkspace,
 } from "../../src/data/environment-lifecycle.js";
 import {
+  acknowledgeInterruptedEnvironmentHookOperation,
+  finishEnvironmentHookOperation,
+  forgetFinishedEnvironmentHookOperations,
+  getEnvironmentHookOperation,
+  hasEnvironmentHookOperation,
+  insertEnvironmentHookOperation,
+  listUnfinishedEnvironmentHookOperationIdsOnHost,
+  restartEnvironmentHookOperation,
+} from "../../src/data/environment-hook-operations.js";
+import {
+  adoptHeldEnvironment,
   bindEnvironmentPath,
   claimEnvironmentPath,
   createEnvironment,
   environmentHasLiveThreads,
+  environmentHasOtherStartingOrActiveThread,
   findEnvironmentPathClaim,
   findForeignManagedEnvironmentAtHostPath,
+  findOtherLiveThreadAtEnvironmentPath,
   findProjectEnvironmentByHostPath,
+  insertHeldEnvironment,
   findProviderEnvironmentContainingPath,
   getEnvironment,
+  getFailedTeardownEnvironmentOnHost,
   getPreparingEnvironment,
+  getStartingLiveEnvironmentThread,
   listEnvironments,
+  listEnvironmentsHeldByThread,
+  listEnvironmentThreads,
+  listHostEnvironmentRemovalStates,
+  listLiveThreadHosts,
   listProviderLifecycleEnvironments,
+  listProvisioningEnvironmentIdsOnHost,
+  listReadyEnvironmentWatchTargets,
   listRetiredLoadedEnvironmentIdsOnHost,
+  listStartingLiveEnvironmentThreadIds,
+  listStoppingLiveEnvironmentThreads,
+  listUndeletedEnvironmentThreads,
   markHostEnvironmentsDestroyed,
   recordEnvironmentCurrentBranch,
+  recordEnvironmentTeardownFailure,
+  releaseEnvironmentHolds,
   releaseFinishedEnvironmentPreparationOwners,
   reserveEnvironment,
+  retryFailedEnvironmentTeardownsOnHost,
+  setEnvironmentColumns,
   updateEnvironmentMetadata,
   updatePreparingEnvironment,
   type EnvironmentRow,
 } from "../../src/data/environments.js";
 import {
+  environmentHasLiveThreadLink,
+  linkThreadEnvironment,
+  listEnvironmentsLinkedToThread,
+  listThreadEnvironmentLinks,
+  listThreadIdsLinkedToEnvironment,
+  listWorkEnvironmentIdsByThreadIds,
+  unlinkThreadEnvironment,
+} from "../../src/data/thread-environment-links.js";
+import {
   getHost,
+  getLatestHostAttemptForLaunchKey,
   getNonDestroyedHost,
   getNonDestroyedHostByLaunchKey,
+  hostIdForConnectMachine,
+  insertHost,
   listHosts,
   listHostsByIds,
+  listHostsOwnedByThread,
   listNonDestroyedHostsByIds,
   listPublicHosts,
   markHostSeen,
+  setHostColumns,
   updateHost,
   upsertHost,
 } from "../../src/data/hosts.js";
 import {
+  hostHasRunningTurnThread,
   listProviderMachines,
+  listRunningTurnThreadsOnHost,
   machineHasLiveThreadLaunch,
   machineHasLiveThreads,
   machineHasPendingThreads,
@@ -77,6 +122,13 @@ import {
   updateProjectSource,
 } from "../../src/data/project-sources.js";
 import {
+  createProjectSourceFolder,
+  deleteProjectSourceFolder,
+  listProjectFolderPathsForHost,
+  listProjectSourceFolders,
+  updateProjectSourceFolderPath,
+} from "../../src/data/project-source-folders.js";
+import {
   createProject,
   deleteProject,
   ensurePersonalProject,
@@ -100,13 +152,22 @@ import {
   getLatestSessionForHost,
   getSessionById,
   heartbeatSession,
+  listActiveSessionIdsForHost,
   listLatestClosedSessionsForHosts,
   openSession,
+  recordSessionRoute,
 } from "../../src/data/sessions.js";
+import {
+  deleteHostServerAccessGrant,
+  getHostServerAccessGrant,
+  listHostServerAccessGrants,
+  upsertHostServerAccessGrant,
+} from "../../src/data/host-server-access-grants.js";
 import {
   countTerminalSessions,
   createTerminalSession,
   getTerminalSession,
+  listOpenTerminalSessionIdsOnHost,
   listTerminalSessions,
   pruneExitedTerminalSessions,
   updateTerminalSession,
@@ -124,22 +185,28 @@ import {
 
 const ENVIRONMENTS = "packages/db/src/data/environments.ts";
 const ENVIRONMENT_LIFECYCLE = "packages/db/src/data/environment-lifecycle.ts";
+const ENVIRONMENT_HOOKS = "packages/db/src/data/environment-hook-operations.ts";
 const HOSTS = "packages/db/src/data/hosts.ts";
 const MACHINES = "packages/db/src/data/machines.ts";
 const BACKFILL = "packages/db/src/data/project-attachment-backfill.ts";
 const ATTACHMENTS = "packages/db/src/data/project-attachments.ts";
 const DEFAULTS = "packages/db/src/data/project-execution-defaults.ts";
 const SOURCES = "packages/db/src/data/project-sources.ts";
+const FOLDERS = "packages/db/src/data/project-source-folders.ts";
 const PROJECTS = "packages/db/src/data/projects.ts";
 const SERVER_MOVE = "packages/db/src/data/server-move.ts";
 const SESSIONS = "packages/db/src/data/sessions.ts";
+const GRANTS = "packages/db/src/data/host-server-access-grants.ts";
 const TERMINALS = "packages/db/src/data/terminal-sessions.ts";
+const THREAD_ENVIRONMENT_LINKS =
+  "packages/db/src/data/thread-environment-links.ts";
 const EXITED_TERMINAL_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const TERMINAL_PRUNE_BATCH = 1_000;
 
 type Case = QueryCostCase<HostsEnvironmentsSeed>;
 
 let preparedEnvironment: EnvironmentRow | null = null;
+let preparedHeldEnvironment: EnvironmentRow | null = null;
 let preparedBackfill: AttachmentBackfill | null = null;
 let reorderTarget: { projectId: string; nextProjectId: string } | null = null;
 
@@ -163,10 +230,48 @@ function reserveFixtureEnvironment(
     status: "creating",
     environmentProviderId: "project-checkout",
     environmentProviderPluginId: "environment-project-checkout",
-    environmentProviderInstanceKey: `${fixture.threadId}-1`,
+    environmentProviderInstanceKey: () => `${fixture.threadId}-1`,
     providerOwnsPath: false,
     statusMessage: "Preparing project checkout…",
   });
+}
+
+function insertPluginHeldEnvironment(
+  db: DbConnection,
+  fixture: HistoryFixture,
+  seed: HostsEnvironmentsSeed,
+): EnvironmentRow {
+  return insertHeldEnvironment(db, {
+    projectId: fixture.projectId,
+    hostId: seed.busyHostId,
+    heldBy: "plugin:environment-git-worktree",
+    attempt: 1,
+    status: "ready",
+    environmentProviderId: "git-worktree",
+    environmentProviderPluginId: "environment-git-worktree",
+    environmentProviderInstanceKey: (id) => `${id}-1`,
+    providerOwnsPath: true,
+    statusMessage: null,
+  });
+}
+
+function linkFixtureThread(
+  db: DbConnection,
+  fixture: HistoryFixture,
+  seed: HostsEnvironmentsSeed,
+): void {
+  for (const threadId of [fixture.threadId, ...fixture.neighborThreadIds]) {
+    for (const environmentId of [
+      seed.readyEnvironmentId,
+      seed.sharedEnvironmentId,
+    ]) {
+      linkThreadEnvironment(db, {
+        threadId,
+        environmentId,
+        origin: "attached",
+      });
+    }
+  }
 }
 
 function middleRequestSequence(fixture: HistoryFixture): number {
@@ -283,17 +388,79 @@ const ENVIRONMENT_CASES: readonly Case[] = [
       }),
   },
   {
+    name: `${ENVIRONMENTS}#insertHeldEnvironment`,
+    run: (db, fixture, seed) =>
+      insertHeldEnvironment(db, {
+        projectId: fixture.projectId,
+        hostId: seed.busyHostId,
+        heldBy: "user",
+        attempt: 1,
+        status: "creating",
+        environmentProviderId: "git-worktree",
+        environmentProviderPluginId: "environment-git-worktree",
+        environmentProviderInstanceKey: (id) => `${id}-1`,
+        providerOwnsPath: false,
+        statusMessage: "Preparing Worktree…",
+      }),
+  },
+  {
+    name: `${ENVIRONMENTS}#adoptHeldEnvironment`,
+    prepare: (db, fixture, seed) => {
+      preparedEnvironment = reserveFixtureEnvironment(db, fixture, seed);
+      preparedHeldEnvironment = insertPluginHeldEnvironment(db, fixture, seed);
+    },
+    run: (db) => {
+      if (preparedHeldEnvironment === null)
+        throw new Error("Expected a held environment");
+      return adoptHeldEnvironment(
+        db,
+        requirePreparedEnvironment(),
+        preparedHeldEnvironment.id,
+        "plugin:environment-git-worktree",
+        { ownedBranch: { name: "bb/adopted" } },
+      );
+    },
+  },
+  {
+    name: `${ENVIRONMENTS}#releaseEnvironmentHolds`,
+    prepare: (db, fixture, seed) => {
+      insertPluginHeldEnvironment(db, fixture, seed);
+    },
+    run: (db) => releaseEnvironmentHolds(db, "plugin:environment-git-worktree"),
+  },
+  {
+    name: `${ENVIRONMENTS}#findOtherLiveThreadAtEnvironmentPath`,
+    run: (db, fixture, seed) =>
+      findOtherLiveThreadAtEnvironmentPath(db, {
+        hostId: seed.busyHostId,
+        path: seed.readyEnvironmentPath,
+        threadId: fixture.threadId,
+      }),
+  },
+  {
     name: `${ENVIRONMENTS}#listEnvironments`,
+    growsWith: {
+      history:
+        "Lists every environment on the busy host, and the seed grows its environments",
+    },
     run: (db, _fixture, seed) =>
       listEnvironments(db, { hostId: seed.busyHostId }),
   },
   {
     name: `${ENVIRONMENTS}#markHostEnvironmentsDestroyed`,
+    growsWith: {
+      history:
+        "Marks every environment on the host destroyed, and the seed grows its environments",
+    },
     run: (db, _fixture, seed) =>
       markHostEnvironmentsDestroyed(db, noopNotifier, seed.machineHostId),
   },
   {
     name: `${ENVIRONMENTS}#listRetiredLoadedEnvironmentIdsOnHost`,
+    growsWith: {
+      history:
+        "Looks up every loaded environment id the case passes, and the seed grows the host's loaded environments",
+    },
     run: (db, _fixture, seed) =>
       listRetiredLoadedEnvironmentIdsOnHost(db, {
         hostId: seed.busyHostId,
@@ -335,11 +502,74 @@ const ENVIRONMENT_CASES: readonly Case[] = [
   },
   {
     name: `${ENVIRONMENTS}#listProviderLifecycleEnvironments`,
+    growsWith: {
+      history:
+        "Returns every lifecycle environment of the provider, and the seed grows them",
+    },
     run: (db) =>
       listProviderLifecycleEnvironments(db, "git-worktree", {
         pluginId: "environment-git-worktree",
         teardownMessage: HOSTS_ENVIRONMENTS_BLOCKED_TEARDOWN_MESSAGE,
       }),
+  },
+  {
+    name: `${ENVIRONMENTS}#listEnvironmentsHeldByThread`,
+    run: (db, fixture) => listEnvironmentsHeldByThread(db, fixture.threadId),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#linkThreadEnvironment`,
+    run: (db, fixture, seed) =>
+      linkThreadEnvironment(db, {
+        threadId: fixture.threadId,
+        environmentId: seed.readyEnvironmentId,
+        origin: "attached",
+      }),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#unlinkThreadEnvironment`,
+    prepare: linkFixtureThread,
+    run: (db, fixture, seed) =>
+      unlinkThreadEnvironment(db, {
+        threadId: fixture.threadId,
+        environmentId: seed.readyEnvironmentId,
+      }),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#listThreadEnvironmentLinks`,
+    prepare: linkFixtureThread,
+    run: (db, fixture) => listThreadEnvironmentLinks(db, fixture.threadId),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#listWorkEnvironmentIdsByThreadIds`,
+    prepare: linkFixtureThread,
+    run: (db, fixture) =>
+      listWorkEnvironmentIdsByThreadIds(db, {
+        threadIds: [
+          fixture.threadId,
+          ...fixture.neighborThreadIds,
+          ...Array.from({ length: 99 }, (_, index) => `thr_page_${index}`),
+        ].slice(0, 100),
+      }),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#listThreadIdsLinkedToEnvironment`,
+    prepare: linkFixtureThread,
+    run: (db, _fixture, seed) =>
+      listThreadIdsLinkedToEnvironment(db, seed.sharedEnvironmentId),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#environmentHasLiveThreadLink`,
+    prepare: linkFixtureThread,
+    run: (db, fixture, seed) =>
+      environmentHasLiveThreadLink(db, {
+        environmentId: seed.sharedEnvironmentId,
+        exceptThreadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${THREAD_ENVIRONMENT_LINKS}#listEnvironmentsLinkedToThread`,
+    prepare: linkFixtureThread,
+    run: (db, fixture) => listEnvironmentsLinkedToThread(db, fixture.threadId),
   },
   {
     name: `${ENVIRONMENTS}#environmentHasLiveThreads`,
@@ -373,7 +603,169 @@ const ENVIRONMENT_CASES: readonly Case[] = [
         db,
         requirePreparedEnvironment(),
         seed.bindTargetPath,
+        seed.sharedEnvironmentId,
       ),
+  },
+  {
+    name: `${ENVIRONMENTS}#setEnvironmentColumns`,
+    run: (db, _fixture, seed) =>
+      setEnvironmentColumns(db, seed.readyEnvironmentId, {
+        retireAt: Date.now(),
+        teardownStatus: "running",
+      }),
+  },
+  {
+    name: `${ENVIRONMENTS}#recordEnvironmentTeardownFailure`,
+    run: (db, _fixture, seed) =>
+      recordEnvironmentTeardownFailure(db, seed.readyEnvironmentId, {
+        teardownMessage: "Workspace is still in use",
+        retireAt: Date.now() + 60_000,
+        updatedAt: Date.now(),
+      }),
+  },
+  {
+    name: `${ENVIRONMENTS}#listProvisioningEnvironmentIdsOnHost`,
+    run: (db, _fixture, seed) =>
+      listProvisioningEnvironmentIdsOnHost(db, seed.busyHostId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listHostEnvironmentRemovalStates`,
+    growsWith: {
+      history:
+        "Lists every environment on the host while it is forgotten, and the seed grows the busy host's environments",
+    },
+    run: (db, _fixture, seed) =>
+      listHostEnvironmentRemovalStates(db, seed.busyHostId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listUndeletedEnvironmentThreads`,
+    run: (db, _fixture, seed) =>
+      listUndeletedEnvironmentThreads(db, seed.readyEnvironmentId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listStoppingLiveEnvironmentThreads`,
+    run: (db, _fixture, seed) =>
+      listStoppingLiveEnvironmentThreads(db, seed.sharedEnvironmentId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listEnvironmentThreads`,
+    run: (db, _fixture, seed) =>
+      listEnvironmentThreads(db, seed.readyEnvironmentId),
+  },
+  {
+    name: `${ENVIRONMENTS}#getStartingLiveEnvironmentThread`,
+    run: (db, _fixture, seed) =>
+      getStartingLiveEnvironmentThread(db, seed.sharedEnvironmentId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listStartingLiveEnvironmentThreadIds`,
+    run: (db, _fixture, seed) =>
+      listStartingLiveEnvironmentThreadIds(db, seed.sharedEnvironmentId),
+  },
+  {
+    name: `${ENVIRONMENTS}#environmentHasOtherStartingOrActiveThread`,
+    run: (db, fixture, seed) =>
+      environmentHasOtherStartingOrActiveThread(db, {
+        environmentId: seed.sharedEnvironmentId,
+        threadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${ENVIRONMENTS}#retryFailedEnvironmentTeardownsOnHost`,
+    run: (db, _fixture, seed) =>
+      retryFailedEnvironmentTeardownsOnHost(db, seed.machineHostId, Date.now()),
+  },
+  {
+    name: `${ENVIRONMENTS}#getFailedTeardownEnvironmentOnHost`,
+    run: (db, _fixture, seed) =>
+      getFailedTeardownEnvironmentOnHost(db, seed.machineHostId),
+  },
+  {
+    name: `${ENVIRONMENTS}#listReadyEnvironmentWatchTargets`,
+    run: (db, _fixture, seed) =>
+      listReadyEnvironmentWatchTargets(db, seed.loadedEnvironmentIds),
+  },
+  {
+    name: `${ENVIRONMENTS}#listLiveThreadHosts`,
+    run: (db, fixture, seed) =>
+      listLiveThreadHosts(db, [
+        fixture.threadId,
+        ...fixture.neighborThreadIds,
+        seed.ownedEnvironmentThreadId,
+      ]),
+  },
+];
+
+const ENVIRONMENT_HOOK_CASES: readonly Case[] = [
+  {
+    name: `${ENVIRONMENT_HOOKS}#getEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      getEnvironmentHookOperation(db, seed.readyEnvironmentSetupOperationId),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#hasEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      hasEnvironmentHookOperation(db, seed.readyEnvironmentSetupOperationId),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#insertEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      insertEnvironmentHookOperation(db, {
+        id: `environment:${seed.readyEnvironmentId}:query-cost:teardown`,
+        hostId: seed.busyHostId,
+        path: seed.readyEnvironmentPath,
+        kind: "teardown",
+        startedAt: Date.now(),
+      }),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#restartEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      restartEnvironmentHookOperation(
+        db,
+        seed.readyEnvironmentSetupOperationId,
+        Date.now(),
+      ),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#finishEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      finishEnvironmentHookOperation(
+        db,
+        seed.readyEnvironmentSetupOperationId,
+        {
+          finishedAt: Date.now(),
+          error: "Environment hook cancelled",
+        },
+      ),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#forgetFinishedEnvironmentHookOperations`,
+    run: (db, _fixture, seed) =>
+      forgetFinishedEnvironmentHookOperations(db, [
+        seed.readyEnvironmentSetupOperationId,
+      ]),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#acknowledgeInterruptedEnvironmentHookOperation`,
+    run: (db, _fixture, seed) =>
+      acknowledgeInterruptedEnvironmentHookOperation(db, {
+        id: seed.readyEnvironmentSetupOperationId,
+        hostId: seed.busyHostId,
+        path: seed.readyEnvironmentPath,
+        kind: "setup",
+        finishedAt: Date.now(),
+        error: "Interrupted hook acknowledged by explicit cleanup recovery",
+      }),
+  },
+  {
+    name: `${ENVIRONMENT_HOOKS}#listUnfinishedEnvironmentHookOperationIdsOnHost`,
+    growsWith: {
+      history:
+        "No index covers environment_hook_operations.host_id, so it reads every hook operation, and the seed grows them with the environments",
+    },
+    run: (db, _fixture, seed) =>
+      listUnfinishedEnvironmentHookOperationIdsOnHost(db, seed.machineHostId),
   },
 ];
 
@@ -405,12 +797,20 @@ const HOST_CASES: readonly Case[] = [
       getNonDestroyedHostByLaunchKey(db, seed.machineLaunchKey),
   },
   {
+    name: `${HOSTS}#hostIdForConnectMachine`,
+    run: (db) => hostIdForConnectMachine(db, "connect-machine-1"),
+  },
+  {
     name: `${HOSTS}#listHosts`,
     run: (db) => listHosts(db),
   },
   {
     name: `${HOSTS}#listPublicHosts`,
     run: (db) => listPublicHosts(db),
+  },
+  {
+    name: `${HOSTS}#listHostsOwnedByThread`,
+    run: (db, fixture) => listHostsOwnedByThread(db, fixture.threadId),
   },
   {
     name: `${HOSTS}#listHostsByIds`,
@@ -423,9 +823,47 @@ const HOST_CASES: readonly Case[] = [
   },
   {
     name: `${HOSTS}#updateHost`,
+    growsWith: {
+      history:
+        "Destroying the host notifies every environment on it, and the seed grows the host's environments",
+    },
     run: (db, _fixture, seed) =>
       updateHost(db, noopNotifier, seed.busyHostId, {
         destroyedAt: Date.now(),
+      }),
+  },
+  {
+    name: `${HOSTS}#setHostColumns`,
+    run: (db, _fixture, seed) =>
+      setHostColumns(db, seed.machineHostId, {
+        serverAccessProviderId: "direct",
+        serverAccessGrantId: "grant-1",
+        statusMessage: null,
+      }),
+  },
+  {
+    name: `${HOSTS}#getLatestHostAttemptForLaunchKey`,
+    run: (db, _fixture, seed) =>
+      getLatestHostAttemptForLaunchKey(db, seed.machineLaunchKey),
+  },
+  {
+    name: `${HOSTS}#insertHost`,
+    run: (db) =>
+      insertHost(db, {
+        id: "host_query_cost_insert",
+        name: "Modal Sandbox abc123",
+        type: "persistent",
+        machineProviderId: "modal-sandbox",
+        machineOperationId: "environment-modal-sandbox:op-1",
+        launchKey: "launch-query-cost-insert",
+        inputs: {},
+        attempt: 1,
+        phase: "creating",
+        resource: null,
+        statusMessage: "Creating Modal Sandbox…",
+        pendingLog: "",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
       }),
   },
 ];
@@ -458,6 +896,16 @@ const MACHINE_CASES: readonly Case[] = [
     name: `${MACHINES}#machineHasProvisioningEnvironment`,
     run: (db, _fixture, seed) =>
       machineHasProvisioningEnvironment(db, seed.machineHostId),
+  },
+  {
+    name: `${MACHINES}#listRunningTurnThreadsOnHost`,
+    run: (db, _fixture, seed) =>
+      listRunningTurnThreadsOnHost(db, seed.machineHostId),
+  },
+  {
+    name: `${MACHINES}#hostHasRunningTurnThread`,
+    run: (db, _fixture, seed) =>
+      hostHasRunningTurnThread(db, seed.machineHostId),
   },
 ];
 
@@ -651,6 +1099,50 @@ const SOURCE_CASES: readonly Case[] = [
   },
 ];
 
+const FOLDER_CASES: readonly Case[] = [
+  {
+    name: `${FOLDERS}#listProjectSourceFolders`,
+    run: (db, _fixture, seed) =>
+      listProjectSourceFolders(db, seed.busyDefaultSourceId),
+  },
+  {
+    name: `${FOLDERS}#listProjectFolderPathsForHost`,
+    run: (db, fixture, seed) =>
+      listProjectFolderPathsForHost(db, {
+        projectId: fixture.projectId,
+        hostId: seed.busyHostId,
+      }),
+  },
+  {
+    name: `${FOLDERS}#createProjectSourceFolder`,
+    run: (db, fixture, seed) =>
+      createProjectSourceFolder(db, noopNotifier, {
+        projectId: fixture.projectId,
+        projectSourceId: seed.busyDefaultSourceId,
+        path: "/Users/dev/code/new-folder",
+      }),
+  },
+  {
+    name: `${FOLDERS}#updateProjectSourceFolderPath`,
+    run: (db, fixture, seed) =>
+      updateProjectSourceFolderPath(db, noopNotifier, {
+        projectId: fixture.projectId,
+        projectSourceId: seed.busyDefaultSourceId,
+        folderId: seed.busyFolderId,
+        path: "/Users/dev/code/api-renamed",
+      }),
+  },
+  {
+    name: `${FOLDERS}#deleteProjectSourceFolder`,
+    run: (db, fixture, seed) =>
+      deleteProjectSourceFolder(db, noopNotifier, {
+        projectId: fixture.projectId,
+        projectSourceId: seed.busyDefaultSourceId,
+        folderId: seed.busyFolderId,
+      }),
+  },
+];
+
 const PROJECT_CASES: readonly Case[] = [
   {
     name: `${PROJECTS}#getPublicProjectByLocalPathSource`,
@@ -747,6 +1239,10 @@ const PROJECT_CASES: readonly Case[] = [
   },
   {
     name: `${PROJECTS}#deleteProject`,
+    growsWith: {
+      history:
+        "Deleting the project cascades to its threads and environments, and the seed grows them",
+    },
     run: (db, _fixture, seed) =>
       deleteProject(db, noopNotifier, seed.deletingProjectId),
   },
@@ -822,6 +1318,52 @@ const SESSION_CASES: readonly Case[] = [
     run: (db, _fixture, seed) =>
       heartbeatSession(db, seed.machineActiveSessionId, Date.now() + 30_000),
   },
+  {
+    name: `${SESSIONS}#listActiveSessionIdsForHost`,
+    run: (db, _fixture, seed) =>
+      listActiveSessionIdsForHost(db, seed.machineHostId),
+  },
+  {
+    name: `${SESSIONS}#recordSessionRoute`,
+    run: (db, _fixture, seed) =>
+      recordSessionRoute(db, {
+        sessionId: seed.machineActiveSessionId,
+        route: { providerId: "connect", kind: "relay" },
+      }),
+  },
+];
+
+const GRANT_CASES: readonly Case[] = [
+  {
+    name: `${GRANTS}#upsertHostServerAccessGrant`,
+    run: (db, _fixture, seed) =>
+      upsertHostServerAccessGrant(db, {
+        hostId: seed.machineHostId,
+        providerId: "connect",
+        grantId: "grant-query-cost",
+      }),
+  },
+  {
+    name: `${GRANTS}#getHostServerAccessGrant`,
+    run: (db, _fixture, seed) =>
+      getHostServerAccessGrant(db, {
+        hostId: seed.machineHostId,
+        providerId: "connect",
+      }),
+  },
+  {
+    name: `${GRANTS}#listHostServerAccessGrants`,
+    run: (db, _fixture, seed) =>
+      listHostServerAccessGrants(db, seed.machineHostId),
+  },
+  {
+    name: `${GRANTS}#deleteHostServerAccessGrant`,
+    run: (db, _fixture, seed) =>
+      deleteHostServerAccessGrant(db, {
+        hostId: seed.machineHostId,
+        providerId: "retired-provider",
+      }),
+  },
 ];
 
 const TERMINAL_CASES: readonly Case[] = [
@@ -875,6 +1417,10 @@ const TERMINAL_CASES: readonly Case[] = [
   },
   {
     name: `${TERMINALS}#updateTerminalSessions`,
+    growsWith: {
+      history:
+        "Exits every disconnected terminal session on the host, and the seed grows the sessions",
+    },
     run: (db, _fixture, seed) =>
       updateTerminalSessions(db, {
         scope: {
@@ -893,6 +1439,11 @@ const TERMINAL_CASES: readonly Case[] = [
         limit: TERMINAL_PRUNE_BATCH,
       }),
   },
+  {
+    name: `${TERMINALS}#listOpenTerminalSessionIdsOnHost`,
+    run: (db, _fixture, seed) =>
+      listOpenTerminalSessionIdsOnHost(db, seed.machineHostId),
+  },
 ];
 
 export const HOSTS_ENVIRONMENTS_COST_GROUP = registerCostGroup({
@@ -900,15 +1451,18 @@ export const HOSTS_ENVIRONMENTS_COST_GROUP = registerCostGroup({
   seed: seedHostsEnvironments,
   cases: [
     ...ENVIRONMENT_CASES,
+    ...ENVIRONMENT_HOOK_CASES,
     ...HOST_CASES,
     ...MACHINE_CASES,
     ...BACKFILL_CASES,
     ...ATTACHMENT_CASES,
     ...DEFAULTS_CASES,
     ...SOURCE_CASES,
+    ...FOLDER_CASES,
     ...PROJECT_CASES,
     ...SERVER_MOVE_CASES,
     ...SESSION_CASES,
+    ...GRANT_CASES,
     ...TERMINAL_CASES,
   ],
 });

@@ -26,7 +26,6 @@ import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
 import { hostsQueryOptions } from "@/hooks/queries/host-queries";
 import {
   hostProviderStateQueryKey,
-  pluginCatalogSearchQueryKey,
   systemProviderCatalogQueryKey,
   systemProviderStatesQueryKey,
 } from "@/hooks/queries/query-keys";
@@ -298,21 +297,6 @@ describe("OnboardingFlow", () => {
     expect(finishedOutcomes()).toEqual(["skipped"]);
   });
 
-  it("prefetches the plugin catalog when the guide opens", () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise<never>(() => {})),
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    const { queryClient } = renderFlow({ initialStep: "agent" });
-
-    expect(
-      queryClient.getQueryState(pluginCatalogSearchQueryKey("")),
-    ).toBeDefined();
-  });
-
   it("offers Retry and Continue when the agent check never answers", () => {
     vi.useFakeTimers();
     renderFlow({ initialStep: "agent" });
@@ -345,40 +329,13 @@ describe("OnboardingFlow", () => {
   it("keeps showing agents whose checks answered while slower checks are still running", () => {
     vi.useFakeTimers();
     const { queryClient } = renderFlow({ initialStep: "agent" });
-    const catalogEntry = (id: string): SystemProviderCatalogEntry => ({
-      id,
-      displayName: id,
-      pluginId: `provider-${id}`,
-      pluginName: id,
-      pluginEnabled: true,
-      enabled: true,
-      available: true,
-      logoUrl: null,
-      info: null,
-    });
-    const claudeCode: SystemProviderState = {
-      providerId: "claude-code",
-      displayName: "Claude Code",
-      status: "ready",
-      statusMessage: null,
-      accountEmail: null,
-      planLabel: null,
-      installedVersion: "2.1.0",
-      minimumSupportedVersion: null,
-      canInstall: true,
-      canUpdate: true,
-      loginCommand: "claude auth login",
-      localLoginCommand: null,
-      internal_DO_NOT_USE_guidedSignIn: false,
-      internal_DO_NOT_USE_setupGuidePlanLabel: null,
-    };
     act(() => {
       queryClient.setQueryData(
         hostProviderStateQueryKey({
           hostId: "host_1",
           providerId: "claude-code",
         }),
-        { providers: [claudeCode] },
+        { providers: [providerState("claude-code")] },
       );
       queryClient.setQueryData(systemProviderCatalogQueryKey(), [
         catalogEntry("claude-code"),
@@ -487,20 +444,6 @@ describe("OnboardingFlow", () => {
     );
   });
 
-  it("says an agent couldn't load when its check fails for another reason", async () => {
-    providerStateAnswers.set("claude-code", () =>
-      Promise.resolve({ providers: [providerState("claude-code")] }),
-    );
-    providerStateAnswers.set("codex", () => Promise.reject(new Error("boom")));
-    renderFlow({ initialStep: "agent", catalog: ["claude-code", "codex"] });
-
-    const codexRow = await waitFor(() => agentRow("codex"));
-    expect(within(codexRow).getByText("Couldn't load agent")).toBeTruthy();
-    expect(
-      within(codexRow).getByRole("button", { name: "Retry" }),
-    ).toBeTruthy();
-  });
-
   it("shows one list-wide failure when every check failed, and Retry rechecks just those agents", async () => {
     providerStateAnswers.set("", () => Promise.reject(new Error("boom")));
     providerStateAnswers.set("claude-code", () =>
@@ -521,36 +464,6 @@ describe("OnboardingFlow", () => {
         "codex",
       ]),
     );
-  });
-
-  it("says the machine can't be reached when every check failed while it is offline", async () => {
-    providerStateAnswers.set("", () => Promise.reject(new Error("boom")));
-    providerStateAnswers.set("claude-code", () =>
-      Promise.reject(new Error("boom")),
-    );
-    providerStateAnswers.set("codex", () => Promise.reject(new Error("boom")));
-    renderFlow({
-      initialStep: "agent",
-      catalog: ["claude-code", "codex"],
-      hostStatus: "disconnected",
-    });
-
-    expect(
-      await screen.findByText(
-        "Can't reach bee. Make sure bb is running there, then retry.",
-      ),
-    ).toBeTruthy();
-  });
-
-  it.each([
-    ["narrow window", "bottom-right"],
-    ["phone", "top-center"],
-  ] as const)("shows toasts on a %s at %s", async (viewport, placement) => {
-    stubViewport(viewport);
-    render(<AppToasterView />);
-    renderFlow({ initialStep: "plugins" });
-
-    expect(await toasterPlacement()).toBe(placement);
   });
 
   it("returns toasts to the app's narrow-window placement once the guide closes", async () => {

@@ -7,6 +7,7 @@ export const DEFAULT_ACCOUNT_POOL_CONFIG = {
   anthropicUpstreamBaseUrl: "https://api.anthropic.com",
   codexUpstreamBaseUrl: "https://chatgpt.com/backend-api/codex",
   switchThreshold: 0.98,
+  accountSelection: "stay" as const,
   parentMode: "proxy" as const,
 };
 
@@ -26,6 +27,14 @@ const switchThresholdSchema = z
 
 export const parentModeSchema = z.enum(["proxy", "isolate"]);
 
+export const accountSelectionSchema = z.enum([
+  "stay",
+  "first",
+  "spread",
+  "expiring-first",
+]);
+export type AccountSelection = z.infer<typeof accountSelectionSchema>;
+
 export const accountPoolConfigSchema = z
   .object({
     anthropicUpstreamBaseUrl: httpUrlSchema.default(
@@ -36,6 +45,9 @@ export const accountPoolConfigSchema = z
     ),
     switchThreshold: switchThresholdSchema.default(
       DEFAULT_ACCOUNT_POOL_CONFIG.switchThreshold,
+    ),
+    accountSelection: accountSelectionSchema.default(
+      DEFAULT_ACCOUNT_POOL_CONFIG.accountSelection,
     ),
     parentMode: parentModeSchema.default(
       DEFAULT_ACCOUNT_POOL_CONFIG.parentMode,
@@ -50,6 +62,7 @@ export const accountPoolConfigSetInputSchema = z
     anthropicUpstreamBaseUrl: httpUrlSchema.optional(),
     codexUpstreamBaseUrl: httpUrlSchema.optional(),
     switchThreshold: switchThresholdSchema.optional(),
+    accountSelection: accountSelectionSchema.optional(),
     parentMode: parentModeSchema.optional(),
   })
   .strict();
@@ -339,6 +352,21 @@ export const accountSummarySchema = storedAccountSchema.extend({
 });
 
 export type AccountSummary = z.infer<typeof accountSummarySchema>;
+
+export function accountPlan(
+  account: Pick<AccountSummary, "subscriptionType" | "rateLimitTier">,
+): { id: string; label: string } | null {
+  const tier = account.rateLimitTier ?? "";
+  if (/max_20x/u.test(tier)) return { id: "ultra", label: "Ultra" };
+  if (/max_\d+x/u.test(tier)) return { id: "max", label: "Max" };
+  const subscription = account.subscriptionType;
+  return subscription
+    ? {
+        id: subscription.toLowerCase(),
+        label: subscription.charAt(0).toUpperCase() + subscription.slice(1),
+      }
+    : null;
+}
 
 export const hubTokenSummarySchema = z
   .object({

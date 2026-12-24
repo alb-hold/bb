@@ -1265,9 +1265,9 @@ export function make(raw: string): ThreadDelta {
     ).toEqual([]);
   });
 
-  it("only assumes 0 open background work for legacy codex, acp, and pi workers", () => {
+  it("only assumes 0 open background work for legacy acp and pi workers", () => {
     expect(legacyWorkerAssumesZeroOpenBackgroundWork("provider-codex")).toBe(
-      true,
+      false,
     );
     expect(legacyWorkerAssumesZeroOpenBackgroundWork("provider-acp")).toBe(
       true,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   useQueryClient,
   type QueryClient,
@@ -6,19 +6,24 @@ import {
 } from "@tanstack/react-query";
 import type { ThreadTimelineResponse, TimelineRow } from "@bb/server-contract";
 import {
+  appendPendingSteerRows,
   areTimelinePaginationCursorsEqual,
   buildLoadedTimelineState,
   mergeLoadedTimelineWithLatest,
   prependOlderTimelineRows,
   recoverLoadedTimelineAfterStaleCursor,
+  releaseLoadedRowsAboveLatestWindow,
   resolveLoadedTimelineSurfaceKey,
   type LoadedTimelineState,
 } from "@bb/client-core";
-import { hasThreadTimelineUnseenEvents } from "@/hooks/cache-owners/thread-timeline-unseen-events";
+import {
+  hasThreadTimelineUnseenEvents,
+  subscribeThreadTimelineUnseenEvents,
+} from "@/hooks/cache-owners/thread-timeline-unseen-events";
 import { useConnectionAwareQueryState } from "@/hooks/queries/connection-aware-query-state";
 import { threadTimelineQueryKey } from "@/hooks/queries/query-keys";
 import { isTransientReadError } from "@/hooks/queries/query-helpers";
-import { useThreadTimeline } from "@/hooks/queries/thread-panel-queries";
+import { useThreadTimeline } from "@/hooks/queries/thread-detail-queries";
 import { BbHttpError, sdk } from "@/lib/sdk";
 
 type TimelineQueryResultProp =
@@ -56,6 +61,7 @@ export interface UseThreadTimelineControllerResult {
   isCatchingUpTimeline: boolean;
   isLoadingOlderTimelineRows: boolean;
   loadOlderTimelineRows: () => Promise<void>;
+  releaseRowsAboveLatestWindow: () => void;
   pendingTodos: ThreadTimelineResponse["pendingTodos"];
   timelineError: Error | null;
   timelineLoading: boolean;
@@ -370,10 +376,24 @@ export function useThreadTimelineController({
     threadId,
     updateLoadedTimeline,
   ]);
-  const timelineRows =
+  const releaseRowsAboveLatestWindow = useCallback(() => {
+    if (latestTimeline === undefined) return;
+    updateLoadedTimeline((current) =>
+      releaseLoadedRowsAboveLatestWindow({
+        current,
+        latestTimeline,
+        surfaceKey,
+      }),
+    );
+  }, [latestTimeline, surfaceKey, updateLoadedTimeline]);
+  const loadedRows =
     loadedTimeline.surfaceKey === surfaceKey && loadedTimeline.rows.length > 0
       ? loadedTimeline.rows
       : (latestTimeline?.rows ?? []);
+  const timelineRows = appendPendingSteerRows(
+    loadedRows,
+    latestTimeline?.pendingSteers ?? [],
+  );
   const hasResolvedTimeline =
     latestTimelineQuery.data !== undefined || timelineRows.length > 0;
   const timelineQueryState = useConnectionAwareQueryState({
@@ -390,13 +410,18 @@ export function useThreadTimelineController({
     (!hasResolvedTimeline &&
       (timelineQueryState.status === "loading" ||
         latestTimelineQuery.isFetching));
+  const hasLiveUnseenTimelineEvents = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) =>
+        subscribeThreadTimelineUnseenEvents(queryClient, threadId, listener),
+      [queryClient, threadId],
+    ),
+    () => hasThreadTimelineUnseenEvents(queryClient, threadId),
+  );
   const isCatchingUpTimeline =
-    enabled &&
-    hasThreadTimelineUnseenEvents(queryClient, threadId) &&
-    timelineRows.length > 0;
+    enabled && hasLiveUnseenTimelineEvents && timelineRows.length > 0;
   const hasUnseenTimelineEvents =
-    hadUnseenTimelineEventsOnOpen ||
-    hasThreadTimelineUnseenEvents(queryClient, threadId);
+    hadUnseenTimelineEventsOnOpen || hasLiveUnseenTimelineEvents;
   const timelineError =
     timelineLoading || timelineQueryState.status !== "unavailable"
       ? null
@@ -418,6 +443,7 @@ export function useThreadTimelineController({
     isCatchingUpTimeline,
     isLoadingOlderTimelineRows,
     loadOlderTimelineRows,
+    releaseRowsAboveLatestWindow,
     pendingTodos: latestTimeline?.pendingTodos ?? null,
     timelineError,
     timelineLoading,

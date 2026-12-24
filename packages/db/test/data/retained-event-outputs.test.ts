@@ -27,8 +27,9 @@ import type {
   SlowDbQueryLogFields,
 } from "../../src/connection.js";
 
-const COMMAND_LIMITS = getCompletedEventOutputTruncationLimits("commandExecution");
+import { getOwnerUserId } from "../../src/data/users.js";
 
+const COMMAND_LIMITS = getCompletedEventOutputTruncationLimits("commandExecution");
 function setup(options: CreateConnectionOptions = {}) {
   const db = createMigratedConnection(options);
   const host = upsertHost(db, noopNotifier, {
@@ -43,10 +44,12 @@ function setup(options: CreateConnectionOptions = {}) {
     },
   });
   const source = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
   });
   const target = createThread(db, noopNotifier, {
+    createdByUserId: getOwnerUserId(db),
     projectId: project.id,
     providerId: "codex",
   });

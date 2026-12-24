@@ -25,6 +25,7 @@ const SESSION_MS = 180_000;
 function receiptRuntime(lastEvidenceAt: number): ThreadRuntimeState {
   return {
     displayStatus: "active",
+    failure: null,
     nativeActivity: {
       lastEvidenceAt,
       freshForMs: 90_000,
@@ -90,6 +91,7 @@ describe("native activity header flicker", () => {
           runtime: receiptRuntime(Date.now() - 10),
           activity: makeThreadListEntry().activity,
           latestAttentionAt: seeded.latestAttentionAt,
+          statusChangedAt: seeded.updatedAt,
           updatedAt: seeded.updatedAt,
         };
         act(() => {

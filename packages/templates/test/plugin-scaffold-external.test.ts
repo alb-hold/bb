@@ -25,6 +25,7 @@ import {
   it,
 } from "vitest";
 import { PLUGIN_SDK_VERSION } from "@bb/domain";
+import { omitNpmScriptPolicyEnv } from "@bb/process-utils";
 import { scaffoldPlugin } from "../src/plugin-scaffold.js";
 
 const execFileAsync = promisify(execFile);
@@ -311,6 +312,10 @@ async function installPackedSdk(
       "--cache",
       join(targetDir, ".npm-cache"),
       "--ignore-scripts",
+      // npm 10 runs `prepare` for linked folder dependencies even with
+      // --ignore-scripts (cross-spawn's is `husky`); it skips that rebuild
+      // only when bin links are off too. None of these packages has a bin.
+      "--no-bin-links",
       "--legacy-peer-deps",
       "--no-package-lock",
       "--no-save",
@@ -319,7 +324,7 @@ async function installPackedSdk(
       tarball,
       ...Object.keys(manifest.dependencies).map(packageRoot),
     ],
-    { cwd: targetDir },
+    { cwd: targetDir, env: omitNpmScriptPolicyEnv(process.env) },
   );
 }
 

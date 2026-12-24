@@ -1,4 +1,5 @@
 import type { NativeTerminalThreadReply } from "@bb/server-contract";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { MarkdownPreview } from "@/components/ui/markdown-preview";
 
 interface NativeThreadMirrorSectionProps {
@@ -40,9 +41,10 @@ export function NativeThreadMirrorSection({
             data-native-terminal-starting=""
             role="status"
           >
-            <span
+            <ActivityMotion
+              motion="pulse"
               aria-hidden="true"
-              className="size-1.5 shrink-0 animate-pulse rounded-full bg-muted-foreground"
+              className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
             />
             <span>Starting terminal…</span>
           </div>

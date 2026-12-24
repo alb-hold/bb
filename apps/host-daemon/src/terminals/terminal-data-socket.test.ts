@@ -169,7 +169,7 @@ describe("terminal data socket", () => {
     expect(fixture.frames).toEqual([output(0), output(1), output(2)]);
 
     const inbound: TerminalDataSocketInboundMessage[] = [
-      { type: "terminal.flow-control", terminalId: "term_1", enabled: true },
+      { type: "terminal.stream", terminalId: "term_1", enabled: true },
       { type: "terminal.input", terminalId: "term_1", dataBase64: "bHM=" },
       { type: "terminal.ack", terminalId: "term_1", nextSeq: 3 },
     ];

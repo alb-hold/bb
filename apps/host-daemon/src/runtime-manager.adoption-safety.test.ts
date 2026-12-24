@@ -100,6 +100,8 @@ async function startTurnThenDetach(label: string) {
   await entry.runtime.startThread({
     bridgeLaunch,
     environmentId: "env-1",
+    additionalDirectories: [],
+    additionalWorkspaceWriteRoots: [],
     threadId: "t1",
     projectId: "p1",
     providerId: "fake",
@@ -108,6 +110,8 @@ async function startTurnThenDetach(label: string) {
   await entry.runtime.runTurn({
     threadId: "t1",
     clientRequestId: "creq_777777777a",
+    additionalDirectories: [],
+    additionalWorkspaceWriteRoots: [],
     input: [{ type: "text", text: "delay:30000 stream:2", mentions: [] }],
     options: runtimeOptions,
   });
@@ -290,6 +294,8 @@ describe("bridge worker adoption safety", () => {
       await entry.runtime.startThread({
         bridgeLaunch,
         environmentId: "env-1",
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
         threadId,
         projectId: "p1",
         providerId: "fake",
@@ -359,6 +365,8 @@ describe("bridge worker adoption safety", () => {
         ),
       }),
       environmentId: "env-1",
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       threadId: "t2",
       projectId: "p1",
       providerId: "fake",

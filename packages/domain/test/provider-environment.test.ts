@@ -22,11 +22,10 @@ describe("maskResolvedProviderEnvironmentEntries", () => {
     ).toEqual([
       { name: "PATH", source: "shell", value: "/fake/shell/bin" },
       { name: "BB_THREAD_ID", source: "shell", value: "thr_fake" },
-      { name: "GH_TOKEN", source: "shell", value: { masked: true } },
+      { name: "GH_TOKEN", source: "shell" },
       {
         name: "FAKE_PLUGIN_TOKEN",
         source: { plugin: "fake-pool" },
-        value: { masked: true },
         reason: "Route the agent through the fake pool",
       },
     ]);

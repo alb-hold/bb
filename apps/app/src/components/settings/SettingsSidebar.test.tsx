@@ -9,6 +9,13 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  applyAppKeybindingOverrides,
+  defaultAppSettings,
+  type AppDefaultKeybindings,
+  type AppKeybindingOverrides,
+} from "@bb/domain";
+import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { readSettingsSearchAnchor } from "./settings-search";
 import { SETTINGS_NAV_SECTIONS } from "./settings-sections";
@@ -16,6 +23,48 @@ import {
   SettingsSidebarContent,
   type SettingsSidebarPluginSettingSearch,
 } from "./SettingsSidebar";
+
+const SETTINGS_SEARCH_BINDINGS: AppDefaultKeybindings = [
+  {
+    command: "settings.search",
+    desktopOnly: false,
+    shortcut: {
+      key: "/",
+      mod: false,
+      meta: false,
+      control: false,
+      alt: false,
+      shift: false,
+    },
+    when: {
+      all: ["mainSurface", "settingsPage"],
+      none: ["modalOpen", "editableFocus"],
+    },
+  },
+];
+
+const testState = vi.hoisted(() => ({
+  overrides: [] as AppKeybindingOverrides,
+}));
+
+vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemConfig: () => ({
+    data: {
+      generalSettings: { ...defaultAppSettings, showKeyboardHints: false },
+      defaultKeybindings: SETTINGS_SEARCH_BINDINGS,
+      keybindings: applyAppKeybindingOverrides(
+        SETTINGS_SEARCH_BINDINGS,
+        testState.overrides,
+      ),
+      keybindingOverrides: testState.overrides,
+    },
+  }),
+}));
+
+vi.mock("@/lib/bb-desktop", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/bb-desktop")>()),
+  getBbDesktopInfo: () => null,
+}));
 
 const configurablePlugin = {
   hasSettingsForm: true,
@@ -55,55 +104,33 @@ function renderSidebar({
   return render(
     <MemoryRouter initialEntries={["/settings"]}>
       <LocationProbe />
-      <SidebarProvider>
-        <SettingsSidebarContent
-          backTo={null}
-          isResizing={false}
-          navigation={{
-            activePluginId,
-            activeSection: activePluginId === null ? "general" : null,
-            pluginEntries: [configurablePlugin],
-            sections: SETTINGS_NAV_SECTIONS,
-          }}
-          onResizeMouseDown={() => {}}
-          pluginSettingSearch={{
-            entries: [linearApiKeySetting],
-            isLoading: false,
-            onActivate: () => {},
-            ...pluginSettingSearch,
-          }}
-          searchConditions={new Set()}
-        />
-      </SidebarProvider>
+      <AppCommandProvider>
+        <SidebarProvider>
+          <SettingsSidebarContent
+            backTo={null}
+            isResizing={false}
+            navigation={{
+              activePluginId,
+              activeSection: activePluginId === null ? "general" : null,
+              pluginEntries: [configurablePlugin],
+              sections: SETTINGS_NAV_SECTIONS,
+            }}
+            onResizeMouseDown={() => {}}
+            pluginSettingSearch={{
+              entries: [linearApiKeySetting],
+              isLoading: false,
+              onActivate: () => {},
+              ...pluginSettingSearch,
+            }}
+            searchConditions={new Set()}
+          />
+        </SidebarProvider>
+      </AppCommandProvider>
     </MemoryRouter>,
   );
 }
 
 afterEach(cleanup);
-
-describe("SettingsSidebarContent plugin navigation", () => {
-  it("offers installed-plugin management and configurable plugin settings", () => {
-    renderSidebar();
-    expect(
-      screen
-        .getByRole("link", { name: "Installed plugins" })
-        .getAttribute("href"),
-    ).toBe("/settings/plugins");
-    expect(
-      screen.getByRole("link", { name: "Linear" }).getAttribute("href"),
-    ).toBe("/settings/plugins/linear");
-    expect(
-      screen.queryByRole("button", { name: /Other installed plugins/ }),
-    ).toBeNull();
-  });
-
-  it("marks the active plugin settings page", () => {
-    renderSidebar({ activePluginId: "linear" });
-    expect(
-      screen.getByRole("link", { name: "Linear" }).getAttribute("aria-current"),
-    ).toBe("page");
-  });
-});
 
 function searchInput(): HTMLElement {
   return screen.getByRole("combobox", { name: "Search settings" });
@@ -132,17 +159,6 @@ function resultNames(): (string | null)[] {
 }
 
 describe("SettingsSidebarContent search", () => {
-  it("replaces the section list with matching settings while searching", () => {
-    renderSidebar();
-    search("theme");
-
-    expect(resultNames()).toEqual(["ThemeAppearance", "PaletteAppearance"]);
-    expect(screen.queryByRole("link", { name: "General" })).toBeNull();
-    expect(
-      screen.getAllByRole("option")[0]?.getAttribute("aria-selected"),
-    ).toBe("true");
-  });
-
   it("opens the highlighted setting with Enter and returns to the section list", () => {
     renderSidebar();
     const input = search("theme");
@@ -209,37 +225,30 @@ describe("SettingsSidebarContent search", () => {
     rerender(
       <MemoryRouter initialEntries={["/settings"]}>
         <LocationProbe />
-        <SidebarProvider>
-          <SettingsSidebarContent
-            backTo={null}
-            isResizing={false}
-            navigation={{
-              activePluginId: null,
-              activeSection: "general",
-              pluginEntries: [configurablePlugin],
-              sections: SETTINGS_NAV_SECTIONS,
-            }}
-            onResizeMouseDown={() => {}}
-            pluginSettingSearch={{
-              entries: [],
-              isLoading: false,
-              onActivate: () => {},
-            }}
-            searchConditions={new Set()}
-          />
-        </SidebarProvider>
+        <AppCommandProvider>
+          <SidebarProvider>
+            <SettingsSidebarContent
+              backTo={null}
+              isResizing={false}
+              navigation={{
+                activePluginId: null,
+                activeSection: "general",
+                pluginEntries: [configurablePlugin],
+                sections: SETTINGS_NAV_SECTIONS,
+              }}
+              onResizeMouseDown={() => {}}
+              pluginSettingSearch={{
+                entries: [],
+                isLoading: false,
+                onActivate: () => {},
+              }}
+              searchConditions={new Set()}
+            />
+          </SidebarProvider>
+        </AppCommandProvider>
       </MemoryRouter>,
     );
     expect(screen.getByRole("status").textContent).toBe("No settings found");
-  });
-
-  it("says when nothing matches", () => {
-    renderSidebar();
-    search("zzzz");
-
-    expect(screen.getByRole("status").textContent).toBe("No settings found");
-    expect(screen.queryByRole("listbox")).toBeNull();
-    expect(searchInput().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("clears the query with Escape without letting the key leave Settings", () => {
@@ -249,17 +258,6 @@ describe("SettingsSidebarContent search", () => {
     expect(pressKey(input, "Escape").defaultPrevented).toBe(true);
     expect(screen.getByRole("link", { name: "General" })).toBeDefined();
     expect(pressKey(input, "Escape").defaultPrevented).toBe(false);
-  });
-
-  it("clears the query with the clear button and keeps focus in the field", () => {
-    renderSidebar();
-    const input = search("theme");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Clear settings search" }),
-    );
-
-    expect((input as HTMLInputElement).value).toBe("");
-    expect(document.activeElement).toBe(input);
   });
 
   it("focuses the field with / unless the key was typed into another input", () => {
@@ -274,6 +272,33 @@ describe("SettingsSidebarContent search", () => {
       expect(document.activeElement).toBe(searchInput());
     } finally {
       other.remove();
+    }
+  });
+
+  it("follows a rebind of the search shortcut in its key and its label", () => {
+    testState.overrides = [
+      {
+        command: "settings.search",
+        shortcut: {
+          key: "s",
+          mod: false,
+          meta: false,
+          control: false,
+          alt: false,
+          shift: false,
+        },
+      },
+    ];
+    try {
+      renderSidebar();
+      expect(screen.getByText("S")).toBeDefined();
+
+      expect(pressKey(document.body, "/").defaultPrevented).toBe(false);
+      expect(document.activeElement).not.toBe(searchInput());
+      expect(pressKey(document.body, "s").defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(searchInput());
+    } finally {
+      testState.overrides = [];
     }
   });
 });

@@ -12,9 +12,11 @@ import type {
 import { parseExtensionKind } from "@bb/domain";
 import type { ProviderHealth } from "@bb/host-daemon-contract";
 import type {
+  experimental_PluginProviderPlacement as PluginProviderPlacement,
   PluginProviderExtensionKindDeclaration,
   PluginProviderOptionsContext,
 } from "@get-bb/plugin-sdk";
+import type { ServerBridgeRuntime } from "./server-bridge-runtime.js";
 import { providerAlreadyRegisteredMessage } from "@get-bb/plugin-sdk/internal/host-policy";
 
 export interface ProviderHealthCacheKey {
@@ -46,6 +48,8 @@ export interface ProviderRegistration {
   bridgeOptions: Readonly<Record<string, JsonValue>>;
   extensionKinds: ProviderExtensionKindSchemas;
   visibility: "always" | "installed";
+  placement: PluginProviderPlacement;
+  serverBridge: ServerBridgeRuntime | null;
   pluginId: string;
   fallbackModels: readonly AvailableModel[];
   /** The provider's declared model for child threads, if it declared one. */
@@ -58,8 +62,15 @@ export interface ProviderRegistration {
   deriveProviderOptions: (
     context: Omit<PluginProviderOptionsContext, "settings">,
   ) => Readonly<Record<string, JsonValue>>;
+  reportBridgeFailure: (failure: ProviderBridgeFailure) => void;
   icon?: { bytes: Uint8Array; contentType: string; hash: string };
   iconNames: ReadonlySet<string>;
+}
+
+export interface ProviderBridgeFailure {
+  hostId: string;
+  operation: string;
+  message: string;
 }
 
 const PROVIDER_INSTALLED_CACHE_TTL_MS = 5 * 60_000;
@@ -87,6 +98,7 @@ export interface ProviderRegistryService {
     value: Promise<ProviderDiscoveredHealthStatus>,
   ): void;
   forgetInstalledKey(key: ProviderHealthCacheKey): void;
+  forgetInstalledForHost(hostId: string): void;
   forgetAllInstalled(): void;
   getServerCapabilities(providerId: string): ProviderServerCapabilities | null;
   getSupportedPermissionModes(
@@ -371,6 +383,10 @@ export function createProviderRegistryService(
       const statusEntries = installedStatusByHostId.get(key.hostId);
       statusEntries?.delete(key.providerId);
       if (statusEntries?.size === 0) installedStatusByHostId.delete(key.hostId);
+    },
+
+    forgetInstalledForHost(hostId) {
+      installedByHostId.delete(hostId);
     },
 
     forgetAllInstalled() {

@@ -186,18 +186,17 @@ describe("ThreadStatusGlyph", () => {
 
   it("shimmers named work and spins the runtime glyph unless motion is reduced", () => {
     const { rerender } = render(<ThreadStatusGlyph indicator="workflow" />);
-    const workflow = screen.getByLabelText("Workflow running");
-    expect(Array.from(workflow.classList)).toContain("animate-shine-icon");
-    expect(Array.from(workflow.classList)).toContain(
+    const workflow = screen.getByLabelText("Workflow running").closest("[data-motion]");
+    expect(workflow?.getAttribute("data-motion")).toBe("shine");
+    expect(Array.from(workflow?.classList ?? [])).toContain("bb-motion-shine");
+    expect(Array.from(workflow?.classList ?? [])).toContain(
       SIDEBAR_WORKING_STATUS_COLOR_CLASS,
     );
 
     rerender(<ThreadStatusGlyph indicator="runtime" />);
-    const runtime = screen.getByLabelText("Thread working");
-    expect(Array.from(runtime.classList)).toContain("animate-spin");
-    expect(Array.from(runtime.classList)).toContain(
-      "motion-reduce:animate-none",
-    );
+    const runtime = screen.getByLabelText("Thread working").closest("[data-motion]");
+    expect(runtime?.getAttribute("data-motion")).toBe("spin");
+    expect(Array.from(runtime?.classList ?? [])).toContain("bb-motion-spin");
   });
 
   it("draws unread success as a dot and nothing for none", () => {
@@ -233,7 +232,9 @@ describe("ThreadStatusGlyph", () => {
 
       const glyph = screen.getByLabelText(label);
       expect(glyph.getAttribute("data-icon")).toBe(icon);
-      expect(Array.from(glyph.classList)).toContain(colorClass);
+      const target =
+        indicator === "working" ? glyph.closest("[data-motion]") : glyph;
+      expect(Array.from(target?.classList ?? [])).toContain(colorClass);
     },
   );
 
@@ -248,11 +249,9 @@ describe("ThreadStatusGlyph", () => {
   it("spins the working glyph unless motion is reduced", () => {
     render(<ThreadStatusGlyph indicator="working" />);
 
-    const working = screen.getByLabelText("Working");
-    expect(Array.from(working.classList)).toContain("animate-spin");
-    expect(Array.from(working.classList)).toContain(
-      "motion-reduce:animate-none",
-    );
+    const working = screen.getByLabelText("Working").closest("[data-motion]");
+    expect(working?.getAttribute("data-motion")).toBe("spin");
+    expect(Array.from(working?.classList ?? [])).toContain("bb-motion-spin");
   });
 
   it("hides a status glyph from assistive technology when the row labels it", () => {
@@ -295,7 +294,7 @@ describe("ThreadStatusGlyph", () => {
   });
 
   it.each([
-    ["running", "animate-shine-icon"],
+    ["running", "bb-motion-shine"],
     ["success", SIDEBAR_SUCCESS_STATUS_COLOR_CLASS],
     ["error", "text-destructive"],
   ] as const)("draws a %s row status with its tone", (tone, className) => {
@@ -308,7 +307,9 @@ describe("ThreadStatusGlyph", () => {
 
     const status = screen.getByLabelText("Improving");
     expect(status.getAttribute("data-icon")).toBe("AiContentGenerator01");
-    expect(Array.from(status.classList)).toContain(className);
+    const target =
+      tone === "running" ? status.closest("[data-motion]") : status;
+    expect(Array.from(target?.classList ?? [])).toContain(className);
     expect(screen.queryByLabelText("Thread has unsubmitted draft")).toBeNull();
   });
 

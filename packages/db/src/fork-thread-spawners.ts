@@ -1,4 +1,17 @@
-import type { DbConnection } from "./connection.js";
+import {
+  prepareCachedQuery,
+  type DbConnection,
+  type DbQueryConnection,
+} from "./connection.js";
+
+function prepareGetThreadSpawner(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<
+    [string],
+    { spawnedByThreadId: string }
+  >(
+    `SELECT spawned_by_thread_id AS spawnedByThreadId FROM fork_thread_spawners WHERE thread_id = ?`,
+  );
+}
 
 // Which thread spawned a thread, when an agent created it from inside another
 // thread (the CLI sends BB_THREAD_ID) without parenting it. A thread with a
@@ -30,10 +43,6 @@ export function getThreadSpawner(
   db: DbConnection,
   threadId: string,
 ): string | null {
-  const row = db.$client
-    .prepare(
-      `SELECT spawned_by_thread_id AS spawnedByThreadId FROM fork_thread_spawners WHERE thread_id = ?`,
-    )
-    .get(threadId) as { spawnedByThreadId: string } | undefined;
+  const row = prepareCachedQuery(db, prepareGetThreadSpawner).get(threadId);
   return row?.spawnedByThreadId ?? null;
 }

@@ -50,6 +50,85 @@ it("preserves a restarting host status while usage is temporarily unavailable", 
   }
 });
 
+it.each([{ machineIds: null }, { machineIds: ["host"] }])(
+  "resolves resource metadata without native usage support for $machineIds",
+  async ({ machineIds }) => {
+    const host = createFakePluginHost({
+      pluginId: "provider-usage",
+      sdk: {
+        system: { config: async () => ({ primaryHostId: null }) },
+        hosts: {
+          list: async () => [
+            makeHostResponse({ id: "host", status: "connected" }),
+          ],
+        },
+        providers: {
+          list: async (input) =>
+            input?.capability === "usage" ||
+            (machineIds !== null && input?.hostId !== "host")
+              ? []
+              : [
+                  {
+                    id: "external-agent",
+                    displayName: "External Agent",
+                    logoUrl: "/external-agent.svg",
+                    icon: { glyph: "external/agent" },
+                  },
+                  {
+                    id: "unused-agent",
+                    displayName: "Unused Agent",
+                    logoUrl: null,
+                  },
+                ],
+        },
+        plugins: {
+          experimental_discoverRpc: async () => [
+            {
+              pluginId: "quota",
+              displayName: "Quota",
+              method: usageListMethod,
+            },
+          ],
+          callRpc: async () => ({
+            resources: [
+              {
+                id: "account",
+                providerId: "external-agent",
+                scope: { kind: "host", hostId: "host", hostName: "Host" },
+              },
+            ],
+          }),
+        },
+      },
+    });
+    plugin(host.bb);
+    try {
+      const snapshot = await host.harness.behavior.callRpc("getUsage", {
+        force: false,
+        machineIds,
+        providerIds: [],
+        maxAgeMs: 0,
+      });
+      expect(snapshot).toMatchObject({
+        machines: [
+          {
+            providers: [
+              {
+                providerId: "external-agent",
+                displayName: "External Agent",
+                logoUrl: "/external-agent.svg",
+                icon: { glyph: "external/agent" },
+              },
+            ],
+          },
+        ],
+      });
+    } finally {
+      await host.harness.lifecycle.dispose();
+    }
+  },
+);
+
 it("lists cheaply, fetches only an explicit source/provider, preserves per-account failures, and evicts removed resources", async () => {
   let enabled = true;
   let failure = false;
@@ -96,7 +175,18 @@ it("lists cheaply, fetches only an explicit source/provider, preserves per-accou
               },
             ],
           };
-    if (failure || failedResourceId === input.resourceId)
+    if (failure && input.resourceId === "claude") {
+      return {
+        observedAt: null,
+        usage: {
+          status: "error",
+          message: "Subscription required.",
+          accountEmail: null,
+          planLabel: null,
+        },
+      };
+    }
+    if ((failure && input.resourceId === "work") || failedResourceId === input.resourceId)
       throw new Error("Upstream failed");
     return {
       observedAt: 123,
@@ -191,16 +281,12 @@ it("lists cheaply, fetches only an explicit source/provider, preserves per-accou
       ...request,
       providerIds: ["codex"],
     });
-    await host.harness.behavior.callRpc("getUsage", {
-      ...request,
-      providerIds: ["claude-code"],
-    });
     expect(
       rpc.mock.calls
         .filter(([args]) => args.method === usageFetchMethod)
         .map(([args]) => args.input.resourceId)
         .sort(),
-    ).toEqual(["claude", "host", "personal", "work"]);
+    ).toEqual(["host", "personal", "work"]);
     rpc.mockClear();
     const target = {
       ...request,
@@ -232,7 +318,7 @@ it("lists cheaply, fetches only an explicit source/provider, preserves per-accou
     expect(
       await host.harness.behavior.callRpc("getUsage", {
         ...target,
-        providerIds: ["codex"],
+        providerIds: ["codex", "claude-code"],
         force: true,
       }),
     ).toMatchObject({
@@ -242,9 +328,12 @@ it("lists cheaply, fetches only an explicit source/provider, preserves per-accou
           id: "source:pool",
           error: null,
           providers: [
-            { usage: { status: "error" } },
-            { usage: { status: "error" } },
             { usage: { status: "ok" } },
+            {
+              usage: { status: "ok" },
+              refreshError: "Usage could not be refreshed.",
+            },
+            { usage: { status: "error", message: "Subscription required." } },
           ],
         },
       ],
@@ -265,8 +354,15 @@ it("lists cheaply, fetches only an explicit source/provider, preserves per-accou
           error: null,
           providers: [
             { id: "pool:personal", usage: { status: "ok" } },
-            { id: "pool:work", usage: { status: "error" } },
-            { id: "pool:claude", usage: { status: "ok" } },
+            {
+              id: "pool:work",
+              usage: { status: "ok" },
+              refreshError: "Usage could not be refreshed.",
+            },
+            {
+              id: "pool:claude",
+              usage: { status: "error", message: "Subscription required." },
+            },
           ],
         },
       ],

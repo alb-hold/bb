@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm";
 import { sql } from "drizzle-orm";
-import type { DbConnection, DbQueryConnection } from "./connection.js";
+import {
+  prepareCachedQuery,
+  rootConnectionOf,
+  type DbConnection,
+  type DbQueryConnection,
+} from "./connection.js";
 import { forkThreadRowStates } from "./schema.js";
 import {
   threadListEnrichmentScopePredicate,
@@ -214,18 +219,41 @@ export function raiseThreadRowProgressOutputSeqs(
   `);
 }
 
+function prepareListThreadRowStatesByIds(db: DbQueryConnection) {
+  return (db as DbConnection).$client.prepare<
+    [string, number],
+    StoredThreadRowState & { threadId: string }
+  >(
+    `SELECT thread_id AS threadId, statuses_json AS statusesJson,
+       progress_json AS progressJson, updated_at AS updatedAt
+     FROM fork_thread_row_states
+     WHERE thread_id IN (SELECT value FROM json_each(?))
+       AND updated_at >= ?`,
+  );
+}
+
 export function listThreadRowStatesByScope(
   db: DbQueryConnection,
   scope: ThreadListEnrichmentScope,
   nowMs = Date.now(),
 ): Map<string, ThreadRowState> {
-  const rows = db.all<StoredThreadRowState & { threadId: string }>(sql`
-    SELECT thread_id AS threadId, statuses_json AS statusesJson,
-      progress_json AS progressJson, updated_at AS updatedAt
-    FROM fork_thread_row_states
-    WHERE ${threadListEnrichmentScopePredicate(sql`thread_id`, scope)}
-      AND updated_at >= ${nowMs - THREAD_ROW_STATE_TTL_MS}
-  `);
+  const cutoff = nowMs - THREAD_ROW_STATE_TTL_MS;
+  const root = rootConnectionOf(db);
+  const rows =
+    scope.kind === "ids" && root !== undefined
+      ? scope.ids.length === 0
+        ? []
+        : prepareCachedQuery(root, prepareListThreadRowStatesByIds).all(
+            JSON.stringify(scope.ids),
+            cutoff,
+          )
+      : db.all<StoredThreadRowState & { threadId: string }>(sql`
+          SELECT thread_id AS threadId, statuses_json AS statusesJson,
+            progress_json AS progressJson, updated_at AS updatedAt
+          FROM fork_thread_row_states
+          WHERE ${threadListEnrichmentScopePredicate(sql`thread_id`, scope)}
+            AND updated_at >= ${cutoff}
+        `);
   const states = new Map<string, ThreadRowState>();
   for (const row of rows) {
     const state = threadRowStateSchema.parse({

@@ -44,7 +44,7 @@ import {
   AUTOMATIONS_PLUGIN_ID,
   getPluginPanelRoutePath,
   getRootComposeRoutePath,
-  getThreadRoutePath,
+  getThreadLocationPath,
   SETTINGS_ROUTE_PATH,
 } from "@/lib/route-paths";
 import {
@@ -73,9 +73,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/components/commands/AppCommandProvider", () => ({
   useAppCommandRunner: () => ({
     dispatch: mocks.dispatch,
-    isCommandAvailable: () => true,
   }),
   useAppCommandShortcut: () => null,
+  useIsAppCommandAvailable: () => true,
   useIsAppCommandModifierHeld: () => false,
 }));
 
@@ -152,7 +152,7 @@ vi.mock("@/components/provider-cli/provider-cli-install", async (original) => ({
   }),
 }));
 
-const THREAD_PATH = getThreadRoutePath({
+const THREAD_PATH = getThreadLocationPath({
   projectId: "proj_one",
   threadId: "thr_one",
 });
@@ -333,6 +333,20 @@ await SidebarVisibilityCustomize.preload();
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  setPluginSlotRegistrations(
+    "bb--skills",
+    registrationSet({
+      navPanels: [
+        {
+          id: "library",
+          title: "Skills",
+          icon: "Zap",
+          path: "library",
+          component: () => null,
+        },
+      ],
+    }),
+  );
   resetPluginFrontendBootStateForTest();
   markPluginFrontendsSettled();
   window.localStorage.clear();
@@ -512,6 +526,29 @@ describe("Rail", () => {
     expect(railLabels().indexOf("Demo archive")).toBeGreaterThan(railLabels().indexOf("More"));
   });
 
+  it("opens a remembered plugin panel clicked before its bundle registers", async () => {
+    resetPluginSlotStoreForTest();
+    resetPluginFrontendBootStateForTest();
+    await registerNavigationPlugin();
+    writeLastKnownPluginNavPanelChrome([
+      {
+        pluginId: "demo",
+        id: "board",
+        path: "board",
+        title: "Demo board",
+        icon: "columns",
+        hideFromNavigation: false,
+      },
+    ]);
+    renderRail(THREAD_PATH);
+
+    fireEvent.click(railButton("Demo board"));
+
+    expect(pathname()).toBe(
+      getPluginPanelRoutePath({ pluginId: "demo", path: "board" }),
+    );
+  });
+
   it("drops a remembered plugin panel that never registers once frontends have settled", async () => {
     resetPluginSlotStoreForTest();
     resetPluginFrontendBootStateForTest();
@@ -655,11 +692,18 @@ describe("Rail", () => {
     expect(pathname()).toBe("/");
   });
 
+  it("only offers Skills when its plugin panel exists", () => {
+    renderRail(THREAD_PATH);
+    fireEvent.click(railButton("Skills"));
+    expect(pathname()).toBe("/plugins/bb--skills/library");
+    act(() => setPluginSlotRegistrations("bb--skills", registrationSet({})));
+    expect(railLabels()).not.toContain("Skills");
+  });
+
   it("dismisses the drawer for a plugin panel but not for destinations that swap the list beside the rail", () => {
     renderRail(THREAD_PATH);
 
     fireEvent.click(railButton("Plugins"));
-    fireEvent.click(railButton("Skills"));
     fireEvent.click(railButton("Settings"));
     fireEvent.click(railButton("Home"));
     expect(pathname()).toBe(THREAD_PATH);

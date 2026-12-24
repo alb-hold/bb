@@ -2,10 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeTempDir } from "@bb/test-helpers";
 import { expect, it } from "vitest";
-import {
-  dispatchCommand,
-  dispatchOnlineRpcCommand,
-} from "../../src/command-dispatch.js";
+import { dispatchOnlineRpcCommand } from "../../src/command-dispatch.js";
 import { createHarness } from "./dispatch-helpers.js";
 
 const SETUP_OPERATION = "environment:env-resume:key:setup";
@@ -16,19 +13,19 @@ async function setupFixture(script: string) {
   return path;
 }
 
-function attach(
+function setupHook(
   path: string,
   resumeOnly: boolean,
   operationId = SETUP_OPERATION,
 ) {
   return {
-    type: "environment.attach" as const,
+    type: "environment.hook.run" as const,
     contributedEnv: [],
-    environmentId: "env-resume",
-    initiator: null,
+    resumeOnly,
+    operationId,
     path,
-    setupScriptTimeoutMs: 20_000,
-    setupOperation: { id: operationId, resumeOnly },
+    kind: "setup" as const,
+    timeoutMs: 20_000,
   };
 }
 
@@ -55,12 +52,21 @@ it("joins the in-flight setup of the same operation and runs the script once", a
   const harness = createHarness({ workspacePath: "/tmp/setup-resume-join" });
   const path = await setupFixture(slowSetup);
   const options = harness.dispatchOptions({ dataDir: path });
-  const first = dispatchCommand(attach(path, false), options);
+  const first = dispatchOnlineRpcCommand(
+    setupHook(path, false),
+    options,
+    new AbortController().signal,
+  );
   await waitForFile(path, "started");
-  const resumed = dispatchCommand(attach(path, true), options);
+  const resumed = dispatchOnlineRpcCommand(
+    setupHook(path, true),
+    options,
+    new AbortController().signal,
+  );
   await writeFile(join(path, "proceed"), "");
   const [a, b] = await Promise.all([first, resumed]);
-  expect(b.path).toBe(a.path);
+  expect(a).toEqual({});
+  expect(b).toEqual({});
   expect(await runCount(path)).toBe(1);
 });
 
@@ -68,14 +74,19 @@ it("does not join a setup that belongs to another operation", async () => {
   const harness = createHarness({ workspacePath: "/tmp/setup-resume-other" });
   const path = await setupFixture(slowSetup);
   const options = harness.dispatchOptions({ dataDir: path });
-  const first = dispatchCommand(attach(path, false), options);
+  const first = dispatchOnlineRpcCommand(
+    setupHook(path, false),
+    options,
+    new AbortController().signal,
+  );
   await waitForFile(path, "started");
   await expect(
-    dispatchCommand(
-      attach(path, true, "environment:env-resume:other:setup"),
+    dispatchOnlineRpcCommand(
+      setupHook(path, true, "environment:env-resume:other:setup"),
       options,
+      new AbortController().signal,
     ),
-  ).rejects.toThrow("unknown after interruption");
+  ).rejects.toThrow("outcome is unknown");
   await writeFile(join(path, "proceed"), "");
   await first;
   expect(await runCount(path)).toBe(1);
@@ -103,34 +114,54 @@ it("does not treat an unrelated hook in the same workspace as a running setup", 
     new AbortController().signal,
   );
   await waitForFile(path, "teardown-started");
-  await expect(dispatchCommand(attach(path, true), options)).rejects.toThrow(
-    "unknown after interruption",
-  );
+  await expect(
+    dispatchOnlineRpcCommand(
+      setupHook(path, true),
+      options,
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("outcome is unknown");
   expect(await runCount(path)).toBe(0);
   await writeFile(join(path, "proceed"), "");
   await hook;
 });
 
-it("returns the finished environment when the setup completed before the resume arrived", async () => {
+it("returns the finished setup without rerunning when it completed before the resume arrived", async () => {
   const harness = createHarness({ workspacePath: "/tmp/setup-resume-done" });
   const path = await setupFixture("echo run >> runs\n");
   const options = harness.dispatchOptions({ dataDir: path });
-  const first = await dispatchCommand(attach(path, false), options);
-  const resumed = await dispatchCommand(attach(path, true), options);
-  expect(resumed.path).toBe(first.path);
+  const first = await dispatchOnlineRpcCommand(
+    setupHook(path, false),
+    options,
+    new AbortController().signal,
+  );
+  const resumed = await dispatchOnlineRpcCommand(
+    setupHook(path, true),
+    options,
+    new AbortController().signal,
+  );
+  expect(resumed).toEqual(first);
   expect(await runCount(path)).toBe(1);
 });
 
-it("reports an unknown outcome instead of rerunning a setup that failed before the resume arrived", async () => {
+it("replays the failure instead of rerunning a setup that failed before the resume arrived", async () => {
   const harness = createHarness({ workspacePath: "/tmp/setup-resume-failed" });
   const path = await setupFixture("echo run >> runs\nexit 7\n");
   const options = harness.dispatchOptions({ dataDir: path });
-  await expect(dispatchCommand(attach(path, false), options)).rejects.toThrow(
-    "failed with exit code 7",
-  );
-  await expect(dispatchCommand(attach(path, true), options)).rejects.toThrow(
-    "unknown after interruption",
-  );
+  await expect(
+    dispatchOnlineRpcCommand(
+      setupHook(path, false),
+      options,
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("failed with exit code 7");
+  await expect(
+    dispatchOnlineRpcCommand(
+      setupHook(path, true),
+      options,
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("failed with exit code 7");
   expect(await runCount(path)).toBe(1);
 });
 
@@ -138,10 +169,11 @@ it("reports an unknown outcome for a resume sent to a daemon that never ran the 
   const harness = createHarness({ workspacePath: "/tmp/setup-resume-restart" });
   const path = await setupFixture("echo run >> runs\n");
   await expect(
-    dispatchCommand(
-      attach(path, true),
+    dispatchOnlineRpcCommand(
+      setupHook(path, true),
       harness.dispatchOptions({ dataDir: path }),
+      new AbortController().signal,
     ),
-  ).rejects.toThrow("unknown after interruption");
+  ).rejects.toThrow("outcome is unknown");
   expect(await runCount(path)).toBe(0);
 });

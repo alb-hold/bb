@@ -54,6 +54,7 @@ function recordDispatchHookCalls(): string[][] {
   const registry: HookRegistry = {
     "experimental_thread.configure": [],
     "experimental_thread.route": [],
+    "thread.delete_finalize": [],
     "message.dispatch": [
       {
         pluginId: "send-time-test",
@@ -68,6 +69,7 @@ function recordDispatchHookCalls(): string[][] {
     listHooks: (hook) => registry[hook],
     invokeHook: (_pluginId, _label, run) => invokePluginInline(run),
     decisionTimeoutMs: 10_000,
+    isLoadingPlugins: () => false,
   });
   return calls;
 }
@@ -130,6 +132,7 @@ async function scheduleMessage(
   const thread = getThread(harness.db, threadId);
   if (!thread) throw new Error("expected a thread");
   const response = await acceptThreadSendRequest(harness.deps, {
+    senderUserId: null,
     payload: { input: textInput(text), mode: "auto", sendAt },
     thread,
   });
@@ -344,6 +347,7 @@ describe("a queued bb notice", () => {
         subject: { kind: "thread-batch" as const, count: 2 },
       };
       const row = createQueuedThreadMessage(harness.db, harness.hub, {
+        senderUserId: null,
         threadId: thread.id,
         content: textInput("[bb system]\n\nChild thread updates:"),
         senderThreadId: null,

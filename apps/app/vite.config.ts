@@ -12,17 +12,21 @@ import { sharedUiEnvSeam } from "./vite-shared-ui-seam.js";
 import { cachedReactCompiler } from "./vite-react-compiler.js";
 import { journeyChunkGroups } from "./vite-journey-chunks.js";
 import { pluginZodRuntime } from "./vite-plugin-zod-runtime.js";
+import { corePluginSdkApp } from "./vite-core-plugin-sdk-app.js";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 
 const pluginFrontendEntry = "src/lib/plugin-frontend.ts";
 const threadDetailEntry = "src/views/thread-detail/ThreadDetailView.tsx";
 const rootComposeEntry = "src/views/RootComposeView.tsx";
+const pluginSdkThreadMembersEntry =
+  "src/components/plugin/plugin-sdk-thread-members.ts";
 
 export const sharedViteConfig = {
   plugins: [
     pluginZodRuntime(),
     xtermFaintContrast(),
+    corePluginSdkApp(),
     sharedUiEnvSeam(),
     react(),
     cachedReactCompiler(),
@@ -126,6 +130,18 @@ export const sharedViteConfig = {
               {
                 name: "thread-and-compose",
                 entries: [threadDetailEntry, rootComposeEntry],
+              },
+              {
+                name: "thread-and-sdk-members",
+                entries: [threadDetailEntry, pluginSdkThreadMembersEntry],
+              },
+              {
+                name: "compose-and-sdk-members",
+                entries: [rootComposeEntry, pluginSdkThreadMembersEntry],
+              },
+              {
+                name: "plugin-sdk-thread-members",
+                entries: [pluginSdkThreadMembersEntry],
               },
               {
                 name: "thread-detail",

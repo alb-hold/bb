@@ -1,5 +1,6 @@
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { readdir } from "node:fs/promises";
+import path from "node:path";
 import { createHostProgress } from "bb-environment-provider-host/progress";
 import { emitOutput } from "bb-environment-provider-host/transcript";
 import {
@@ -17,6 +18,12 @@ import {
   resolveWorktreeBaseBranch,
 } from "./host/base-branch.js";
 import {
+  createFolderWorktrees,
+  listFolderRepositories,
+} from "./host/folders.js";
+import {
+  resolveFolderWorktreePaths,
+  resolveManagedEnvironmentRoot,
   resolveWorktreeChildPath,
   resolveRetainedRoot,
   resolveTrashRoot,
@@ -25,10 +32,18 @@ import {
   resolveWorktreeTargetPath,
 } from "./host/paths.js";
 import {
+  claimPoolMember,
+  nameHandedOffBranch,
+  refreshDefaultBase,
+  restorePoolMember,
+} from "./host/handoff.js";
+import {
   createWorktree,
   deleteOwnedBranch,
   inspectWorktreeRemoval,
   listAdoptableWorktrees,
+  nameWorktreeBranch,
+  readNamedWorktreeBranch,
   removeWorktree,
   resolveAdoptableWorktree,
 } from "./host/worktree.js";
@@ -79,15 +94,6 @@ function describeRemovalOutcome(outcome: RemovalOutcome): string {
   return lines.join("\n");
 }
 
-async function removalTargets(
-  dataDir: string,
-  input: { pathKey: string; path: string | null },
-): Promise<string[]> {
-  return input.path === null
-    ? await worktreePathsForPathKey({ dataDir, pathKey: input.pathKey })
-    : [input.path];
-}
-
 async function findProtectedTargets(
   targets: readonly string[],
   attemptRoot: string,
@@ -107,11 +113,7 @@ async function findProtectedTargets(
   return refusals;
 }
 
-async function worktreePathsForPathKey(args: {
-  dataDir: string;
-  pathKey: string;
-}): Promise<string[]> {
-  const root = resolveWorktreeAttemptRoot(args);
+async function childWorktreePaths(root: string): Promise<string[]> {
   try {
     const entries = await readdir(root, { withFileTypes: true });
     return entries
@@ -119,8 +121,7 @@ async function worktreePathsForPathKey(args: {
       .sort((left, right) => (left.name < right.name ? -1 : 1))
       .map((entry) =>
         resolveWorktreeChildPath({
-          dataDir: args.dataDir,
-          pathKey: args.pathKey,
+          environmentRoot: root,
           childName: entry.name,
         }),
       );
@@ -130,6 +131,26 @@ async function worktreePathsForPathKey(args: {
     }
     throw error;
   }
+}
+
+async function environmentWorktreePaths(args: {
+  dataDir: string;
+  pathKey: string;
+  path: string | null;
+}): Promise<string[]> {
+  if (args.path === null) {
+    return childWorktreePaths(resolveWorktreeAttemptRoot(args));
+  }
+  const root = resolveManagedEnvironmentRoot({
+    dataDir: args.dataDir,
+    worktreePath: args.path,
+  });
+  const mainPath = path.resolve(args.path);
+  if (root === null) return [mainPath];
+  return [
+    mainPath,
+    ...(await childWorktreePaths(root)).filter((child) => child !== mainPath),
+  ];
 }
 
 export function createWorktreeHostEntry() {
@@ -169,6 +190,41 @@ export function createWorktreeHostEntry() {
           managedRoot: resolveWorktreesRoot(context.experimental_paths.dataDir),
         });
       },
+      async refreshPoolBase(input, context) {
+        return refreshDefaultBase({
+          sourcePath: input.sourcePath,
+          memberPaths: input.memberPaths,
+          signal: context.signal,
+        });
+      },
+      async restorePoolMember(input, context) {
+        return restorePoolMember({
+          sourcePath: input.sourcePath,
+          path: input.path,
+          placeholder: input.placeholder,
+          signal: context.signal,
+        });
+      },
+      async claimPoolMember(input, context) {
+        return claimPoolMember({
+          sourcePath: input.sourcePath,
+          path: input.path,
+          placeholder: input.placeholder,
+          base: input.base,
+          checkTimeoutMs: input.checkTimeoutMs,
+          signal: context.signal,
+        });
+      },
+      async nameHandedOffBranch(input, context) {
+        await nameHandedOffBranch({
+          path: input.path,
+          fromBranch: input.fromBranch,
+          toBranch: input.toBranch,
+          completionPath: completionPathForWorktree(input.path),
+          signal: context.signal,
+        });
+        return null;
+      },
       async create(input, context) {
         const targetPath = resolveWorktreeTargetPath({
           dataDir: context.experimental_paths.dataDir,
@@ -194,6 +250,7 @@ export function createWorktreeHostEntry() {
             branchName: input.branchName,
             baseBranch,
             branchMode: input.branchMode,
+            role: "workspace",
             ...(input.previousAttempt !== undefined
               ? {
                   previousAttempt: {
@@ -238,20 +295,109 @@ export function createWorktreeHostEntry() {
         }
       },
 
+      async listFolderRepositories(input, context) {
+        return {
+          paths: await listFolderRepositories({
+            paths: input.paths,
+            signal: context.signal,
+          }),
+        };
+      },
+
+      async createFolders(input, context) {
+        try {
+          const targetPaths = resolveFolderWorktreePaths({
+            dataDir: context.experimental_paths.dataDir,
+            mainPath: input.path,
+            sourcePaths: input.folders,
+          });
+          const folders = await createFolderWorktrees({
+            mainSourcePath: input.sourcePath,
+            ownWorktreesRoot: resolveWorktreesRoot(
+              context.experimental_paths.dataDir,
+            ),
+            folders: input.folders.map((sourcePath, index) => {
+              const targetPath = targetPaths[index] ?? input.path;
+              return {
+                sourcePath,
+                targetPath,
+                completionPath: completionPathForWorktree(targetPath),
+              };
+            }),
+            branchName: input.branchName,
+            branchMode: input.branchMode,
+            onProgress: createHostProgress({
+              operationId: input.operationId,
+              emit: (payload) =>
+                context.experimental_emitSignal("progress", payload),
+            }),
+            signal: context.signal,
+          });
+          return { status: "created", folders } as const;
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+          return {
+            status: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          } as const;
+        }
+      },
+
+      async nameBranch(input, context) {
+        try {
+          await nameWorktreeBranch({
+            sourcePath: input.sourcePath,
+            path: input.path,
+            completionPath: completionPathForWorktree(input.path),
+            ownWorktreesRoot: resolveWorktreesRoot(
+              context.experimental_paths.dataDir,
+            ),
+            branchName: input.branchName,
+            onProgress: createHostProgress({
+              operationId: input.operationId,
+              emit: (payload) =>
+                context.experimental_emitSignal("progress", payload),
+            }),
+            signal: context.signal,
+          });
+          return { status: "named" } as const;
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+          return {
+            status: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          } as const;
+        }
+      },
+
       async remove(input, context) {
         clearFetchMemoWhenAborted(context.lifecycle.signal);
         try {
           const dataDir = context.experimental_paths.dataDir;
-          const attemptRoot = resolveWorktreeAttemptRoot({
-            dataDir,
-            pathKey: input.pathKey,
-          });
+          const attemptRoot =
+            input.path === null
+              ? resolveWorktreeAttemptRoot({
+                  dataDir,
+                  pathKey: input.pathKey,
+                })
+              : (resolveManagedEnvironmentRoot({
+                  dataDir,
+                  worktreePath: input.path,
+                }) ??
+                resolveWorktreeAttemptRoot({
+                  dataDir,
+                  pathKey: input.pathKey,
+                }));
           const deadlineMs = testRemoveDeadlineMs ?? REMOVE_DEADLINE_MS;
           const deadline = {
             signal: AbortSignal.timeout(deadlineMs),
             ms: deadlineMs,
           };
-          const targets = await removalTargets(dataDir, input);
+          const targets = await environmentWorktreePaths({
+            dataDir,
+            pathKey: input.pathKey,
+            path: input.path,
+          });
           let refusals: string[];
           try {
             refusals = await findProtectedTargets(
@@ -286,17 +432,23 @@ export function createWorktreeHostEntry() {
             emit: (payload) =>
               context.experimental_emitSignal("progress", payload),
           });
+          const namedBranches: string[] = [];
           for (const [index, target] of targets.entries()) {
             try {
+              const completionPath = completionPathForWorktree(target);
+              const named = await readNamedWorktreeBranch(completionPath);
               await removeWorktree({
                 path: target,
                 rootPath: attemptRoot,
                 trashRoot: resolveTrashRoot(dataDir),
-                completionPath: completionPathForWorktree(target),
+                completionPath,
                 onProgress,
                 signal: context.signal,
                 deadline,
               });
+              if (named !== null && named !== input.ownedBranch?.name) {
+                namedBranches.push(named);
+              }
               outcome.removed.push(target);
             } catch (error) {
               if (context.signal.aborted) throw error;
@@ -332,12 +484,22 @@ export function createWorktreeHostEntry() {
             } as const;
           }
           if (result.status !== "removed") return result;
-          if (input.ownedBranch !== null) {
+          const ownedBranch = input.ownedBranch;
+          const ownedBranches = [
+            ...(ownedBranch === null
+              ? []
+              : [ownedBranch.name, ...namedBranches].map((name) => ({
+                  ...ownedBranch,
+                  name,
+                }))),
+            ...input.folderBranches,
+          ];
+          for (const branch of ownedBranches) {
             try {
               await deleteOwnedBranch({
-                repositoryPath: input.ownedBranch.repositoryPath,
-                branchName: input.ownedBranch.name,
-                baseBranch: input.ownedBranch.baseBranch,
+                repositoryPath: branch.repositoryPath,
+                branchName: branch.name,
+                baseBranch: branch.baseBranch,
                 onProgress,
                 signal: context.signal,
               });
@@ -346,7 +508,7 @@ export function createWorktreeHostEntry() {
               emitOutput(
                 onProgress,
                 "branch-cleanup",
-                `Kept branch ${input.ownedBranch.name}: ${describeError(error)}`,
+                `Kept branch ${branch.name}: ${describeError(error)}`,
               );
             }
           }

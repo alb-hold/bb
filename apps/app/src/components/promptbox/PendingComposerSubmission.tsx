@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import type { ComposerDraftSource } from "@/components/plugin/plugin-composer-host";
 
 const subscribeToNothing = () => () => {};
@@ -83,7 +84,7 @@ export function PendingComposerSubmission({
     <div
       className="w-full"
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape") cancel();
+        if (isNonImeKey(event, "Escape")) cancel();
       }}
     >
       {children(() => {

@@ -116,7 +116,6 @@ export function recordQueuedMessageDrainFailure(
       id: args.row.id,
       threadId: args.row.threadId,
       waitingOn: { kind: "host-offline", hostName: host.name },
-      sendAt: null,
     });
     return;
   }

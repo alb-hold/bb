@@ -110,7 +110,6 @@ async function openImportedDataDir() {
     rootDir: `${SOURCE_DATA_DIR}/plugins/npm/tasks`,
     version: "1.0.0",
     enabled: true,
-    enabledFollowsDefault: false,
   });
   const registrationDir = join(dataDir, "plugins", "snapshots", "tasks", "1");
   await mkdir(registrationDir, { recursive: true });
@@ -754,12 +753,14 @@ describe("pending server mode", () => {
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
         serverMove: { state: "pending", moveId: "move-1" },
       });
       expect(await readJson(await harness.app.request("/health"))).toEqual({
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
       });
 
       const sessionOpen = await pendingApp.request("/internal/session/open", {
@@ -870,6 +871,7 @@ describe("pending server mode", () => {
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "pending" },
       });
       await writeLastServerMoveFile(harness.config.dataDir, {
@@ -886,6 +888,7 @@ describe("pending server mode", () => {
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "activating" },
       });
 
@@ -896,6 +899,7 @@ describe("pending server mode", () => {
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "ready" },
       });
       expect(ready.headers.get("access-control-allow-origin")).toBe("*");
@@ -912,6 +916,7 @@ describe("pending server mode", () => {
         ok: true,
         version: "0.0.0-test",
         commit: "unknown",
+        serverId: expect.stringMatching(/^srv_/u),
       });
     }));
 });

@@ -149,7 +149,7 @@ export function closeItemsOrphanedByAdoption(
       for (const threadId of args.adoptedThreadIds) {
         settleDanglingBackgroundTasksForStoppedThreadInTransaction(
           { db: tx, hub: deps.hub, logger: deps.logger },
-          { threadId },
+          { keepScripts: false, threadId },
         );
         const turnId = args.runningTurnIds.get(threadId);
         const thread = getThread(tx, threadId);

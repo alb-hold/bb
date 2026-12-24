@@ -10,7 +10,7 @@ function ThreadDetailViewLoading() {
   useTerminalSuspenseGate("terminal-thread-view-fallback");
   const { isBoundedPane } = usePaneContext();
   return (
-    <RouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+    <RouteLoadingSkeleton isBoundedPane={isBoundedPane} variant="thread">
       <ThreadTimelineLoadingSkeleton />
     </RouteLoadingSkeleton>
   );

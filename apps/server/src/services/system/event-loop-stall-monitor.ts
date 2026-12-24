@@ -69,17 +69,13 @@ export function startEventLoopStallMonitor(
   const sampler = startEventLoopDelaySampler({
     now: options.now,
     thresholdMs: options.thresholdMs,
-    onSample: ({ stall }) => {
+    prepareSample: () => {
       const work = takeEventLoopWorkWindowSnapshot();
       const {
         rawLongestSynchronousWorkCpuMs: _rawWorkCpuMs,
         rawLongestSynchronousWorkWallMs: _rawWorkWallMs,
         ...loggedWork
       } = work;
-      const loggedStall =
-        stall === null
-          ? null
-          : (({ rawMaxDelayMs: _rawMaxDelayMs, ...fields }) => fields)(stall);
       const sampledAt = now();
       const windowWallMs = sampledAt - previousSampleAt;
       previousSampleAt = sampledAt;
@@ -115,10 +111,6 @@ export function startEventLoopStallMonitor(
         resourceUsage.involuntaryContextSwitches -
         previousResourceUsage.involuntaryContextSwitches;
       previousResourceUsage = resourceUsage;
-      const offCpu =
-        stall !== null &&
-        mainThreadCpuMs <
-          OFF_CPU_MAIN_THREAD_CPU_WALL_RATIO_THRESHOLD * stall.rawMaxDelayMs;
       const processContextSwitchHint: ProcessContextSwitchHint =
         voluntaryContextSwitches > involuntaryContextSwitches
           ? "voluntary-dominant"
@@ -131,62 +123,70 @@ export function startEventLoopStallMonitor(
       previousUtilization = performance.eventLoopUtilization();
       const gcPausesInWindow = gcPauses;
       gcPauses = [];
-      if (stall !== null) {
-        const longestGcPauseMs = gcPausesInWindow.reduce(
-          (longest, pause) => Math.max(longest, pause.rawDurationMs),
-          0,
-        );
-        const longestSynchronousWorkDurationMs = Math.max(
-          work.rawLongestSynchronousWorkCpuMs ?? 0,
-          work.rawLongestSynchronousWorkWallMs ?? 0,
-        );
-        const gcIsStrongest =
-          longestGcPauseMs > longestSynchronousWorkDurationMs;
-        const candidateDurationMs = gcIsStrongest
-          ? longestGcPauseMs
-          : longestSynchronousWorkDurationMs;
-        const measuredWorkCandidate = gcIsStrongest
-          ? longestGcPauseMs > 0
-            ? "gc"
-            : null
-          : work.longestSynchronousWork;
-        const candidate = offCpu ? "off-cpu" : measuredWorkCandidate;
-        const hasCandidate =
-          offCpu ||
-          (candidate !== null &&
-            candidateDurationMs >=
-              STALL_CANDIDATE_DURATION_RATIO_THRESHOLD * stall.rawMaxDelayMs);
-        options.logger.info(
-          {
-            ...loggedStall,
-            ...loggedWork,
-            processCpuMs: roundDurationMs(processCpuMs),
-            processCpuWallRatio:
-              Math.round(processCpuWallRatio * 1_000) / 1_000,
-            mainThreadCpuMs: roundDurationMs(mainThreadCpuMs),
-            mainThreadCpuWallRatio:
-              Math.round(mainThreadCpuWallRatio * 1_000) / 1_000,
-            minorPageFaults,
-            majorPageFaults,
-            processVoluntaryContextSwitches: voluntaryContextSwitches,
-            processInvoluntaryContextSwitches: involuntaryContextSwitches,
-            processContextSwitchHint,
-            windowWallMs: roundDurationMs(windowWallMs),
-            eventLoopUtilization: {
-              activeMs: roundDurationMs(utilization.active),
-              idleMs: roundDurationMs(utilization.idle),
-              utilization: roundDurationMs(utilization.utilization),
+      return ({ stall, suspension }) => {
+        if (suspension !== null)
+          options.logger.info(suspension, "System suspension observed");
+        if (stall !== null) {
+          const { rawMaxDelayMs: _rawMaxDelayMs, ...loggedStall } = stall;
+          const offCpu =
+            mainThreadCpuMs <
+            OFF_CPU_MAIN_THREAD_CPU_WALL_RATIO_THRESHOLD * stall.rawMaxDelayMs;
+          const longestGcPauseMs = gcPausesInWindow.reduce(
+            (longest, pause) => Math.max(longest, pause.rawDurationMs),
+            0,
+          );
+          const longestSynchronousWorkDurationMs = Math.max(
+            work.rawLongestSynchronousWorkCpuMs ?? 0,
+            work.rawLongestSynchronousWorkWallMs ?? 0,
+          );
+          const gcIsStrongest =
+            longestGcPauseMs > longestSynchronousWorkDurationMs;
+          const candidateDurationMs = gcIsStrongest
+            ? longestGcPauseMs
+            : longestSynchronousWorkDurationMs;
+          const measuredWorkCandidate = gcIsStrongest
+            ? longestGcPauseMs > 0
+              ? "gc"
+              : null
+            : work.longestSynchronousWork;
+          const candidate = offCpu ? "off-cpu" : measuredWorkCandidate;
+          const hasCandidate =
+            offCpu ||
+            (candidate !== null &&
+              candidateDurationMs >=
+                STALL_CANDIDATE_DURATION_RATIO_THRESHOLD * stall.rawMaxDelayMs);
+          options.logger.info(
+            {
+              ...loggedStall,
+              ...loggedWork,
+              processCpuMs: roundDurationMs(processCpuMs),
+              processCpuWallRatio:
+                Math.round(processCpuWallRatio * 1_000) / 1_000,
+              mainThreadCpuMs: roundDurationMs(mainThreadCpuMs),
+              mainThreadCpuWallRatio:
+                Math.round(mainThreadCpuWallRatio * 1_000) / 1_000,
+              minorPageFaults,
+              majorPageFaults,
+              processVoluntaryContextSwitches: voluntaryContextSwitches,
+              processInvoluntaryContextSwitches: involuntaryContextSwitches,
+              processContextSwitchHint,
+              windowWallMs: roundDurationMs(windowWallMs),
+              eventLoopUtilization: {
+                activeMs: roundDurationMs(utilization.active),
+                idleMs: roundDurationMs(utilization.idle),
+                utilization: roundDurationMs(utilization.utilization),
+              },
+              gcPauses: gcPausesInWindow.map(({ durationMs, kind }) => ({
+                durationMs,
+                kind,
+              })),
+              stallAttribution: hasCandidate ? "candidate" : "unattributed",
+              stallCauseCandidate: hasCandidate ? candidate : null,
             },
-            gcPauses: gcPausesInWindow.map(({ durationMs, kind }) => ({
-              durationMs,
-              kind,
-            })),
-            stallAttribution: hasCandidate ? "candidate" : "unattributed",
-            stallCauseCandidate: hasCandidate ? candidate : null,
-          },
-          "Event loop stalled",
-        );
-      }
+            "Event loop stalled",
+          );
+        }
+      };
     },
   });
   return {

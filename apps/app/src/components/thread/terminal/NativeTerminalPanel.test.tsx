@@ -26,7 +26,9 @@ it("reveals a downloaded native panel without a nested Suspense fallback", async
       isPanelOpen
       isPanelPersistedOpen
       onCloseStart={() => {}}
+      onOpenLink={() => false}
       onRetryStart={() => {}}
+      onSelectionAddToChat={null}
     />,
   );
   expect(screen.getByRole("status")).toBeTruthy();
@@ -51,7 +53,9 @@ it("mounts a panel warmed by the early connector without a loading render", asyn
       isPanelOpen
       isPanelPersistedOpen
       onCloseStart={() => {}}
+      onOpenLink={() => false}
       onRetryStart={() => {}}
+      onSelectionAddToChat={null}
     />,
   );
   expect(screen.getByText("Warm native replay")).toBeTruthy();
@@ -73,7 +77,9 @@ it("shows the split failure UI and retries a failed chunk download", async () =>
       isPanelOpen
       isPanelPersistedOpen
       onCloseStart={() => {}}
+      onOpenLink={() => false}
       onRetryStart={() => {}}
+      onSelectionAddToChat={null}
     />,
   );
   await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());

@@ -17,6 +17,7 @@ import {
 import { createTerminalGridMarker } from "@bb/domain";
 import { createProject } from "../../src/data/projects.js";
 import { createThread } from "../../src/data/threads.js";
+import { getOwnerUserId } from "../../src/data/users.js";
 import {
   createNativeTerminalThread,
   setNativeTerminalThreadTerminal,
@@ -631,6 +632,7 @@ describe("retained output of an exited native terminal thread", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/native-retention" },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "claude-code",
     });

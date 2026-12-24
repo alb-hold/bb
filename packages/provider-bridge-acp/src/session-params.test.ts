@@ -1,11 +1,5 @@
 import path from "node:path";
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  buildAgentModelCatalog,
-  parseAgentModelLines,
-} from "./bridge/model-catalog.js";
-import { SAMPLE_LIST } from "./bridge/model-catalog.fixture.js";
 import { acpLaunchSpecSchema, type AcpLaunchSpec } from "./launch-spec.js";
 import {
   buildAcpModelListParams,
@@ -23,7 +17,7 @@ function launchSpecFor(spec: AcpLaunchSpec): AcpLaunchSpec {
 }
 
 describe("buildAcpModelListParams", () => {
-  it("keeps a custom CLI catalog when model-picker options are absent", () => {
+  it("keeps a custom CLI catalog's primary models", () => {
     const params = buildAcpModelListParams(
       launchSpecFor({
         displayName: "Custom ACP",
@@ -38,7 +32,7 @@ describe("buildAcpModelListParams", () => {
         },
       }),
       {
-        parameterizedModelPicker: false,
+        envVars: {},
       },
     );
 
@@ -56,11 +50,10 @@ describe("buildAcpModelListParams", () => {
         envVars: { CUSTOM_AGENT_TOKEN: "token" },
       },
       primaryModels: ["model-a"],
-      parameterizedModelPicker: false,
     });
   });
 
-  it("limits contributed env to discovery agents that receive it during thread launches", () => {
+  it("forwards contributed env to discovery agents and model list commands", () => {
     const launchSpec = launchSpecFor({
       displayName: "Pooled ACP",
       command: "pooled-agent",
@@ -70,25 +63,24 @@ describe("buildAcpModelListParams", () => {
     const envVars = { SHARED: "contributed", POOL_KEY: "test-pool" };
     const merged = { SHARED: "contributed", LAUNCH_ONLY: "1", POOL_KEY: "test-pool" };
     const params = buildAcpModelListParams(launchSpec, {
-      parameterizedModelPicker: false,
       envVars,
     });
 
     const sessionParams = buildAcpSessionParams({
-        additionalWorkspaceWriteRoots: [],
-        cwd: "/work",
-        launchSpec,
-        options: { ...BASE_OPTIONS, envVars },
-        providerLabel: "Pooled ACP",
-        threadId: "thread-1",
-        parameterizedModelPicker: false,
-      });
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/work",
+      launchSpec,
+      options: { ...BASE_OPTIONS, envVars },
+      providerLabel: "Pooled ACP",
+      threadId: "thread-1",
+    });
     const paramsWithListCommand = buildAcpModelListParams(
       launchSpecFor({
         ...launchSpec,
         modelCli: { listArgs: ["models"], primaryModels: [] },
       }),
-      { parameterizedModelPicker: false, envVars },
+      { envVars },
     );
 
     expect({
@@ -100,7 +92,7 @@ describe("buildAcpModelListParams", () => {
       session: merged,
       discoveryAgent: merged,
       optionsAgent: merged,
-      listCommand: { SHARED: "launch", LAUNCH_ONLY: "1" },
+      listCommand: merged,
     });
   });
 
@@ -122,14 +114,13 @@ describe("buildAcpModelListParams", () => {
           reasoningCli,
         }),
         {
-          parameterizedModelPicker: false,
+          envVars: {},
         },
       ),
     ).toEqual({
       agent: { command: "custom-agent", args: ["serve"] },
       optionsAgent: { command: "custom-agent", args: ["serve"] },
       primaryModels: [],
-      parameterizedModelPicker: false,
       reasoningCli,
     });
   });
@@ -152,7 +143,7 @@ describe("buildAcpModelListParams", () => {
           ...(modelCli !== undefined ? { modelCli } : {}),
         }),
         {
-          parameterizedModelPicker: false,
+          envVars: {},
         },
       );
 
@@ -160,38 +151,17 @@ describe("buildAcpModelListParams", () => {
         agent: { command: "custom-agent", args: ["serve"] },
         optionsAgent: { command: "custom-agent", args: ["serve"] },
         primaryModels: [],
-        parameterizedModelPicker: false,
       });
       expect(params).not.toHaveProperty("listCommand");
     },
   );
-  it("discovers parameterized Cursor session models", () => {
-    expect(
-      buildAcpModelListParams(
-        launchSpecFor({
-          displayName: "Cursor",
-          command: "cursor-agent",
-          args: ["acp"],
-          env: {},
-        }),
-        {
-          parameterizedModelPicker: true,
-          primaryModels: ["default", "composer-2.5", "grok-4.6"],
-        },
-      ),
-    ).toEqual({
-      agent: { command: "cursor-agent", args: ["acp"] },
-      optionsAgent: { command: "cursor-agent", args: ["acp"] },
-      parameterizedModelPicker: true,
-      primaryModels: ["default", "composer-2.5", "grok-4.6"],
-    });
-  });
 });
 
 describe("buildAcpSessionParams", () => {
   it("prefers the spec's cwd, merges its env, and sandboxes the extra roots", () => {
     expect(
       buildAcpSessionParams({
+        additionalDirectories: ["/extra-root"],
         additionalWorkspaceWriteRoots: ["/extra-root"],
         cwd: "/workspace",
         options: {
@@ -201,7 +171,6 @@ describe("buildAcpSessionParams", () => {
             CUSTOM_AGENT_TOKEN: "contributed-token",
           },
         },
-        parameterizedModelPicker: false,
         launchSpec: launchSpecFor({
           displayName: "Custom ACP",
           command: "custom-agent",
@@ -231,10 +200,10 @@ describe("buildAcpSessionParams", () => {
   it("pins the requested model over the protocol when the spec has no model CLI", () => {
     expect(
       buildAcpSessionParams({
+        additionalDirectories: [],
         additionalWorkspaceWriteRoots: [],
         cwd: "/workspace",
         options: { ...BASE_OPTIONS, model: "requested-model" },
-        parameterizedModelPicker: false,
         launchSpec: launchSpecFor({
           displayName: "Custom ACP",
           command: "custom-agent",
@@ -250,6 +219,31 @@ describe("buildAcpSessionParams", () => {
     });
   });
 
+  it("passes the service tier to a protocol model selection", () => {
+    expect(
+      buildAcpSessionParams({
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
+        cwd: "/workspace",
+        options: {
+          ...BASE_OPTIONS,
+          model: "openai/gpt-6-luna",
+          serviceTier: "fast",
+        },
+        launchSpec: launchSpecFor({
+          displayName: "fx",
+          command: "fx",
+          args: ["acp"],
+          env: {},
+        }),
+        providerLabel: "acp-fx",
+        threadId: "thread-1",
+      }),
+    ).toMatchObject({
+      modelSelection: { modelId: "openai/gpt-6-luna", serviceTier: "fast" },
+    });
+  });
+
   it("pins the launch reasoning level only when the spec has a reasoning CLI", () => {
     const reasoningCli: NonNullable<AcpLaunchSpec["reasoningCli"]> = {
       flag: "--reasoning-effort",
@@ -258,12 +252,12 @@ describe("buildAcpSessionParams", () => {
       defaultLevel: "high",
     };
     const args = {
+      additionalDirectories: [],
       additionalWorkspaceWriteRoots: [],
       cwd: "/workspace",
       options: { ...BASE_OPTIONS, reasoningLevel: "max" },
       providerLabel: "acp-custom",
       threadId: "thread-1",
-      parameterizedModelPicker: false,
     } as const;
 
     expect(
@@ -293,113 +287,109 @@ describe("buildAcpSessionParams", () => {
   });
 });
 
-describe("buildAcpSessionParams parameterized model selection", () => {
-  const cursorParameterizedModelIds = new Set(
-    `default grok-4.6 composer-2.5 claude-opus-5 claude-opus-4-8
-gpt-5.6-sol gpt-5.5 claude-fable-5 grok-4.5 gemini-3.7-flash gpt-5.6-terra
-claude-sonnet-5 claude-sonnet-4-6 gpt-5.3-codex claude-opus-4-7 gpt-5.4
-claude-opus-4-6 claude-opus-4-5 gpt-5.2 gpt-5.6-luna gemini-3.6-flash gemini-3.1-pro
-gpt-5.4-mini gpt-5.4-nano claude-haiku-4-5 claude-sonnet-4-5 gpt-5.1 gemini-3-flash
-gemini-3.5-flash claude-sonnet-4 gpt-5-mini gemini-2.5-flash kimi-k3 kimi-k2.7-code glm-5.2`.split(
-      /\s+/u,
-    ),
-  );
-  const cursorSpec: AcpLaunchSpec = {
-    displayName: "Cursor",
-    command: "cursor-agent",
-    args: ["acp"],
-    env: {},
-  };
-
-  function cursorSessionParams(
-    options: Partial<AcpSessionExecutionOptions>,
-  ): AcpSessionParams {
+describe("buildAcpSessionParams bb tool deferral", () => {
+  const dynamicTools = [
+    {
+      name: "AskUserQuestion",
+      description: "Ask.",
+      inputSchema: { type: "object" },
+      alwaysListed: true as const,
+    },
+    {
+      name: "probe_19",
+      description: "Probe.",
+      inputSchema: { type: "object" },
+    },
+  ];
+  function paramsFor(command: string, dialectId?: string) {
     return buildAcpSessionParams({
+      additionalDirectories: [],
       additionalWorkspaceWriteRoots: [],
       cwd: "/workspace",
-      dialectId: "cursor",
-      options: { ...BASE_OPTIONS, ...options },
-      parameterizedModelPicker: true,
-      launchSpec: launchSpecFor(cursorSpec),
-      providerLabel: "acp-cursor",
+      ...(dialectId === undefined ? {} : { dialectId }),
+      dynamicTools,
+      options: { ...BASE_OPTIONS, instructions: "Base instructions." },
+      launchSpec: launchSpecFor({
+        displayName: command,
+        command,
+        args: ["acp"],
+        env: {},
+      }),
+      providerLabel: command,
       threadId: "thread-1",
     });
   }
 
-  it("omits the reasoning level when the session has none", () => {
-    const selection = cursorSessionParams({ model: "grok-4.6" })
-      .modelSelection as Record<string, unknown>;
-    expect(selection).toMatchObject({ modelId: "grok-4.6" });
-    expect("reasoningLevel" in selection).toBe(false);
+  it("defers bb tools for Antigravity, by dialect id or by its command", () => {
+    for (const params of [
+      paramsFor("agy"),
+      paramsFor("custom-agy", "antigravity"),
+    ]) {
+      expect(params.deferBridgeTools).toBe(true);
+      expect(params.instructions).toContain("Base instructions.");
+      expect(params.instructions).toContain(
+        "bb tools available through bb_call_tool: probe_19",
+      );
+      expect(params.instructions).not.toContain("AskUserQuestion");
+    }
   });
 
-  it("keeps Cursor's new default id unchanged", () => {
-    expect(cursorSessionParams({ model: "default" }).modelSelection).toEqual({
-      modelId: "default",
+  it("lists every bb tool for other agents", () => {
+    const params = paramsFor("opencode");
+    expect(params.deferBridgeTools).toBe(false);
+    expect(params.instructions).toBe("Base instructions.");
+  });
+});
+
+describe("buildAcpSessionParams model selection", () => {
+  const grokSpec: AcpLaunchSpec = {
+    displayName: "Grok Build",
+    command: "grok",
+    args: ["agent", "stdio"],
+    env: {},
+  };
+
+  function grokSessionParams(
+    options: Partial<AcpSessionExecutionOptions>,
+  ): AcpSessionParams {
+    return buildAcpSessionParams({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
+      cwd: "/workspace",
+      dialectId: "grok",
+      options: { ...BASE_OPTIONS, ...options },
+      launchSpec: launchSpecFor(grokSpec),
+      providerLabel: "acp-grok",
+      threadId: "thread-1",
+    });
+  }
+
+  it("selects the model and reasoning level over the protocol as given", () => {
+    expect(
+      grokSessionParams({
+        model: "claude-opus-5-5",
+        reasoningLevel: "max",
+        serviceTier: "fast",
+      }).modelSelection,
+    ).toEqual({
+      modelId: "claude-opus-5-5",
+      reasoningLevel: "max",
+      serviceTier: "fast",
     });
   });
 
-  it("translates the union of checked-in persisted Cursor families", () => {
-    const persistedFamilyIds = new Set(
-      [
-        SAMPLE_LIST,
-        readFileSync(
-          new URL(
-            "./bridge/issue-1688-cursor-list-models.txt",
-            import.meta.url,
-          ),
-          "utf8",
-        ),
-      ].flatMap(
-        (source) =>
-          buildAgentModelCatalog(parseAgentModelLines(source))?.models.map(
-            ({ id }) => id,
-          ) ?? [],
-      ),
-    );
-    expect(persistedFamilyIds.size).toBe(35);
-    expect(
-      [...persistedFamilyIds].filter((id) => {
-        const selection = cursorSessionParams({ model: id }).modelSelection;
-        return (
-          !selection ||
-          !("modelId" in selection) ||
-          !cursorParameterizedModelIds.has(selection.modelId)
-        );
-      }),
-    ).toEqual([]);
-  });
-
-  it.each([
-    ["claude-4.6-sonnet-medium-thinking", "high", "claude-sonnet-4-6", "high"],
-    ["claude-4.6-opus-high-thinking", "high", "claude-opus-4-6", "high"],
-    ["claude-4.5-opus-high-thinking", "high", "claude-opus-4-5", "high"],
-    ["gemini-3.6-flash", "medium", "gemini-3.6-flash", "medium"],
-    ["gemini-3.6-flash-minimal", "medium", "gemini-3.6-flash", "low"],
-    ["claude-4.5-sonnet-thinking", "high", "claude-sonnet-4-5", "high"],
-    ["claude-4-sonnet-thinking", "high", "claude-sonnet-4", "high"],
-    ["gpt-5.1-codex-max-medium", "medium", "gpt-5.1", "medium"],
-  ] as const)(
-    "maps Cursor selection %s to its accepted tuple",
-    (model, reasoningLevel, modelId, expectedReasoningLevel) => {
-      expect(
-        cursorSessionParams({ model, reasoningLevel }).modelSelection,
-      ).toEqual({ modelId, reasoningLevel: expectedReasoningLevel });
-    },
-  );
-
   it("never forwards the synthetic default model id", () => {
-    const params = cursorSessionParams({ model: "acp-default" });
+    const params = grokSessionParams({ model: "acp-default" });
     expect("modelSelection" in params).toBe(false);
-    expect(params.agent).toEqual({ command: "cursor-agent", args: ["acp"] });
+    expect(params.agent).toEqual({ command: "grok", args: ["agent", "stdio"] });
   });
 
   it("selects over the protocol when a CLI-discovered agent has no select flag", () => {
     const params = buildAcpSessionParams({
+      additionalDirectories: [],
       additionalWorkspaceWriteRoots: [],
       cwd: "/workspace",
       options: { ...BASE_OPTIONS, model: "custom/strong" },
-      parameterizedModelPicker: false,
       launchSpec: launchSpecFor({
         displayName: "Custom ACP",
         command: "custom-acp",
@@ -415,7 +405,7 @@ gemini-3.5-flash claude-sonnet-4 gpt-5-mini gemini-2.5-flash kimi-k3 kimi-k2.7-c
   });
 
   it("rejects permission mode auto, which no ACP agent can honor", () => {
-    expect(() => cursorSessionParams({ permissionMode: "auto" })).toThrow(
+    expect(() => grokSessionParams({ permissionMode: "auto" })).toThrow(
       'does not support permission mode "auto"',
     );
   });
@@ -429,10 +419,10 @@ describe("buildAcpSessionParams skill instructions", () => {
     options: Partial<AcpSessionExecutionOptions>,
   ): AcpSessionParams {
     return buildAcpSessionParams({
+      additionalDirectories: [],
       additionalWorkspaceWriteRoots: [],
       cwd: "/workspace",
       options: { ...BASE_OPTIONS, ...options },
-      parameterizedModelPicker: false,
       launchSpec: launchSpecFor({
         displayName: "Custom ACP",
         command: "custom-agent",

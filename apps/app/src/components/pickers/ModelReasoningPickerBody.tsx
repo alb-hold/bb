@@ -11,11 +11,13 @@ import {
 import { resolveModelCatalogSelection } from "@/hooks/thread-creation-options/model-catalog-selection";
 import { usePromptBoxModelPreference } from "@/hooks/thread-creation-options/persisted-selection-fields";
 import { formatModelLabel as formatFallbackModelLabel } from "@/hooks/thread-creation-options/selection-state";
+import { retryAuthRequiredExecutionOptions } from "@/hooks/cache-owners/system-cache-effects";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
 import {
   APP_COMPOSER_SELECTOR,
-  resolveComposerCommandScope,
-} from "@/lib/composer-command-ownership";
+  composerHoldsCaret,
+  isActiveComposerShell,
+} from "@/lib/active-composer";
 import { useOptionalPaneContext } from "@/views/thread-detail/PaneContext";
 import {
   resolveServiceTierOptions,
@@ -31,9 +33,10 @@ import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { useResetPickerScroll } from "@bb/shared-ui/hooks/use-reset-picker-scroll";
 import { Icon } from "@bb/shared-ui/icon";
 import { Input } from "@bb/shared-ui/input";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { LIST_HOVER_TRANSITION } from "@bb/shared-ui/motion";
-import { searchPickerOptions } from "@bb/shared-ui/picker-search";
+import { searchPickerOptions } from "@bb/fuzzy-match";
 import { PopoverContent } from "@bb/shared-ui/popover";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -124,6 +127,7 @@ export function ModelReasoningPickerBody({
   align = "start",
   disabled,
   handoff,
+  mixed = false,
 }: ModelReasoningPickerBodyProps) {
   useEffect(onRealized, [onRealized]);
   const isCompactViewport = useIsCompactViewport();
@@ -262,6 +266,52 @@ export function ModelReasoningPickerBody({
   const activeModelLoadError = isPreviewing
     ? (previewQuery.data?.modelLoadError ?? null)
     : (modelLoadError ?? null);
+  const retriedPreviewOnOpenRef = useRef(false);
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (
+        nextOpen &&
+        !open &&
+        activeModelLoadError?.code === "auth_required" &&
+        activeModelLoadError.providerId === activeProviderId
+      ) {
+        retriedPreviewOnOpenRef.current = isPreviewing;
+        retryAuthRequiredExecutionOptions({
+          queryClient,
+          providerId: activeProviderId,
+        });
+      }
+      setOpen(nextOpen);
+    },
+    [
+      activeModelLoadError,
+      activeProviderId,
+      isPreviewing,
+      open,
+      queryClient,
+      setOpen,
+    ],
+  );
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    const opened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (retriedPreviewOnOpenRef.current) {
+      retriedPreviewOnOpenRef.current = false;
+      return;
+    }
+    if (
+      opened &&
+      isPreviewing &&
+      activeModelLoadError?.code === "auth_required" &&
+      activeModelLoadError.providerId === activeProviderId
+    ) {
+      retryAuthRequiredExecutionOptions({
+        queryClient,
+        providerId: activeProviderId,
+      });
+    }
+  }, [activeModelLoadError, activeProviderId, isPreviewing, open, queryClient]);
   const activeModelIsLoading = isPreviewing
     ? previewQuery.isLoading
     : modelIsLoading;
@@ -385,11 +435,19 @@ export function ModelReasoningPickerBody({
         ? previewServiceTierOptions
         : serviceTierOptions;
   const showReasoningSection =
+    !(mixed && !isPreviewing && !handoffMode) &&
     !isShowingModelError &&
     activeReasoningOptions.length > 0 &&
     (isPreviewing
       ? hasActiveModelOptions && !activeModelIsLoading
       : hasSelectedModel && !modelIsLoading && !selectedModelLoadFailed);
+  const showReasoningPlaceholder =
+    reasoningIsLoading &&
+    !isPreviewing &&
+    !isShowingModelError &&
+    hasSelectedModel &&
+    !modelIsLoading &&
+    !selectedModelLoadFailed;
 
   const resetBrowseState = useCallback(() => {
     setHandoffMode(false);
@@ -529,19 +587,20 @@ export function ModelReasoningPickerBody({
   const isSplitPane = paneContext?.isSplitPane ?? false;
   const resolveCommandScope = useCallback(
     (target: EventTarget | null): ModelPickerScope => {
-      const scope = resolveComposerCommandScope({
-        composer: triggerRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null,
-        target,
-        isFocusedPane,
-      });
+      const composer =
+        triggerRef.current?.closest(APP_COMPOSER_SELECTOR) ?? null;
       return {
-        ...scope,
         disabled: disabled ?? false,
+        isFocusedPane,
         isSplitPane,
+        isActiveComposer: isActiveComposerShell(composer, target),
+        caretInThisComposer: composerHoldsCaret(composer, target),
         editableOutsideComposer:
-          !scope.caretInThisComposer &&
-          !scope.caretInOtherComposer &&
-          isEditableKeyboardTarget(target),
+          isEditableKeyboardTarget(target) &&
+          !(
+            target instanceof Element &&
+            target.closest(APP_COMPOSER_SELECTOR) !== null
+          ),
       };
     },
     [disabled, isFocusedPane, isSplitPane, triggerRef],
@@ -562,7 +621,7 @@ export function ModelReasoningPickerBody({
         ...resolveCommandScope(target),
       });
       if (action === "ignore") return false;
-      setOpen(action === "open");
+      handleOpenChange(action === "open");
       return true;
     },
     50,
@@ -716,7 +775,7 @@ export function ModelReasoningPickerBody({
         return;
       }
 
-      if (event.key === "Enter") {
+      if (isNonImeKey(event, "Enter")) {
         if (highlightedIndex < 0) return;
         const row = navRows[highlightedIndex];
         if (!row) return;
@@ -768,7 +827,11 @@ export function ModelReasoningPickerBody({
       <ResetBrowseStateOnContentUnmount onReset={resetBrowseState} />
       {handoffMode ? <HandoffModeHeader onBack={exitHandoffMode} /> : null}
       {showProviderTabs ? (
-        <div className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1">
+        <div
+          role="group"
+          aria-label="Providers"
+          className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1"
+        >
           {providerOptions.map((provider) => {
             const TabIcon = provider.icon;
             const isActive = provider.value === activeProviderId;
@@ -785,6 +848,7 @@ export function ModelReasoningPickerBody({
                     ? `${provider.label} (current thread)`
                     : provider.label
                 }
+                aria-pressed={isActive}
                 onMouseDown={(event) => event.preventDefault()}
                 onPointerEnter={() => prefetchProviderTab(provider.value)}
                 onFocus={() => prefetchProviderTab(provider.value)}
@@ -854,17 +918,19 @@ export function ModelReasoningPickerBody({
         moreModelsOpen={moreModelsOpen}
         onMoreModelsOpenChange={setMoreModelsOpen}
         isPreviewing={isPreviewing}
-        modelValue={modelValue}
+        modelValue={mixed ? "" : modelValue}
         selectionBlocked={previewSelectionBlocked}
         onModelSelect={handleModelSelect}
         showReasoningSection={showReasoningSection}
-        showReasoningPlaceholder={
-          reasoningIsLoading && hasSelectedModel && !modelIsLoading
-        }
+        showReasoningPlaceholder={showReasoningPlaceholder}
         reasoningValue={activeReasoningValue}
         reasoningOptions={activeReasoningOptions}
         onReasoningSelect={handleReasoningSelect}
-        serviceTierOptions={activeServiceTierOptions}
+        serviceTierOptions={
+          mixed && !isPreviewing
+            ? EMPTY_SERVICE_TIER_OPTIONS
+            : activeServiceTierOptions
+        }
         serviceTierValue={serviceTierValue}
         onServiceTierChange={onServiceTierChange}
         agentSections={isPreviewing ? NO_AGENT_SECTIONS : agentSections}

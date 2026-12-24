@@ -86,6 +86,7 @@ function timeline(
     activeThinking: null,
     activeWorkflows: [],
     activeBackgroundCommands: [],
+    pendingSteers: [],
     pendingTodos: null,
     goal: null,
     extensionStates: {},

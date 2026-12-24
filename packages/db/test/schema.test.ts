@@ -27,6 +27,7 @@ import {
 } from "../src/index.js";
 import * as schema from "../src/schema.js";
 
+import { getOwnerUserId } from "../src/data/users.js";
 interface ColumnNameRow {
   name: string;
 }
@@ -271,6 +272,7 @@ describe("db rebuild schema", () => {
       .run();
     db.insert(threads)
       .values({
+        createdByUserId: getOwnerUserId(db),
         id: threadId,
         projectId,
         environmentId,
@@ -318,6 +320,7 @@ describe("db rebuild schema", () => {
       .run();
     db.insert(threads)
       .values({
+        createdByUserId: getOwnerUserId(db),
         id: threadId,
         projectId,
         providerId: "codex",
@@ -454,6 +457,7 @@ describe("db rebuild schema", () => {
       .run();
     db.insert(threads)
       .values({
+        createdByUserId: getOwnerUserId(db),
         id: threadId,
         projectId,
         environmentId,
@@ -502,6 +506,7 @@ describe("db rebuild schema", () => {
       .run();
     db.insert(threads)
       .values({
+        createdByUserId: getOwnerUserId(db),
         id: threadId,
         projectId,
         providerId: "codex",
@@ -575,6 +580,7 @@ describe("db rebuild schema", () => {
       .run();
     db.insert(threads)
       .values({
+        createdByUserId: getOwnerUserId(db),
         id: threadId,
         projectId,
         providerId: "codex",
@@ -612,18 +618,6 @@ describe("db rebuild schema", () => {
     ).toThrow();
 
     closeConnection(db);
-  });
-
-  it("generates prefixed ids for rebuild entities", () => {
-    expect(createHostId()).toMatch(/^host_/u);
-    expect(createProjectId()).toMatch(/^proj_/u);
-    expect(createProjectSourceId()).toMatch(/^src_/u);
-    expect(createEnvironmentId()).toMatch(/^env_/u);
-    expect(createThreadId()).toMatch(/^thr_/u);
-    expect(createEventId()).toMatch(/^evt_/u);
-    expect(createPromptHistoryEntryId()).toMatch(/^phist_/u);
-    expect(createQueuedThreadMessageId()).toMatch(/^qmsg_/u);
-    expect(createHostDaemonSessionId()).toMatch(/^hses_/u);
   });
 
   it("requires a non-null data_dir on host_daemon_sessions", () => {

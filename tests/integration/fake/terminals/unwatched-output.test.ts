@@ -218,7 +218,7 @@ async function observePlateau(
   return plateau;
 }
 
-describe.sequential("terminal output nobody is watching", () => {
+describe("terminal output nobody is watching", () => {
   it("keeps the real daemon's output and replays it exactly through detach and reattach", () =>
     withHarness(async (harness) => {
       const daemonTerminalMessages: string[] = [];

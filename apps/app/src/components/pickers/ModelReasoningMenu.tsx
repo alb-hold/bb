@@ -34,7 +34,7 @@ import {
   stripModelBrandPrefix,
   type ProviderPickerOption,
 } from "./model-brand-prefix";
-import type { PickerOption } from "./OptionPicker";
+import type { PickerOption } from "@bb/shared-ui/option-picker";
 import { PickerLoadingRows } from "./PickerLoadingRows";
 import { Skeleton } from "@bb/shared-ui/skeleton";
 import type { ModelPickerOption } from "./model-picker-option";
@@ -47,6 +47,7 @@ import {
   ModelLoadErrorMessage,
 } from "./model-load-error-message";
 import type { ModelNavRow } from "./ModelReasoningPicker";
+import { isNonImeKey } from "@bb/shared-ui/lib/ime-keyboard";
 
 const MENU_ROW_FOCUS_VISIBLE_CLASS =
   "focus-visible:bg-state-hover focus-visible:text-foreground";
@@ -602,7 +603,7 @@ function MoreModelsSubmenu({
             hoverProps.onKeyDown(event);
 
             if (
-              event.key === "Enter" ||
+              isNonImeKey(event, "Enter") ||
               event.key === " " ||
               event.key === "Spacebar" ||
               event.key === "ArrowRight"
@@ -616,7 +617,7 @@ function MoreModelsSubmenu({
               return;
             }
 
-            if (event.key === "Escape" || event.key === "ArrowLeft") {
+            if (isNonImeKey(event, "Escape") || event.key === "ArrowLeft") {
               event.preventDefault();
               onOpenChange(false);
             }
@@ -651,7 +652,7 @@ function MoreModelsSubmenu({
         )}
         onKeyDown={(event) => {
           if (event.key === "ArrowRight") event.stopPropagation();
-          if (event.key === "Escape" || event.key === "ArrowLeft") {
+          if (isNonImeKey(event, "Escape") || event.key === "ArrowLeft") {
             event.preventDefault();
             event.stopPropagation();
             onOpenChange(false);

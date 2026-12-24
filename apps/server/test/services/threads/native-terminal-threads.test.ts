@@ -8,6 +8,7 @@ import {
   createProject,
   createTerminalSession,
   createThread,
+  getOwnerUserId,
   getThread,
   listEvents,
   listNativeTerminalThreadsWithDisconnectedTerminal,
@@ -60,6 +61,7 @@ async function createDisconnectedNativeThread(
     status: "ready",
   });
   const thread = createThread(harness.db, noopNotifier, {
+    createdByUserId: getOwnerUserId(harness.db),
     projectId: project.id,
     environmentId: environment.id,
     providerId: "codex",
@@ -269,6 +271,7 @@ describe("reopenNativeTerminalsAfterDaemonReconnect", () => {
       const emojiStartByte =
         euroStartByte + Buffer.byteLength(euro) + Buffer.byteLength(middleText);
       const result = await acceptThreadSendRequest(h.deps, {
+        senderUserId: null,
         thread,
         payload: { input: textInput(text), mode: "start" },
       });

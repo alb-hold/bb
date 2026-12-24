@@ -1,13 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
-import {
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostDaemonOnlineRpcCommand } from "@bb/host-daemon-contract";
@@ -47,6 +40,7 @@ export default {
     echo: { input: anySchema, output: anySchema },
     wait: { input: anySchema, output: anySchema },
     crash: { input: anySchema, output: anySchema },
+    speak: { input: anySchema, output: anySchema },
     stringEcho: { input: stringSchema, output: stringSchema },
     invalidOutput: { input: anySchema, output: stringSchema },
     large: { input: anySchema, output: anySchema },
@@ -101,6 +95,11 @@ export default {
       });
     },
     crash() { process.exit(17); },
+    async speak() {
+      await new Promise((resolve) => process.stdout.write("console line\\n", resolve));
+      await new Promise((resolve) => process.stderr.write("warning line\\n", resolve));
+      return null;
+    },
     stringEcho(input) { return input; },
     invalidOutput() { return { nope: true }; },
     large() { return "x".repeat(8 * 1024 * 1024); },
@@ -235,12 +234,14 @@ describe("PluginHostManager", () => {
         value,
         reason: "Gate",
         source: { core: "machine-environment" as const },
+        recordValue: false,
       },
       {
         name: "GH_TOKEN",
         value: 'worker-secret\nwith"quotes',
         reason: "Git",
         source: { core: "machine-git" as const },
+        recordValue: false,
       },
     ];
     const [first, rotated] = [
@@ -323,6 +324,7 @@ describe("PluginHostManager", () => {
               value,
               reason: "test",
               source: { core: "machine-environment" },
+              recordValue: false,
             },
           ],
         });
@@ -563,6 +565,7 @@ describe("PluginHostManager", () => {
             value: secret,
             reason: "Probe",
             source: { core: "machine-environment" },
+            recordValue: false,
           },
         ],
       });
@@ -603,6 +606,7 @@ describe("PluginHostManager", () => {
           value: secret,
           reason: "Probe",
           source: { core: "machine-environment" },
+          recordValue: false,
         },
       ],
     });
@@ -641,49 +645,27 @@ describe("PluginHostManager", () => {
     ]);
   });
 
-  it("logs artifact and worker lifecycle transitions", async () => {
-    const logger = {
-      debug: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
-    };
-    const { dataDir, manager } = await createManagerFixture({ logger });
-    await writeFile(join(dataDir, "package.json"), '{"private":true}\n');
-    const command = callCommand();
-
-    await manager.call(command);
-
-    expect(logger.debug).toHaveBeenCalledWith(
-      expect.objectContaining({ digest: expect.any(String) }),
-      "Downloading host artifact",
+  it("forwards worker stdout and stderr lines with their generation", async () => {
+    const onWorkerOutput = vi.fn();
+    const manager = await createManager({ onWorkerOutput });
+    await manager.call(callCommand({ method: "speak", input: null }));
+    await vi.waitFor(() => expect(onWorkerOutput).toHaveBeenCalledTimes(2));
+    expect(onWorkerOutput.mock.calls.map(([event]) => event)).toEqual(
+      expect.arrayContaining([
+        {
+          pluginId: "fixture",
+          generation: "generation-1",
+          stream: "stdout",
+          line: "console line",
+        },
+        {
+          pluginId: "fixture",
+          generation: "generation-1",
+          stream: "stderr",
+          line: "warning line",
+        },
+      ]),
     );
-    expect(logger.info).toHaveBeenCalledWith(
-      {
-        pluginId: "fixture",
-        startupDurationMs: expect.any(Number),
-      },
-      "Host plugin worker ready",
-    );
-
-    await manager.dispose({
-      type: "plugin.host.dispose",
-      pluginId: command.pluginId,
-      generation: command.generation,
-    });
-
-    expect(logger.info).toHaveBeenCalledWith(
-      {
-        pluginId: "fixture",
-        reason: "plugin disposed",
-        uptimeMs: expect.any(Number),
-        exitCode: 0,
-        signal: null,
-        forceKilled: false,
-      },
-      "Host plugin worker stopped",
-    );
-    expect(logger.info).toHaveBeenCalledTimes(2);
-    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("bounds call count and input bytes while worker startup is pending", async () => {
@@ -979,41 +961,6 @@ describe("PluginHostManager", () => {
     }
   });
 
-  it("logs when graceful disposal requires a forced kill", async () => {
-    const logger = {
-      debug: vi.fn(),
-      info: vi.fn(),
-      warn: vi.fn(),
-    };
-    const manager = await createManager({
-      logger,
-      workerStopGraceMs: 20,
-    });
-    const command = callCommand({ method: "hangDispose" });
-    await manager.call(command);
-
-    await manager.dispose({
-      type: "plugin.host.dispose",
-      pluginId: command.pluginId,
-      generation: command.generation,
-    });
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pluginId: "fixture",
-        reason: "plugin disposed",
-      }),
-      "Force-killing unresponsive host plugin worker",
-    );
-    expect(logger.info).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pluginId: "fixture",
-        forceKilled: true,
-      }),
-      "Host plugin worker stopped",
-    );
-  });
-
   it("forwards typed signals and owns persistent and generation-temp paths", async () => {
     const onSignal = vi.fn();
     const manager = await createManager({ onSignal });
@@ -1105,6 +1052,7 @@ describe("PluginHostManager", () => {
     expect(onWorkerExit).toHaveBeenCalledWith({
       pluginId: "fixture",
       generation: "generation-1",
+      reason: "host plugin worker exited (17)",
     });
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({

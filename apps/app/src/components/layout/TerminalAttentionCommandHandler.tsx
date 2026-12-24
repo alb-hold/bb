@@ -2,7 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
 import { appToast } from "@/components/ui/app-toast";
 import { sdk } from "@/lib/sdk";
-import { getRootComposeRoutePath, getThreadRoutePath } from "@/lib/route-paths";
+import { getRootComposeRoutePath, getThreadLocationPath } from "@/lib/route-paths";
 
 export function TerminalAttentionCommandHandler() {
   const navigate = useNavigate();
@@ -26,7 +26,7 @@ export function TerminalAttentionCommandHandler() {
           .get({ threadId })
           .then((thread) =>
             navigate(
-              getThreadRoutePath({ projectId: thread.projectId, threadId }),
+              getThreadLocationPath({ projectId: thread.projectId, threadId }),
               { state: { terminalAttentionId: session.id } },
             ),
           );

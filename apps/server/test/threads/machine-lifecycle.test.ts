@@ -7,6 +7,7 @@ import {
   getThread,
   listQueuedThreadMessages,
   setProjectGitRemoteUrlIfMissing,
+  getOwnerUserId,
 } from "@bb/db";
 import {
   systemThreadProvisioningEventDataSchema,
@@ -138,6 +139,7 @@ describe("composed machine thread lifecycle", () => {
         });
 
         const thread = await createThreadFromRequest(harness.deps, {
+          createdByUserId: getOwnerUserId(harness.db),
           projectId: project.id,
           environment: {
             type: "provider",
@@ -185,6 +187,9 @@ describe("composed machine thread lifecycle", () => {
           operationId: clone.command.operationId,
           entry: {
             type: "output",
+            key: "fixture",
+            startedAt: null,
+            metadata: null,
             text: "Receiving objects: 42%",
             status: null,
           },

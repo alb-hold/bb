@@ -64,6 +64,7 @@ function window(
     activeThinking: null,
     activeWorkflows: [],
     activeBackgroundCommands: [],
+    pendingSteers: [],
     pendingTodos: null,
     goal: null,
     extensionStates: {},

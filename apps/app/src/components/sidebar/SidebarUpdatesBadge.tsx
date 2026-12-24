@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ProviderCliKey } from "@bb/host-daemon-contract";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { SIDEBAR_FOOTER_ACTION_CLASS } from "@bb/shared-ui/sidebar-row-classes";
@@ -14,9 +15,9 @@ import { useAppUpdateStatus } from "@/hooks/queries/app-update-queries";
 import { usePluginUpdateJobs } from "@/hooks/queries/plugin-update-job-queries";
 import { useMachineAttention } from "@/hooks/useMachineAttention";
 import { useUpdateInventory } from "@/hooks/useUpdateInventory";
-import { getSettingsRoutePath } from "@/lib/route-paths";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
-interface SidebarUpdatesBadgeProps {
+export interface SidebarUpdatesBadgeProps {
   onNavigate?: () => void;
 }
 
@@ -132,7 +133,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
     return null;
   }
 
-  const updatesRoutePath = getSettingsRoutePath("updates");
+  const updatesRoutePath = getSettingsTargetPath({ section: "updates" });
 
   return (
     <>
@@ -152,7 +153,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
             )}
           >
             <Link
-              to={getSettingsRoutePath("machines")}
+              to={getSettingsTargetPath({ section: "machines" })}
               onClick={() => {
                 machineAttention.acknowledge();
                 onNavigate?.();
@@ -189,12 +190,11 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
                 data-testid={`sidebar-updates-badge-${chip.kind}`}
                 data-updating={chip.updating || undefined}
               >
-                <Icon
-                  name={chip.updating ? "Loading" : chip.icon}
-                  className={cn(
-                    "size-4 text-muted-foreground",
-                    chip.updating && "animate-spin",
-                  )}
+                <ActivityMotion
+                  motion="spin"
+                  active={chip.updating}
+                  icon={chip.updating ? "Loading" : chip.icon}
+                  iconClassName="size-4 text-muted-foreground"
                 />
                 {chip.content}
               </Link>

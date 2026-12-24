@@ -93,6 +93,7 @@ it("reports a worktree retained when a holder appears during quarantined removal
     pathKey: "thr_unreadable",
     path: fixture.path,
     ownedBranch: null,
+    folderBranches: [],
   });
 
   expect(removed).toMatchObject({
@@ -126,6 +127,7 @@ it("reports the Linux non-root holder scan limit after removing a worktree", asy
       pathKey: "thr_unreadable",
       path: fixture.path,
       ownedBranch: null,
+      folderBranches: [],
     });
 
     expect(removed).toMatchObject({
@@ -225,6 +227,7 @@ async function expectKept(
     pathKey: "thr_unreadable",
     path: fixture.path,
     ownedBranch: null,
+    folderBranches: [],
   };
   const removed = await fixture.harness.experimental_call("remove", input);
   expect(removed).toMatchObject({
@@ -287,6 +290,7 @@ describe("a program whose /proc entries cannot be read", () => {
       pathKey: "thr_unreadable",
       path: fixture.path,
       ownedBranch: null,
+      folderBranches: [],
     });
 
     expect(removed, JSON.stringify(removed)).toMatchObject({

@@ -13,6 +13,9 @@ import * as contract from "../src/index.js";
 import {
   HOST_ARTIFACT_MAX_BYTES,
   HOST_DAEMON_PROTOCOL_VERSION,
+  HOST_FILE_CHUNK_MAX_BYTES,
+  decodeHostDaemonDaemonWsMessage,
+  encodeHostDaemonDaemonWsMessage,
   HOST_DAEMON_ONLINE_RPC_COMMAND_TYPES,
   HOST_DAEMON_SETTLED_COMMAND_TYPES,
   hostDaemonEnrollRequestSchema,
@@ -76,9 +79,11 @@ const ACP_LAUNCH_SPEC = {
   },
 };
 
+type WireResultFixture = Record<string, unknown>;
+
 type OnlineRpcResponseResultFixtures = Record<
   HostDaemonOnlineRpcCommandType,
-  JsonObject
+  WireResultFixture
 >;
 type SettledResponseResultFixtures = Record<
   HostDaemonSettledCommandType,
@@ -187,6 +192,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
         name: "src",
         score: 0,
         positions: [],
+        rootPath: "/tmp/workspace",
       },
       {
         kind: "file",
@@ -194,6 +200,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
         name: "index.ts",
         score: 1,
         positions: [0, 4],
+        rootPath: "/tmp/workspace",
       },
     ],
     truncated: false,
@@ -209,6 +216,17 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
       { kind: "file", name: "README.md", path: "/home/me/project/README.md" },
     ],
     roots: ["/"],
+  },
+  "host.find_git_repos": {
+    folders: [
+      {
+        path: "/home/me/repos",
+        exists: true,
+        gitRoot: null,
+        repos: [{ path: "/home/me/repos/api", gitRoot: "/home/me/repos/api" }],
+        truncated: false,
+      },
+    ],
   },
   "host.paths_exist": {
     existence: {
@@ -238,16 +256,23 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     ],
   },
   "host.list_skills": {
-    skills: [
+    workspaceSkills: [],
+    sharedSkills: [],
+    providers: [
       {
-        id: `skill_${"a".repeat(64)}`,
-        name: "review",
-        description: "Review the current diff",
-        filePath: "/home/user/.bb/skills/review/SKILL.md",
-        rootKind: "bb-data-dir",
-        realPath: "/home/user/.bb/skills/review/SKILL.md",
-        contentSha256: "a".repeat(64),
-        linked: false,
+        providerId: "claude-code",
+        skills: [
+          {
+            id: `skill_${"a".repeat(64)}`,
+            name: "review",
+            description: "Review the current diff",
+            filePath: "/home/user/.claude/skills/review/SKILL.md",
+            rootKind: "provider-user",
+            realPath: "/home/user/.claude/skills/review/SKILL.md",
+            contentSha256: "a".repeat(64),
+            linked: false,
+          },
+        ],
       },
     ],
   },
@@ -257,13 +282,17 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
       {
         kind: "file",
         directoryName: "review",
-        content: "---\nname: review\ndescription: Review\n---\n",
+        frontmatter: "---\nname: review\ndescription: Review\n---",
       },
       { kind: "oversized", directoryName: "huge", sizeBytes: 11_000_000 },
       { kind: "budget-exceeded", directoryName: "later" },
     ],
     projectSkillsTruncated: false,
     sharedSkills: [],
+    folders: [
+      { path: "/work/app", exists: true, isGitRepo: true },
+      { path: "/data/fixtures", exists: false, isGitRepo: false },
+    ],
   },
   "host.delete_skill": {
     deletedPath: "/home/user/.bb/skills/review",
@@ -330,7 +359,7 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
   },
   "host.read_file_chunk": {
     path: "/tmp/clip.mp4",
-    content: "AAEC",
+    content: new Uint8Array([0, 1, 2]),
     offset: 0,
     sizeBytes: 3,
     modifiedAtMs: 1234,
@@ -486,6 +515,7 @@ const SETTLED_RESPONSE_RESULT_FIXTURES: SettledResponseResultFixtures = {
   "thread.storage.delete": { providerCheckpointId: null },
   "thread.goal.clear": { cleared: true },
   "thread.plan.cancel": { cancelled: true },
+  "thread.background_task.stop": { stopped: true },
   "thread.rename": {},
   "thread.archive": {},
   "thread.unarchive": {},
@@ -582,8 +612,8 @@ const ONLINE_RPC_RESPONSE_MISMATCH_CASES: OnlineRpcResponseMismatchCase[] = [
 
 function buildHostRpcResponseMessage(
   commandType: HostDaemonRpcCommandType,
-  result: JsonObject,
-): JsonObject {
+  result: WireResultFixture,
+): WireResultFixture {
   return {
     type: "host-rpc.response",
     requestId: `rpc-${commandType}`,
@@ -595,11 +625,21 @@ function buildHostRpcResponseMessage(
 
 function expectHostRpcResponseRoundTrip(
   commandType: HostDaemonRpcCommandType,
-  result: JsonObject,
+  result: WireResultFixture,
   name: string,
 ): void {
   const message = buildHostRpcResponseMessage(commandType, result);
-  const jsonRoundTripped = JSON.parse(JSON.stringify(message));
+  const encoded = encodeHostDaemonDaemonWsMessage(
+    hostDaemonDaemonWsMessageSchema.parse(message),
+  );
+  const decoded = decodeHostDaemonDaemonWsMessage(
+    JSON.parse(encoded.json),
+    encoded.attachment,
+  );
+  if (!decoded.ok) {
+    throw new Error(`${name} did not decode`);
+  }
+  const jsonRoundTripped = decoded.message;
 
   expect(
     hostDaemonOnlineRpcResponseMessageSchema.parse(jsonRoundTripped),
@@ -623,6 +663,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a described submission carries a payload only when the plugin has something for its own timeline renderer; absence means the row renders from title and detail alone.",
   "hostDaemonCommandSchema.resolution.description.title":
     "a described submission overrides the row title only when the plugin returned one; absence means the presentation's completed label stands.",
+  "hostDaemonCommandSchema.dynamicTools.alwaysListed":
+    "a dynamic tool is marked alwaysListed only to stay in the tool list of an agent whose bridge lists bb tools behind search; the single value true marks it, so absence is the ordinary deferrable tool, and a server or daemon that predates the field omits or strips it.",
   "hostDaemonCommandSchema.dynamicTools.presentation":
     "a dynamic tool declares a row presentation only when its plugin wrote one; absence means bb renders the call with the standard tool name and the plugin's branding glyph.",
   "hostDaemonCommandSchema.dynamicTools.presentation.badge":
@@ -661,6 +703,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a localFile prompt input carries a size only when the uploader measured one; absence means unknown, and no reader may read it as zero.",
   "hostDaemonCommandSchema.inputGroups.visibility":
     "a prompt input declares visibility only to hide itself from the person: the single value agent-only marks an input the transcript does not show, so absence is the ordinary visible input.",
+  "hostDaemonCommandSchema.resumeContext.dynamicTools.alwaysListed":
+    "a dynamic tool is marked alwaysListed only to stay in the tool list of an agent whose bridge lists bb tools behind search; the single value true marks it, so absence is the ordinary deferrable tool, and a server or daemon that predates the field omits or strips it.",
   "hostDaemonCommandSchema.resumeContext.dynamicTools.presentation":
     "a dynamic tool declares a row presentation only when its plugin wrote one; absence means bb renders the call with the standard tool name and the plugin's branding glyph.",
   "hostDaemonCommandSchema.resumeContext.dynamicTools.presentation.badge":
@@ -681,21 +725,25 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a question option carries a description only when its label needs a gloss; absence means the label stands alone.",
   "hostDaemonInteractiveRequestSchema.interaction.payload.questions.shortLabel":
     "a user question omits shortLabel when its prompt is short enough to title the row itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.commands.project.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.provider.declaredRoots.commands.project.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.commands.user.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.provider.declaredRoots.commands.user.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.resolved.commands.fallbackName":
-    "a resolved skill-file root carries a fallback name only when the file's frontmatter names none and something else supplies it; absence means the parent directory's name is used.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.resolved.commands.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.provider.declaredRoots.skills.project.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.resolved.skills.fallbackName":
-    "a resolved skill-file root carries a fallback name only when the file's frontmatter names none and something else supplies it; absence means the parent directory's name is used.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.resolved.skills.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.provider.declaredRoots.skills.user.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.skills.project.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.providers.declaredRoots.commands.project.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
-  "hostDaemonOnlineRpcCommandSchema.nativeRoots.skills.user.skipIfManifest":
+  "hostDaemonOnlineRpcCommandSchema.providers.declaredRoots.commands.user.skipIfManifest":
+    "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.providers.declaredRoots.skills.project.skipIfManifest":
+    "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.providers.declaredRoots.skills.user.skipIfManifest":
+    "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.sharedRoots.project.skipIfManifest":
+    "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.sharedRoots.user.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
   "hostDaemonOnlineRpcCommandSchema.sharedSkillRoots.project.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
@@ -1052,6 +1100,7 @@ const CONTRIBUTED_ENV = [
     value: { serverPath: "/plugins/auth-proxy/api" },
     source: { plugin: "auth-proxy" },
     reason: "Route provider traffic through the plugin",
+    recordValue: true,
   },
 ] as const;
 
@@ -1078,9 +1127,30 @@ describe("host-daemon command schemas", () => {
     ).toBe(false);
   });
 
-  it("uses the current host-daemon protocol version (test-change-reason: terminal.exited gained native-idle-reaped at version 271)", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(271);
+  it("uses the current host-daemon protocol version (test-change-reason: upstream 297 + fork native-idle-reaped -> 298)", () => {
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(298);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
+  });
+
+  it("accepts a contributed MCP server only with a usable name and an address a machine can reach", () => {
+    const server = {
+      name: "bb",
+      url: { serverPath: "/api/v1/plugins/gateway/http/mcp" },
+      headers: { "x-gateway-token": "token-1" },
+      source: { plugin: "gateway" },
+    };
+    const parses = (value: unknown): boolean =>
+      contract.hostDaemonMcpServerSchema.safeParse(value).success;
+
+    expect(parses(server)).toBe(true);
+    expect(parses({ ...server, url: "https://docs.example/mcp" })).toBe(true);
+    expect(parses({ ...server, name: "my server" })).toBe(false);
+    expect(parses({ ...server, name: "" })).toBe(false);
+    expect(parses({ ...server, url: "file:///etc/passwd" })).toBe(false);
+    expect(parses({ ...server, url: { serverPath: "api/v1" } })).toBe(false);
+    expect(parses({ ...server, headers: { "x-token": 5 } })).toBe(false);
+    expect(parses({ ...server, source: {} })).toBe(false);
+    expect(parses({ ...server, timeoutMs: 5 })).toBe(false);
   });
 
   it("carries a refusal key on a failed host RPC response only when it names one", () => {
@@ -1152,52 +1222,12 @@ describe("host-daemon command schemas", () => {
     expect(contract.isCompatibleHostDaemonProtocolVersion(268)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(269)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(270)).toBe(false);
-    expect(contract.isCompatibleHostDaemonProtocolVersion(271)).toBe(true);
-    expect(contract.hostDaemonSupportsConnectNext(246)).toBe(false);
-    expect(contract.hostDaemonSupportsConnectNext(247)).toBe(true);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(271)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(296)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(297)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(298)).toBe(true);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(247)).toBe(false);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(248)).toBe(true);
-  });
-
-  it("parses connect next config and status messages strictly", () => {
-    const config = {
-      domain: "next.getbb.app",
-      server: { protocol: "wss", host: "tunnel.next.getbb.app", port: 443 },
-    };
-    expect(
-      hostDaemonServerWsMessageSchema.parse({
-        type: "connect-next.replace",
-        generation: 3,
-        config,
-      }),
-    ).toEqual({ type: "connect-next.replace", generation: 3, config });
-    expect(
-      hostDaemonServerWsMessageSchema.safeParse({
-        type: "connect-next.replace",
-        generation: 3,
-        config: { ...config, credential: "x" },
-      }).success,
-    ).toBe(false);
-    const status = {
-      state: "connected",
-      label: "laptop",
-      lastError: null,
-      nextRetryAt: null,
-      since: 1,
-      shares: [{ port: 3000, state: "active", error: null }],
-    };
-    expect(
-      hostDaemonDaemonWsMessageSchema.parse({
-        type: "connect-next.status",
-        status,
-      }),
-    ).toEqual({ type: "connect-next.status", status });
-    expect(
-      hostDaemonDaemonWsMessageSchema.safeParse({
-        type: "connect-next.status",
-        status: { ...status, state: "halted" },
-      }).success,
-    ).toBe(false);
   });
 
   it.each([
@@ -1402,16 +1432,12 @@ describe("host-daemon command schemas", () => {
     expect(
       hostDaemonCommandSchema.parse({
         type: "environment.attach",
-        contributedEnv: [],
         environmentId: "env_123",
         initiator: null,
         path: "/tmp/project",
-        setupScriptTimeoutMs: null,
-        setupOperation: null,
       }),
     ).toMatchObject({
       type: "environment.attach",
-      contributedEnv: [],
       path: "/tmp/project",
     });
 
@@ -1438,7 +1464,8 @@ describe("host-daemon command schemas", () => {
     expect(
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_paths",
-        path: "/tmp/workspace",
+        rootPaths: ["/tmp/workspace"],
+        followRootSymlink: false,
         limit: 1000,
         includeHidden: true,
         respectGitIgnore: false,
@@ -1448,7 +1475,8 @@ describe("host-daemon command schemas", () => {
       }),
     ).toMatchObject({
       type: "host.list_paths",
-      path: "/tmp/workspace",
+      rootPaths: ["/tmp/workspace"],
+      followRootSymlink: false,
       limit: 1000,
       includeHidden: true,
       respectGitIgnore: false,
@@ -1472,59 +1500,56 @@ describe("host-daemon command schemas", () => {
       ...options,
     });
     const emptyRoots = { user: [], project: [] };
+    const resolution = { contributedEnv: [], timeoutMs: 29_000 };
     expect(
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_commands",
-        providerId: "acp-amp",
         cwd: "/tmp/workspace",
-        nativeRoots: {
-          skills: {
-            user: [root(".agents/skills")],
-            project: [
-              root(".amp/skills", { recursive: true, ancestors: true }),
-            ],
+        provider: {
+          providerId: "acp-amp",
+          declaredRoots: {
+            skills: {
+              user: [root(".agents/skills")],
+              project: [
+                root(".amp/skills", { recursive: true, ancestors: true }),
+              ],
+            },
+            commands: { ...emptyRoots, project: [root(".amp/commands")] },
           },
-          commands: { ...emptyRoots, project: [root(".amp/commands")] },
-          resolved: {
-            skills: [
-              {
-                path: "/home/dev/.amp/plugins/one/skills",
-                origin: "user",
-                recursive: false,
-                ancestors: false,
-                namePrefix: "one:",
-                shape: "skills",
-              },
-            ],
-            commands: [],
+          resolver: {
+            pluginId: "bb--provider-acp",
+            generation: "gen-1",
+            artifact: { digest: "a".repeat(64), byteLength: 128 },
           },
         },
+        resolution,
       }),
     ).toMatchObject({
       type: "host.list_commands",
-      providerId: "acp-amp",
-      nativeRoots: {
-        skills: {
-          project: [{ path: ".amp/skills", recursive: true, ancestors: true }],
+      provider: {
+        providerId: "acp-amp",
+        declaredRoots: {
+          skills: {
+            project: [
+              { path: ".amp/skills", recursive: true, ancestors: true },
+            ],
+          },
         },
-        resolved: { skills: [{ namePrefix: "one:", shape: "skills" }] },
+        resolver: { pluginId: "bb--provider-acp" },
       },
     });
 
     expect(
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_skills",
-        providerId: "bb-shared",
         cwd: "/tmp/workspace",
-        nativeRoots: {
-          skills: { ...emptyRoots, user: [root(".agents/skills")] },
-          commands: emptyRoots,
-          resolved: { skills: [], commands: [] },
-        },
+        providers: [],
+        sharedRoots: { ...emptyRoots, user: [root(".agents/skills")] },
+        resolution,
       }),
     ).toMatchObject({
       type: "host.list_skills",
-      nativeRoots: { skills: { user: [{ path: ".agents/skills" }] } },
+      sharedRoots: { user: [{ path: ".agents/skills" }] },
     });
 
     expect(() =>
@@ -1537,13 +1562,16 @@ describe("host-daemon command schemas", () => {
     ).toThrow();
     const withRoots = (skills: Record<string, unknown>) => ({
       type: "host.list_commands",
-      providerId: "pi",
       cwd: "/tmp/workspace",
-      nativeRoots: {
-        skills: { ...emptyRoots, ...skills },
-        commands: emptyRoots,
-        resolved: { skills: [], commands: [] },
+      provider: {
+        providerId: "pi",
+        declaredRoots: {
+          skills: { ...emptyRoots, ...skills },
+          commands: emptyRoots,
+        },
+        resolver: null,
       },
+      resolution,
     });
     expect(() =>
       hostDaemonOnlineRpcCommandSchema.parse(
@@ -1700,7 +1728,8 @@ describe("host-daemon command schemas", () => {
       },
       {
         type: "host.list_paths",
-        path: "/tmp/workspace",
+        rootPaths: ["/tmp/workspace"],
+        followRootSymlink: false,
         limit: 100,
         includeHidden: true,
         respectGitIgnore: false,
@@ -1712,7 +1741,7 @@ describe("host-daemon command schemas", () => {
         type: "host.list_branch_options",
         path: "/tmp/workspace",
         limit: 50,
-        remoteRefresh: "none",
+        remoteRefresh: "blocking",
       },
       {
         type: "host.inspect_git_source",
@@ -1843,7 +1872,9 @@ describe("host-daemon command schemas", () => {
           permissionEscalation: null,
         },
         instructions: "Be concise.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append",
@@ -1877,8 +1908,11 @@ describe("host-daemon command schemas", () => {
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "prov_123",
+          providerThreadPrompted: true,
           instructions: "Be concise.",
+          additionalWorkspaceFolders: [],
           dynamicTools: [],
+          mcpServers: [],
           contributedEnv: [],
           injectedSkillSources: [],
           instructionMode: "append",
@@ -1929,11 +1963,26 @@ describe("host-daemon command schemas", () => {
           permissionEscalation: null,
         },
         instructions: "Be a helpful thread.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [
           {
             name: "notify_user",
             description: "Send a thread-visible update",
             inputSchema: { type: "object" },
+          },
+        ],
+        mcpServers: [
+          {
+            name: "bb",
+            url: { serverPath: "/api/v1/plugins/gateway/http/mcp" },
+            headers: { "x-gateway-token": "token-1" },
+            source: { plugin: "gateway" },
+          },
+          {
+            name: "docs",
+            url: "https://docs.example/mcp",
+            headers: {},
+            source: { plugin: "docs" },
           },
         ],
         contributedEnv: [],
@@ -1943,6 +1992,10 @@ describe("host-daemon command schemas", () => {
     ).toMatchObject({
       type: "thread.start",
       bridgeLaunch: BRIDGE_LAUNCH,
+      mcpServers: [
+        { name: "bb", url: { serverPath: "/api/v1/plugins/gateway/http/mcp" } },
+        { name: "docs", url: "https://docs.example/mcp" },
+      ],
       input: [
         {
           mentions: [
@@ -1999,7 +2052,9 @@ describe("host-daemon command schemas", () => {
           permissionEscalation: "ask" as const,
         },
         instructions: "Be concise.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append" as const,
@@ -2042,7 +2097,9 @@ describe("host-daemon command schemas", () => {
         permissionEscalation: null,
       },
       instructions: "Be a helpful thread.",
+      additionalWorkspaceFolders: [],
       dynamicTools: [],
+      mcpServers: [],
       contributedEnv: [],
       injectedSkillSources: [],
       instructionMode: "replace",
@@ -2085,8 +2142,11 @@ describe("host-daemon command schemas", () => {
         projectId: "proj_123",
         providerId: "codex",
         providerThreadId: "provider_123",
+        providerThreadPrompted: true,
         instructions: "Be a helpful coding agent.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append",
@@ -2148,7 +2208,9 @@ describe("host-daemon command schemas", () => {
         permissionEscalation: null,
       },
       instructions: "Be a helpful thread.",
+      additionalWorkspaceFolders: [],
       dynamicTools: [],
+      mcpServers: [],
       contributedEnv: CONTRIBUTED_ENV,
       injectedSkillSources: [],
       instructionMode: "append",
@@ -2184,8 +2246,11 @@ describe("host-daemon command schemas", () => {
         projectId: "proj_123",
         providerId: "acp-local",
         providerThreadId: "provider_123",
+        providerThreadPrompted: true,
         instructions: "Be a helpful thread.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: CONTRIBUTED_ENV,
         injectedSkillSources: [],
         instructionMode: "append",
@@ -2263,7 +2328,9 @@ describe("host-daemon command schemas", () => {
         permissionEscalation: null,
       },
       instructions: "Be a helpful thread.",
+      additionalWorkspaceFolders: [],
       dynamicTools: [],
+      mcpServers: [],
       contributedEnv: [],
       injectedSkillSources: [],
       instructionMode: "append",
@@ -2285,9 +2352,12 @@ describe("host-daemon command schemas", () => {
         projectId: "proj_123",
         providerId: "echo-agent",
         providerThreadId: "provider_123",
+        providerThreadPrompted: true,
         bridgeLaunch,
         instructions: "Be a helpful thread.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append",
@@ -2428,8 +2498,11 @@ describe("host-daemon command schemas", () => {
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
+          providerThreadPrompted: true,
           instructions: "Be a helpful coding agent.",
+          additionalWorkspaceFolders: [],
           dynamicTools: [],
+          mcpServers: [],
           contributedEnv: [],
           injectedSkillSources: [],
           instructionMode: "append",
@@ -2474,19 +2547,22 @@ describe("host-daemon command schemas", () => {
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
+          providerThreadPrompted: true,
           instructions: "Be a helpful coding agent.",
+          additionalWorkspaceFolders: [],
           dynamicTools: [],
+          mcpServers: [],
           contributedEnv: [],
           injectedSkillSources: [],
           instructionMode: "append",
         },
-        target: { mode: "auto", expectedTurnId: "turn_123" },
+        target: { mode: "auto", expectedTurnId: "turn_123", interrupt: true },
       }),
     ).toMatchObject({
       type: "turn.submit",
       bridgeLaunch: BRIDGE_LAUNCH,
       requestId: CLIENT_REQUEST_ID,
-      target: { mode: "auto", expectedTurnId: "turn_123" },
+      target: { mode: "auto", expectedTurnId: "turn_123", interrupt: true },
     });
 
     expect(() =>
@@ -2514,7 +2590,9 @@ describe("host-daemon command schemas", () => {
           projectId: "proj_123",
           providerId: "codex",
           instructions: "Be a helpful coding agent.",
+          additionalWorkspaceFolders: [],
           dynamicTools: [],
+          mcpServers: [],
         },
         target: { mode: "start" },
       }),
@@ -2544,7 +2622,9 @@ describe("host-daemon command schemas", () => {
           permissionEscalation: null,
         },
         instructions: "Be concise.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
       }),
     ).toThrow();
   });
@@ -2575,7 +2655,9 @@ describe("host-daemon command schemas", () => {
           permissionEscalation: null,
         },
         instructions: "Be concise.",
+        additionalWorkspaceFolders: [],
         dynamicTools: [],
+        mcpServers: [],
         contributedEnv: [],
         injectedSkillSources: [],
         instructionMode: "append",
@@ -2609,8 +2691,11 @@ describe("host-daemon command schemas", () => {
           projectId: "proj_123",
           providerId: "codex",
           providerThreadId: "provider_123",
+          providerThreadPrompted: true,
           instructions: "Be a helpful coding agent.",
+          additionalWorkspaceFolders: [],
           dynamicTools: [],
+          mcpServers: [],
           contributedEnv: [],
           injectedSkillSources: [],
           instructionMode: "append",
@@ -2643,7 +2728,7 @@ describe("host-daemon command schemas", () => {
       type: "host.list_branch_options",
       path: "/tmp/workspace",
       limit: 50,
-      remoteRefresh: "none",
+      remoteRefresh: "background",
     };
     expect(
       hostDaemonOnlineRpcCommandSchema.safeParse({
@@ -2693,7 +2778,8 @@ describe("host-daemon command schemas", () => {
     };
     const listPaths = {
       type: "host.list_paths",
-      path: "/tmp/workspace",
+      rootPaths: ["/tmp/workspace"],
+      followRootSymlink: false,
       limit: 100,
       includeFiles: true,
       includeDirectories: true,
@@ -2710,7 +2796,10 @@ describe("host-daemon command schemas", () => {
       const { includeHidden: _hidden, ...withoutHidden } = command;
       const { respectGitIgnore: _ignore, ...withoutIgnorePolicy } = command;
       const { excludeNames: _names, ...withoutNames } = command;
+      const { followRootSymlink: _follow, ...withoutFollowRootSymlink } =
+        command;
       expect(parses(withoutHidden)).toBe(false);
+      expect(parses(withoutFollowRootSymlink)).toBe(false);
       expect(parses(withoutIgnorePolicy)).toBe(false);
       expect(parses({ ...command, respectGitIgnore: true })).toBe(true);
       expect(parses(withoutNames)).toBe(false);
@@ -2783,7 +2872,8 @@ describe("host-daemon command schemas", () => {
     expect(() =>
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_paths",
-        path: "/tmp/workspace",
+        rootPaths: ["/tmp/workspace"],
+        followRootSymlink: false,
         query: longQuery,
         limit: 100,
         includeHidden: true,
@@ -2797,7 +2887,8 @@ describe("host-daemon command schemas", () => {
     expect(() =>
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_paths",
-        path: "/tmp/workspace",
+        rootPaths: ["/tmp/workspace"],
+        followRootSymlink: false,
         limit: contract.FILE_LIST_LIMIT_MAX + 1,
         includeHidden: true,
         respectGitIgnore: false,
@@ -2810,7 +2901,8 @@ describe("host-daemon command schemas", () => {
     expect(() =>
       hostDaemonOnlineRpcCommandSchema.parse({
         type: "host.list_paths",
-        path: "/tmp/workspace",
+        rootPaths: ["/tmp/workspace"],
+        followRootSymlink: false,
         limit: 100,
         includeHidden: true,
         respectGitIgnore: false,
@@ -2876,6 +2968,45 @@ describe("host-daemon session schemas", () => {
         localApiPort: null,
         protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
         activeThreads: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("carries machine facts on session open, null when the daemon has none", () => {
+    const base = {
+      hostId: "host_123",
+      instanceId: "instance_1",
+      hostName: "asus",
+      hasMachineCredential: false,
+      platform: "linux",
+      dataDir: "/tmp/bb-data",
+      protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+      activeThreads: [],
+      openThreadWork: [],
+    };
+    const machine = {
+      os: {
+        family: "linux",
+        id: "omarchy",
+        idLike: ["arch"],
+        name: "Omarchy",
+        version: "4.6.0",
+      },
+      model: "ROG Zephyrus G14",
+      chassisType: 10,
+      internalBattery: true,
+      virtualization: null,
+      graphicalSession: true,
+      serverEdition: null,
+    };
+    expect(hostDaemonSessionOpenRequestSchema.parse(base).machine).toBeNull();
+    expect(
+      hostDaemonSessionOpenRequestSchema.parse({ ...base, machine }).machine,
+    ).toEqual(machine);
+    expect(
+      hostDaemonSessionOpenRequestSchema.safeParse({
+        ...base,
+        machine: { ...machine, battery: true },
       }).success,
     ).toBe(false);
   });
@@ -2996,10 +3127,10 @@ describe("host-daemon session schemas", () => {
 
     expect(
       hostDaemonSessionOpenResponseSchema.parse({
+        serverRoutes: { serverId: "srv_test", routes: [] },
         sessionId: "session_123",
         machineEnvironment: { revision: 0, entries: [] },
         idleProviderSessionTimeoutMinutes: 30,
-        agentCpuPriority: false,
         heartbeatIntervalMs: 5_000,
         leaseTimeoutMs: 30_000,
         reconnectGraceMs: 30_000,
@@ -3025,10 +3156,10 @@ describe("host-daemon session schemas", () => {
 
     expect(
       hostDaemonSessionOpenResponseSchema.parse({
+        serverRoutes: { serverId: "srv_test", routes: [] },
         sessionId: "session_default_shares",
         machineEnvironment: { revision: 0, entries: [] },
         idleProviderSessionTimeoutMinutes: 30,
-        agentCpuPriority: false,
         heartbeatIntervalMs: 5_000,
         leaseTimeoutMs: 30_000,
         reconnectGraceMs: 30_000,
@@ -3036,21 +3167,9 @@ describe("host-daemon session schemas", () => {
       }).connectShares,
     ).toEqual({ generation: 0, ports: [] });
 
-    expect(
-      hostDaemonSessionOpenResponseSchema.parse({
-        sessionId: "session_default_next",
-        machineEnvironment: { revision: 0, entries: [] },
-        idleProviderSessionTimeoutMinutes: 30,
-        agentCpuPriority: false,
-        heartbeatIntervalMs: 5_000,
-        leaseTimeoutMs: 30_000,
-        reconnectGraceMs: 30_000,
-        endedInteractiveRequests: [],
-      }).connectNext,
-    ).toEqual({ generation: 0, config: null });
-
     expect(() =>
       hostDaemonSessionOpenResponseSchema.parse({
+        serverRoutes: { serverId: "srv_test", routes: [] },
         sessionId: "session_123",
         heartbeatIntervalMs: 5_000,
         leaseTimeoutMs: 30_000,
@@ -3534,11 +3653,36 @@ describe("host-daemon session schemas", () => {
         type: "plugin-host.worker-exited",
         pluginId: "keep-awake",
         generation: "generation-1",
+        reason: "host plugin worker exited (1)",
       }),
     ).toEqual({
       type: "plugin-host.worker-exited",
       pluginId: "keep-awake",
       generation: "generation-1",
+      reason: "host plugin worker exited (1)",
+    });
+    expect(() =>
+      hostDaemonDaemonWsMessageSchema.parse({
+        type: "plugin-host.worker-exited",
+        pluginId: "keep-awake",
+        generation: "generation-1",
+      }),
+    ).toThrow();
+
+    expect(
+      hostDaemonDaemonWsMessageSchema.parse({
+        type: "plugin-host.worker-output",
+        pluginId: "keep-awake",
+        generation: "generation-1",
+        stream: "stderr",
+        line: "TypeError: boom",
+      }),
+    ).toEqual({
+      type: "plugin-host.worker-output",
+      pluginId: "keep-awake",
+      generation: "generation-1",
+      stream: "stderr",
+      line: "TypeError: boom",
     });
 
     expect(
@@ -3805,6 +3949,7 @@ describe("bounded file read contract", () => {
     offset: 0,
     length: 0,
     revision: null,
+    knownRevisions: [],
   };
   it("accepts metadata-only probes and bounded revision-checked reads", () => {
     expect(hostDaemonOnlineRpcCommandSchema.parse(command)).toEqual(command);
@@ -3812,19 +3957,22 @@ describe("bounded file read contract", () => {
       hostDaemonOnlineRpcCommandSchema.parse({
         ...command,
         offset: 32 * 1024 * 1024,
-        length: 1024 * 1024,
+        length: HOST_FILE_CHUNK_MAX_BYTES,
         revision: "a".repeat(64),
       }),
-    ).toMatchObject({ length: 1024 * 1024 });
+    ).toMatchObject({ length: HOST_FILE_CHUNK_MAX_BYTES });
   });
   it.each([
-    { length: 1024 * 1024 + 1 },
+    { length: HOST_FILE_CHUNK_MAX_BYTES + 1 },
     { length: -1 },
     { length: 1.5 },
     { offset: -1 },
     { offset: Number.MAX_SAFE_INTEGER + 1 },
     { offset: 0.5 },
     { revision: "invalid" },
+    { knownRevisions: ["invalid"] },
+    { knownRevisions: Array.from({ length: 17 }, () => "a".repeat(64)) },
+    { knownRevisions: undefined },
     { rootPath: undefined },
   ])("rejects unsafe bounds or missing confinement: %j", (override) => {
     expect(

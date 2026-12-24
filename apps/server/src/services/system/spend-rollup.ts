@@ -8,11 +8,15 @@ import {
   getSpendThreadLatestSequence,
   hasStoredTokenUsageEvents,
   hasThreadRewind,
+  hasThreadSpendRollupRepair,
+  listRepairedThreadTurnSpendIds,
   listSpendBackfillThreads,
   listSpendRollupRows,
   SPEND_PRUNE_SAFE_SEQUENCE,
   listStoredTokenUsageEvents,
   listThreadTurnSpend,
+  recordRepairedThreadTurnSpendIds,
+  recordThreadSpendRollupRepair,
   recordThreadTurnSpendContribution,
   resolveSpendModel,
   saveSpendCursor,
@@ -262,9 +266,6 @@ export function recordSpendForInsertedEvents(
   return rollUpObservations(db, observations);
 }
 
-const TURN_SPEND_REPAIR_TABLE = "fork_thread_turn_spend_repair";
-const THREAD_SPEND_REPAIR_TABLE = "fork_thread_spend_rollup_repair";
-
 function repairThreadTurnSpendFromStoredEventsInTransaction(
   db: DbConnection,
   args: {
@@ -275,12 +276,7 @@ function repairThreadTurnSpendFromStoredEventsInTransaction(
 ): void {
   const { completedTurnIds } = args;
   const repairedTurnIds = new Set(
-    db.$client
-      .prepare<[string], { turnId: string }>(
-        `SELECT turn_id AS turnId FROM ${TURN_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
-      )
-      .all(args.threadId)
-      .map((row) => row.turnId),
+    listRepairedThreadTurnSpendIds(db, args.threadId),
   );
   const existingTurnIds = new Set(
     listThreadTurnSpend(db, { threadId: args.threadId }).map(
@@ -292,13 +288,9 @@ function repairThreadTurnSpendFromStoredEventsInTransaction(
       (turnId) => !existingTurnIds.has(turnId) && !repairedTurnIds.has(turnId),
     ),
   );
-  const dailyRepairRecorded = db.$client
-    .prepare<[string], { threadId: string }>(
-      `SELECT thread_id AS threadId FROM ${THREAD_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
-    )
-    .get(args.threadId);
+  const dailyRepairRecorded = hasThreadSpendRollupRepair(db, args.threadId);
   const repairDailyRollup =
-    dailyRepairRecorded === undefined &&
+    !dailyRepairRecorded &&
     listSpendRollupRows(db, { threadId: args.threadId }).length === 0 &&
     hasStoredTokenUsageEvents(db, { threadId: args.threadId }) &&
     resolveHistoryComplete(db, { threadId: args.threadId });
@@ -372,18 +364,16 @@ function repairThreadTurnSpendFromStoredEventsInTransaction(
   for (const merged of mergeContributions(dailyContributions)) {
     applySpendContribution(db, merged.contribution, merged.turns);
   }
-  const markRepaired = db.$client.prepare<[string, string, number]>(
-    `INSERT OR IGNORE INTO ${TURN_SPEND_REPAIR_TABLE} (thread_id, turn_id, repaired_at) VALUES (?, ?, ?)`,
-  );
-  for (const turnId of turnsToRepair) {
-    markRepaired.run(args.threadId, turnId, Date.now());
-  }
+  recordRepairedThreadTurnSpendIds(db, {
+    threadId: args.threadId,
+    turnIds: turnsToRepair,
+    repairedAt: Date.now(),
+  });
   if (repairDailyRollup) {
-    db.$client
-      .prepare<[string, number]>(
-        `INSERT OR IGNORE INTO ${THREAD_SPEND_REPAIR_TABLE} (thread_id, repaired_at) VALUES (?, ?)`,
-      )
-      .run(args.threadId, Date.now());
+    recordThreadSpendRollupRepair(db, {
+      threadId: args.threadId,
+      repairedAt: Date.now(),
+    });
   }
 }
 
@@ -397,12 +387,7 @@ export function repairThreadTurnSpendFromStoredEvents(
 ): void {
   const { completedTurnIds } = args;
   const repairedTurnIds = new Set(
-    db.$client
-      .prepare<[string], { turnId: string }>(
-        `SELECT turn_id AS turnId FROM ${TURN_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
-      )
-      .all(args.threadId)
-      .map((row) => row.turnId),
+    listRepairedThreadTurnSpendIds(db, args.threadId),
   );
   const existingTurnIds = new Set(
     listThreadTurnSpend(db, { threadId: args.threadId }).map(
@@ -412,13 +397,9 @@ export function repairThreadTurnSpendFromStoredEvents(
   const needsRepair = [...completedTurnIds].some(
     (turnId) => !existingTurnIds.has(turnId) && !repairedTurnIds.has(turnId),
   );
-  const dailyRepairRecorded = db.$client
-    .prepare<[string], { threadId: string }>(
-      `SELECT thread_id AS threadId FROM ${THREAD_SPEND_REPAIR_TABLE} WHERE thread_id = ?`,
-    )
-    .get(args.threadId);
+  const dailyRepairRecorded = hasThreadSpendRollupRepair(db, args.threadId);
   const needsDailyRepair =
-    dailyRepairRecorded === undefined &&
+    !dailyRepairRecorded &&
     listSpendRollupRows(db, { threadId: args.threadId }).length === 0 &&
     hasStoredTokenUsageEvents(db, { threadId: args.threadId }) &&
     resolveHistoryComplete(db, { threadId: args.threadId });

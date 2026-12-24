@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     testTimeout: 20_000,
     hookTimeout: 20_000,
+    globalSetup: ["@get-bb/plugin-sdk/testing/vitest-global-setup"],
     environment: "node",
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },

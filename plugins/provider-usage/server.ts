@@ -3,7 +3,7 @@ import {
   selectUsageResources,
 } from "./usage-normalization.js";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
-import { z } from "zod/mini";
+import { z } from "zod";
 import {
   usageSnapshotSchema,
   type ProviderUsage,
@@ -137,7 +137,6 @@ function resourceProvider(
   measurement: UsageMeasurement | undefined,
   pluginId: string,
   providers: Provider[],
-  failed: boolean,
 ): UsageProvider {
   const metadata = providers.find(
     (provider) => provider.id === resource.providerId,
@@ -151,14 +150,6 @@ function resourceProvider(
       },
       measurement?.usage,
     ),
-    ...(failed
-      ? {
-          usage: {
-            status: "error" as const,
-            message: "Usage could not be refreshed for this account.",
-          },
-        }
-      : {}),
     ...(resource.scope.kind === "shared"
       ? {
           signInHint:
@@ -180,7 +171,7 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
     string,
     { value: UsageMeasurement; loadedAt: number }
   >();
-  const failures = new Set<string>();
+  const failures = new Map<string, string>();
   const pending = new Map<
     string,
     { force: boolean; promise: Promise<UsageMeasurement> }
@@ -210,6 +201,13 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
       })
       .then((raw) => {
         const value = normalizeUsageMeasurement(raw, providerId);
+        if (value.usage.status === "error") {
+          failures.set(
+            key,
+            value.usage.message || "Usage could not be refreshed.",
+          );
+          return value;
+        }
         measurements.set(key, { value, loadedAt: Date.now() });
         failures.delete(key);
         return value;
@@ -226,11 +224,7 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
       bb.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
       bb.sdk.providers
-        .list(
-          hostId === undefined
-            ? { capability: "usage" }
-            : { capability: "usage", hostId },
-        )
+        .list(hostId === undefined ? {} : { hostId })
         .catch(() => []),
       bb.sdk.system.config().catch(() => null),
     ]);
@@ -276,7 +270,7 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         source.resources.map((resource) => keyOf(source.pluginId, resource.id)),
       ),
     );
-    for (const key of measurements.keys())
+    for (const key of [...measurements.keys(), ...failures.keys()])
       if (!keys.has(key)) {
         measurements.delete(key);
         failures.delete(key);
@@ -322,7 +316,7 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
               request.force,
             );
           } catch {
-            failures.add(key);
+            failures.set(key, "Usage could not be refreshed.");
           }
         }),
       );
@@ -377,17 +371,19 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
       for (const { source, resource } of visible) {
         const key = keyOf(source.pluginId, resource.id);
         const cached = measurements.get(key);
-        machine.providers.push(
-          resourceProvider(
-            resource,
-            cached?.value,
-            source.pluginId,
-            providers,
-            failures.has(key),
-          ),
+        const provider = resourceProvider(
+          resource,
+          cached?.value,
+          source.pluginId,
+          providers,
         );
-        if (source.error !== null)
-          machine.error = "Some usage resources could not be listed.";
+        const error = failures.get(key) ?? source.error;
+        if (error !== null) {
+          if (provider.usage === null)
+            provider.usage = { status: "error", message: error };
+          else provider.refreshError = error;
+        }
+        machine.providers.push(provider);
       }
     }
     const providerOrder = new Map(

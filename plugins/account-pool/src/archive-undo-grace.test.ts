@@ -60,6 +60,11 @@ async function fixture() {
       hosts: { list: async () => [{ id: "host-one", name: "One" }] },
       threads: { get: async () => readThread() },
       system: { providerStates: async () => ({ providers: [] }) },
+      plugins: {
+        list: async () => ({
+          plugins: [{ id: "account-pool", enabled: true }],
+        }),
+      },
     },
   });
   const upstream = vi.fn<typeof fetch>(async () =>
@@ -236,6 +241,11 @@ describe("Account Pooler archive undo grace", () => {
             },
           },
           system: { providerStates: async () => ({ providers: [] }) },
+          plugins: {
+            list: async () => ({
+              plugins: [{ id: "account-pool", enabled: true }],
+            }),
+          },
         },
       });
       await createAccountPoolPlugin({
@@ -310,6 +320,11 @@ describe("Account Pooler archive undo grace", () => {
           },
         },
         system: { providerStates: async () => ({ providers: [] }) },
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "account-pool", enabled: true }],
+          }),
+        },
       },
     });
     await createAccountPoolPlugin({
@@ -353,10 +368,7 @@ describe("Account Pooler archive undo grace", () => {
     expect(await host.bb.storage.kv.get(`retry-route:${thread.id}`)).toBeUndefined();
 
     const secretDir = path.join(
-      dataDir,
-      "plugins",
-      "account-pool",
-      "secrets",
+      host.bb.storage.experimental_directory(),
       "accounts",
     );
     const postMintFiles = await readdir(secretDir);
@@ -442,6 +454,11 @@ describe("Account Pooler archive undo grace", () => {
           get: async () => thread,
         },
         system: { providerStates: async () => ({ providers: [] }) },
+        plugins: {
+          list: async () => ({
+            plugins: [{ id: "account-pool", enabled: true }],
+          }),
+        },
       },
     });
     await createAccountPoolPlugin({

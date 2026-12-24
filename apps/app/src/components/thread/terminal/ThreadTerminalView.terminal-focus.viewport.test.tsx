@@ -12,7 +12,10 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
-import { waitForReadinessCondition, deferResizeDelivery } from "./ThreadTerminalView.terminal-focus-test-utils";
+import {
+  waitForReadinessCondition,
+  deferResizeDelivery,
+} from "./ThreadTerminalView.terminal-focus-test-utils";
 import { decodeBase64Bytes } from "@/lib/base64-bytes";
 import { makeTerminalSession } from "@/test/fixtures/terminal-sessions";
 import { wsManager } from "@/lib/ws";
@@ -21,7 +24,10 @@ import {
   useAppCommandHandler,
 } from "@/components/commands/AppCommandProvider";
 import { ThreadTerminalView } from "./ThreadTerminalView";
-import { readTerminalViewportAnchor, terminalViewportStorageKey } from "./terminal-viewport";
+import {
+  readTerminalViewportAnchor,
+  terminalViewportStorageKey,
+} from "./terminal-viewport";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -223,7 +229,7 @@ const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
 
 vi.setConfig({ testTimeout: 30_000 });
 
-function prepareMobileTerminal(): void {
+function prepareMobileTerminal(width = 354): void {
   testState.touchEnabled = true;
   vi.stubGlobal("WebSocket", TestTerminalSocket);
   vi.stubGlobal(
@@ -242,7 +248,7 @@ function prepareMobileTerminal(): void {
           [
             {
               target,
-              contentRect: { width: 354, height: 504 },
+              contentRect: { width, height: 504 },
             } as ResizeObserverEntry,
           ],
           this as unknown as ResizeObserver,
@@ -262,7 +268,7 @@ function prepareMobileTerminal(): void {
   );
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(
     function offsetWidth(this: HTMLElement) {
-      return this.classList.contains("xterm-char-measure-element") ? 9 : 354;
+      return this.classList.contains("xterm-char-measure-element") ? 9 : width;
     },
   );
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
@@ -272,7 +278,7 @@ function prepareMobileTerminal(): void {
   );
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
     function clientWidth(this: HTMLElement) {
-      return this.classList.contains("xterm-char-measure-element") ? 9 : 354;
+      return this.classList.contains("xterm-char-measure-element") ? 9 : width;
     },
   );
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
@@ -394,17 +400,24 @@ describe("ThreadTerminalView terminal viewport and focus", () => {
     );
     const readSavedAnchor = () => {
       window.dispatchEvent(new Event("pagehide"));
-      return readTerminalViewportAnchor(sessionStorage, terminalViewportStorageKey(session.id));
+      return readTerminalViewportAnchor(
+        sessionStorage,
+        terminalViewportStorageKey(session.id),
+      );
     };
     const savedAnchor = readSavedAnchor();
     expect(savedAnchor?.distanceFromTail).toBeGreaterThan(0);
     await act(async () => {
-      await new Promise<void>((resolve) => getTerminal().write("\x1b[?1049h", resolve));
+      await new Promise<void>((resolve) =>
+        getTerminal().write("\x1b[?1049h", resolve),
+      );
     });
     expect(getTerminal().buffer.active.type).toBe("alternate");
     expect(readSavedAnchor()).toEqual(savedAnchor);
     await act(async () => {
-      await new Promise<void>((resolve) => getTerminal().write("\x1b[?1049l", resolve));
+      await new Promise<void>((resolve) =>
+        getTerminal().write("\x1b[?1049l", resolve),
+      );
     });
     expect(getTerminal().buffer.active.type).toBe("normal");
     expect(readSavedAnchor()).toEqual(savedAnchor);
@@ -612,111 +625,126 @@ describe("ThreadTerminalView terminal viewport and focus", () => {
     }
   });
 
-  it("shows Shift Arrow left (⇧←) on mobile without a prior tap and writes \\x1b[1;2D only to the active session without CR", async () => {
-    prepareMobileTerminal();
-    const activeSession = makeTerminalSession({
-      id: "term_mobile_shift_left_active",
-      status: "running",
-    });
-    const otherSession = makeTerminalSession({
-      id: "term_mobile_shift_left_other",
-      status: "running",
-    });
-    const view = (activeId: string) => (
-      <MemoryRouter>
-        <AppCommandProvider>
-          {[activeSession, otherSession].map((session) => (
-            <div key={session.id} hidden={activeId !== session.id}>
-              <ThreadTerminalView
-                autoFocus={false}
-                isPanelOpen={activeId === session.id}
-                parked={activeId !== session.id}
-                session={session}
-              />
-            </div>
-          ))}
-        </AppCommandProvider>
-      </MemoryRouter>
-    );
-    const { rerender } = render(view(otherSession.id));
-    await waitForReadinessCondition(
-      () =>
-        expect(
-          screen.getByRole<HTMLButtonElement>("button", {
-            name: "Shift Arrow left",
-          }).disabled,
-        ).toBe(false),
-      "other mobile session did not become ready",
-    );
-    rerender(view(activeSession.id));
-    await waitForReadinessCondition(
-      () => {
+  it.each([288, 320, 344, 354])(
+    "shows Shift Arrow left (⇧←) collapsed at %i px without a prior tap, keeps overflowed keys in More, and writes \\x1b[1;2D only to the active session without CR",
+    async (width) => {
+      prepareMobileTerminal(width);
+      const activeSession = makeTerminalSession({
+        id: "term_mobile_shift_left_active",
+        status: "running",
+      });
+      const otherSession = makeTerminalSession({
+        id: "term_mobile_shift_left_other",
+        status: "running",
+      });
+      const view = (activeId: string) => (
+        <MemoryRouter>
+          <AppCommandProvider>
+            {[activeSession, otherSession].map((session) => (
+              <div key={session.id} hidden={activeId !== session.id}>
+                <ThreadTerminalView
+                  autoFocus={false}
+                  isPanelOpen={activeId === session.id}
+                  parked={activeId !== session.id}
+                  session={session}
+                />
+              </div>
+            ))}
+          </AppCommandProvider>
+        </MemoryRouter>
+      );
+      const { rerender } = render(view(otherSession.id));
+      await waitForReadinessCondition(
+        () =>
+          expect(
+            screen.getByRole<HTMLButtonElement>("button", {
+              name: "Shift Arrow left",
+            }).disabled,
+          ).toBe(false),
+        "other mobile session did not become ready",
+      );
+      rerender(view(activeSession.id));
+      await waitForReadinessCondition(() => {
         expect(testState.sockets).toHaveLength(2);
         expect(
           screen.getByRole<HTMLButtonElement>("button", {
             name: "Shift Arrow left",
           }).disabled,
         ).toBe(false);
-      },
-      "active mobile session did not become ready",
-    );
+      }, "active mobile session did not become ready");
 
-    const findSocket = (terminalId: string) => {
-      const index = testState.socketUrls.findIndex((url) =>
-        url.includes(encodeURIComponent(terminalId)) || url.includes(terminalId),
-      );
-      if (index < 0 || !testState.sockets[index]) {
-        throw new Error(`missing socket for ${terminalId}`);
-      }
-      return testState.sockets[index]!;
-    };
-    const otherSocket = findSocket(otherSession.id);
-    const activeSocket = findSocket(activeSession.id);
-    otherSocket.receive({
-      type: "attached",
-      session: otherSession,
-      replayStartSeq: 0,
-      nextSeq: 0,
-    });
-    activeSocket.receive({
-      type: "attached",
-      session: activeSession,
-      replayStartSeq: 0,
-      nextSeq: 0,
-    });
-
-    const readInputs = (socket: TestTerminalSocket) =>
-      socket.sent
-        .map(
-          (message) =>
-            JSON.parse(message) as { dataBase64?: string; type?: string },
-        )
-        .filter(
-          (message): message is { dataBase64: string; type: "input" } =>
-            message.type === "input" && typeof message.dataBase64 === "string",
-        )
-        .map((message) =>
-          new TextDecoder().decode(decodeBase64Bytes(message.dataBase64)),
+      const findSocket = (terminalId: string) => {
+        const index = testState.socketUrls.findIndex(
+          (url) =>
+            url.includes(encodeURIComponent(terminalId)) ||
+            url.includes(terminalId),
         );
+        if (index < 0 || !testState.sockets[index]) {
+          throw new Error(`missing socket for ${terminalId}`);
+        }
+        return testState.sockets[index]!;
+      };
+      const otherSocket = findSocket(otherSession.id);
+      const activeSocket = findSocket(activeSession.id);
+      otherSocket.receive({
+        type: "attached",
+        session: otherSession,
+        replayStartSeq: 0,
+        nextSeq: 0,
+      });
+      activeSocket.receive({
+        type: "attached",
+        session: activeSession,
+        replayStartSeq: 0,
+        nextSeq: 0,
+      });
 
-    expect(readInputs(activeSocket)).toEqual([]);
-    expect(readInputs(otherSocket)).toEqual([]);
-    expect(screen.queryByRole("button", { name: "Shift Tab" })).toBeNull();
+      const readInputs = (socket: TestTerminalSocket) =>
+        socket.sent
+          .map(
+            (message) =>
+              JSON.parse(message) as { dataBase64?: string; type?: string },
+          )
+          .filter(
+            (message): message is { dataBase64: string; type: "input" } =>
+              message.type === "input" &&
+              typeof message.dataBase64 === "string",
+          )
+          .map((message) =>
+            new TextDecoder().decode(decodeBase64Bytes(message.dataBase64)),
+          );
 
-    const shiftLeft = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Shift Arrow left",
-    });
-    expect(shiftLeft.textContent).toBe("⇧←");
-    expect(shiftLeft.closest("[data-terminal-key-scroller]")).not.toBeNull();
+      expect(readInputs(activeSocket)).toEqual([]);
+      expect(readInputs(otherSocket)).toEqual([]);
+      expect(screen.queryByRole("button", { name: "Shift Tab" })).toBeNull();
 
-    fireEvent.click(shiftLeft);
+      const shiftLeft = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Shift Arrow left",
+      });
+      expect(shiftLeft.textContent).toBe("⇧←");
+      expect(shiftLeft.closest("[data-terminal-key-scroller]")).not.toBeNull();
 
-    await waitForReadinessCondition(() => {
+      fireEvent.click(shiftLeft);
+
+      await waitForReadinessCondition(() => {
+        expect(readInputs(activeSocket)).toEqual(["\x1b[1;2D"]);
+      }, "Shift Arrow left sequence was not sent to the active terminal session");
+      expect(readInputs(activeSocket).join("")).not.toContain("\r");
+      expect(readInputs(otherSocket)).toEqual([]);
+
+      expect(screen.queryByRole("button", { name: "Enter" }) !== null).toBe(
+        width >= 348,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "More terminal keys" }),
+      );
+      expect(screen.getByRole("button", { name: "Enter" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Arrow up" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Arrow down" })).toBeTruthy();
       expect(readInputs(activeSocket)).toEqual(["\x1b[1;2D"]);
-    }, "Shift Arrow left sequence was not sent to the active terminal session");
-    expect(readInputs(activeSocket).join("")).not.toContain("\r");
-    expect(readInputs(otherSocket)).toEqual([]);
-  });
+      expect(readInputs(otherSocket)).toEqual([]);
+    },
+  );
 
   it.each([true, false])(
     "leaves one header search action in a native pane with touch=%s",

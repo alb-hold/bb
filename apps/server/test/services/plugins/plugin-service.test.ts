@@ -712,7 +712,6 @@ describe("plugin service", () => {
         rootDir,
         version: "0.1.0",
         enabled: true,
-        enabledFollowsDefault: false,
       });
     };
     install("aaa-slow", slowRoot);
@@ -814,7 +813,6 @@ describe("plugin service", () => {
       rootDir,
       version: "0.2.1",
       enabled: true,
-      enabledFollowsDefault: false,
     });
 
     const after = makeService("0.39.0");
@@ -825,7 +823,7 @@ describe("plugin service", () => {
       "requires bb >=0.38.0 <0.39.0, this is 0.39.0",
     );
     expect(lines).toContain(
-      "warn plugin notify not loaded (incompatible): requires bb >=0.38.0 <0.39.0, this is 0.39.0",
+      "warn [plugin:notify] not loaded (incompatible): requires bb >=0.38.0 <0.39.0, this is 0.39.0",
     );
     await after.stop();
   });
@@ -863,7 +861,6 @@ describe("plugin service", () => {
       rootDir,
       version: "0.1.0",
       enabled: true,
-      enabledFollowsDefault: false,
     });
 
     const upgraded = createPluginService({
@@ -949,10 +946,12 @@ describe("plugin service", () => {
     expect(tracked.list().find((entry) => entry.id === "tracked")?.status).toBe(
       "running",
     );
-    expect((await tracked.setEnabled("tracked", false))?.status).toBe(
+    expect((await tracked.setEnabled("tracked", false))?.plugin.status).toBe(
       "disabled",
     );
-    expect((await tracked.setEnabled("tracked", true))?.status).toBe("running");
+    expect((await tracked.setEnabled("tracked", true))?.plugin.status).toBe(
+      "running",
+    );
     expect(captured).toHaveLength(1);
     await tracked.stop();
   });
@@ -1058,142 +1057,156 @@ describe("plugin service", () => {
     });
   });
 
-  it("adds marketplace discovery metadata to an installed plugin", () => {
-    upsertPluginMarketplace(db, {
-      name: "acme",
-      sourceKind: "https",
-      manifestUrl: "https://plugins.acme.test/marketplace.json",
-      sourceGitRef: null,
-      sourceGitSubdirectory: null,
-      sourceGitCommit: null,
-      manifestJson: JSON.stringify({
-        schemaVersion: 2,
+  it.each(["https", "git", "path"] as const)(
+    "adds marketplace discovery metadata to an installed plugin from %s without logging on reads",
+    (sourceKind) => {
+      upsertPluginMarketplace(db, {
         name: "acme",
-        displayName: "Acme",
-        categories: [
-          {
-            id: "acme-tools",
-            displayName: "Acme tools",
-            description: "Tools from Acme.",
-          },
-        ],
-        collections: [
-          {
-            id: "featured",
-            displayName: "Featured",
-            pluginIds: ["missing-plugin", "installed-tool"],
-          },
-        ],
-        plugins: [
-          {
-            id: "installed-tool",
-            displayName: "Installed tool",
-            description: "An installed tool.",
-            icon: "Zap",
-            category: "acme-tools",
-            screenshots: ["./screenshots/installed-tool/installed-tool.png"],
-            publishedAt: "2026-08-20T11:47:04-07:00",
-            updatedAt: "2026-08-27T16:12:00Z",
-            author: { name: "Acme" },
-            source: {
-              git: {
-                url: "https://github.com/acme/plugins.git",
-                ref: "v1.0.0",
+        sourceKind,
+        manifestUrl: "https://plugins.acme.test/marketplace.json",
+        sourceGitRef: null,
+        sourceGitSubdirectory: null,
+        sourceGitCommit: null,
+        manifestJson: JSON.stringify({
+          schemaVersion: 2,
+          name: "acme",
+          displayName: "Acme",
+          categories: [
+            {
+              id: "acme-tools",
+              displayName: "Acme tools",
+              description: "Tools from Acme.",
+            },
+          ],
+          collections: [
+            {
+              id: "featured",
+              displayName: "Featured",
+              pluginIds: ["missing-plugin", "installed-tool"],
+            },
+          ],
+          plugins: [
+            {
+              id: "installed-tool",
+              displayName: "Installed tool",
+              description: "An installed tool.",
+              icon: "Zap",
+              category: "acme-tools",
+              screenshots: [
+                "./screenshots/installed-tool/installed-tool.png",
+                "https://images.acme.test/installed-tool.png",
+              ],
+              publishedAt: "2026-08-20T11:47:04-07:00",
+              updatedAt: "2026-08-27T16:12:00Z",
+              author: { name: "Acme" },
+              source: {
+                git: {
+                  url: "https://github.com/acme/plugins.git",
+                  ref: "v1.0.0",
+                },
               },
             },
-          },
-        ],
-      }),
-      statsJson: null,
-      etag: null,
-      lastModified: null,
-      lastSuccessfulRefreshAt: 1,
-      lastAttemptedRefreshAt: 1,
-      lastError: null,
-    });
-    upsertInstalledPlugin(db, {
-      id: "installed-tool",
-      source: "git:https://github.com/acme/plugins.git@v1.0.0",
-      provenance: {
-        kind: "catalog",
-        marketplace: "acme",
-        entryId: "installed-tool",
-      },
-      sourceIntent: {
-        kind: "git",
-        url: "https://github.com/acme/plugins.git",
-        subdirectory: null,
-        selector: { kind: "ref", ref: "v1.0.0", refKind: "tag" },
-      },
-      exactResolution: { kind: "git", commit: "a".repeat(40) },
-      updateState: {
-        lastCheckAt: null,
-        availableCompatibleVersion: null,
-        newestIncompatibleVersion: null,
-        statusDetail: null,
-      },
-      activeArtifactId: null,
-      rootDir: "/managed/installed-tool",
-      version: "1.0.0",
-      enabled: false,
-      enabledFollowsDefault: false,
-    });
+          ],
+        }),
+        statsJson: null,
+        etag: null,
+        lastModified: null,
+        lastSuccessfulRefreshAt: 1,
+        lastAttemptedRefreshAt: 1,
+        lastError: null,
+      });
+      upsertInstalledPlugin(db, {
+        id: "installed-tool",
+        source: "git:https://github.com/acme/plugins.git@v1.0.0",
+        provenance: {
+          kind: "catalog",
+          marketplace: "acme",
+          entryId: "installed-tool",
+        },
+        sourceIntent: {
+          kind: "git",
+          url: "https://github.com/acme/plugins.git",
+          subdirectory: null,
+          selector: { kind: "ref", ref: "v1.0.0", refKind: "tag" },
+        },
+        exactResolution: { kind: "git", commit: "a".repeat(40) },
+        updateState: {
+          lastCheckAt: null,
+          availableCompatibleVersion: null,
+          newestIncompatibleVersion: null,
+          statusDetail: null,
+        },
+        activeArtifactId: null,
+        rootDir: "/managed/installed-tool",
+        version: "1.0.0",
+        enabled: false,
+      });
 
-    expect(
-      service.list().find((entry) => entry.id === "installed-tool"),
-    ).toMatchObject({
-      categoryId: "acme-tools",
-      category: "Acme tools",
-      screenshots: [
-        "https://plugins.acme.test/screenshots/installed-tool/installed-tool.png",
-      ],
-      collections: [{ id: "featured", rank: 0 }],
-      publishedAt: "2026-08-20T11:47:04-07:00",
-      updatedAt: "2026-08-27T16:12:00Z",
-    });
+      const warnSpy = vi.spyOn(logger, "warn");
+      for (let listCall = 0; listCall < 3; listCall += 1) {
+        expect(
+          service.list().find((entry) => entry.id === "installed-tool"),
+        ).toMatchObject({
+          categoryId: "acme-tools",
+          category: "Acme tools",
+          screenshots: [
+            ...(sourceKind === "https"
+              ? [
+                  "https://plugins.acme.test/screenshots/installed-tool/installed-tool.png",
+                ]
+              : []),
+            "https://images.acme.test/installed-tool.png",
+          ],
+          collections: [{ id: "featured", rank: 0 }],
+          publishedAt: "2026-08-20T11:47:04-07:00",
+          updatedAt: "2026-08-27T16:12:00Z",
+        });
+      }
+      expect(warnSpy.mock.calls).toEqual([]);
 
-    upsertPluginMarketplace(db, {
-      name: "acme",
-      sourceKind: "https",
-      manifestUrl: "https://plugins.acme.test/marketplace.json",
-      sourceGitRef: null,
-      sourceGitSubdirectory: null,
-      sourceGitCommit: null,
-      manifestJson: JSON.stringify({
-        schemaVersion: 2,
+      upsertPluginMarketplace(db, {
         name: "acme",
-        displayName: "Acme",
-        categories: [
-          {
-            id: "acme-tools",
-            displayName: "Updated Acme tools",
-            description: "Updated tools from Acme.",
-          },
-        ],
-        plugins: [
-          {
-            id: "installed-tool",
-            displayName: "Installed tool",
-            description: "An installed tool.",
-            icon: "Zap",
-            category: "acme-tools",
-            author: { name: "Acme" },
-            source: { npm: { package: "bb-plugin-installed-tool" } },
-          },
-        ],
-      }),
-      statsJson: null,
-      etag: null,
-      lastModified: null,
-      lastSuccessfulRefreshAt: 2,
-      lastAttemptedRefreshAt: 2,
-      lastError: null,
-    });
+        sourceKind: "https",
+        manifestUrl: "https://plugins.acme.test/marketplace.json",
+        sourceGitRef: null,
+        sourceGitSubdirectory: null,
+        sourceGitCommit: null,
+        manifestJson: JSON.stringify({
+          schemaVersion: 2,
+          name: "acme",
+          displayName: "Acme",
+          categories: [
+            {
+              id: "acme-tools",
+              displayName: "Updated Acme tools",
+              description: "Updated tools from Acme.",
+            },
+          ],
+          plugins: [
+            {
+              id: "installed-tool",
+              displayName: "Installed tool",
+              description: "An installed tool.",
+              icon: "Zap",
+              category: "acme-tools",
+              author: { name: "Acme" },
+              source: { npm: { package: "bb-plugin-installed-tool" } },
+            },
+          ],
+        }),
+        statsJson: null,
+        etag: null,
+        lastModified: null,
+        lastSuccessfulRefreshAt: 2,
+        lastAttemptedRefreshAt: 2,
+        lastError: null,
+      });
 
-    expect(
-      service.list().find((entry) => entry.id === "installed-tool")?.category,
-    ).toBe("Updated Acme tools");
-  });
+      expect(
+        service.list().find((entry) => entry.id === "installed-tool")?.category,
+      ).toBe("Updated Acme tools");
+    },
+  );
 
   it("times out a hung factory and reports error", async () => {
     const rootDir = await writePlugin(workDir, {
@@ -1329,14 +1342,18 @@ describe("plugin service", () => {
     }
 
     it("keeps it unloaded when it is enabled, even when it is already enabled", async () => {
-      expect(await service.setEnabled("held-copy", true)).toMatchObject({
+      expect(
+        (await service.setEnabled("held-copy", true))?.plugin,
+      ).toMatchObject({
         status: "disabled",
         statusDetail: HELD_DETAIL,
       });
       expectHeld();
 
       await service.setEnabled("held-copy", false);
-      expect(await service.setEnabled("held-copy", true)).toMatchObject({
+      expect(
+        (await service.setEnabled("held-copy", true))?.plugin,
+      ).toMatchObject({
         status: "disabled",
         statusDetail: HELD_DETAIL,
       });
@@ -1360,7 +1377,9 @@ describe("plugin service", () => {
     it("loads it on enable or reload once the hold is released, without a restart", async () => {
       holdActive = false;
 
-      expect(await service.setEnabled("held-copy", true)).toMatchObject({
+      expect(
+        (await service.setEnabled("held-copy", true))?.plugin,
+      ).toMatchObject({
         status: "running",
       });
       expect(service.getApi("held-copy")).toBeDefined();
@@ -1377,7 +1396,9 @@ describe("plugin service", () => {
       serverSource: `export default function plugin() {}`,
     });
     await service.install(rootDir, { kind: "root" });
-    expect(await service.setEnabled("reinstalled", false)).toMatchObject({
+    expect(
+      (await service.setEnabled("reinstalled", false))?.plugin,
+    ).toMatchObject({
       enabled: false,
       status: "disabled",
     });
@@ -1594,7 +1615,7 @@ describe("plugin service", () => {
       serverSource: serverSource("b"),
     });
     await service.installPath(checkoutA);
-    expect(await service.setEnabled("dormant", false)).toMatchObject({
+    expect((await service.setEnabled("dormant", false))?.plugin).toMatchObject({
       enabled: false,
       status: "disabled",
     });
@@ -1617,7 +1638,7 @@ describe("plugin service", () => {
     ).toBeUndefined();
     expect(service.getApi("dormant")).toBeUndefined();
 
-    expect(await service.setEnabled("dormant", true)).toMatchObject({
+    expect((await service.setEnabled("dormant", true))?.plugin).toMatchObject({
       status: "running",
     });
     expect((globalThis as Record<string, unknown>).__disabledMoveStarted).toBe(
@@ -1720,7 +1741,7 @@ describe("plugin service", () => {
 
     await service.installPath(ownedRoot);
     expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("bb-managed workspace"),
+      expect.stringContaining("bb-managed folder"),
     );
   });
 });

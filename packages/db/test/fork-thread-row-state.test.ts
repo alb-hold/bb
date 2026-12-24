@@ -4,6 +4,7 @@ import {
   createConnection,
   createProject,
   createThread,
+  getOwnerUserId,
   getThreadRowProgressOutputSeqs,
   getThreadRowProgressSourceTerminalId,
   getThreadRowState,
@@ -32,6 +33,7 @@ describe("thread row state", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/row-state" },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
@@ -70,6 +72,7 @@ describe("thread row state", () => {
       },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
@@ -97,10 +100,12 @@ describe("thread row state", () => {
       },
     });
     const stale = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
     const live = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });
@@ -138,6 +143,7 @@ describe("thread row progress output sequences", () => {
       source: { type: "local_path", hostId: host.id, path: "/tmp/row-marks" },
     });
     const thread = createThread(db, noopNotifier, {
+      createdByUserId: getOwnerUserId(db),
       projectId: project.id,
       providerId: "codex",
     });

@@ -20,11 +20,12 @@ import {
   recentThreadRowIndicatorState,
 } from "./RootComposeRecentRows";
 import {
+  memo,
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { useAtom } from "jotai";
 import type { ProviderInfo, ThreadListEntry } from "@bb/domain";
@@ -35,17 +36,19 @@ import {
 } from "@bb/client-core";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { ThreadActionsContextMenu } from "@/components/thread/ThreadActionsMenu";
-import { threadListEntryActionTarget } from "@/lib/thread-actions/thread-action-target";
 import { getSidebarThreadRowPaddingLeft } from "@bb/shared-ui/sidebar-row-classes";
 import { SIDEBAR_WORKING_STATUS_COLOR_CLASS } from "@bb/shared-ui/sidebar-row-classes";
 import { COARSE_POINTER_ICON_SIZE_CLASS } from "@bb/shared-ui/coarse-pointer-sizing";
-import { Icon } from "@bb/shared-ui/icon";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Button } from "@bb/shared-ui/button";
 import { Skeleton } from "@bb/shared-ui/skeleton";
-import { getThreadRoutePath, isProjectlessProjectId } from "@/lib/route-paths";
+import {
+  getThreadLocationPath,
+  isProjectlessProjectId,
+} from "@/lib/route-paths";
 import { getThreadDisplayTitle } from "@/lib/thread-title";
 import { useThreadTitleDisplayText } from "@/components/thread/ThreadTitleMentions";
-import { findEnvironmentDisplayProvider } from "@/lib/environment-workspace-display";
+import type { EnvironmentDisplayProviderLookup } from "@bb/core-ui";
 import { useSystemEnvironmentProviders } from "@/hooks/queries/environment-provider-queries";
 import { cn } from "@bb/shared-ui/lib/utils";
 import { usePromptDraftInputThreadIds } from "@/hooks/usePromptDraftStorage";
@@ -56,8 +59,23 @@ export const MOBILE_RECENT_ROW_HEIGHT_PX = 52;
 export const MOBILE_RECENT_LABEL_HEIGHT_PX = 24;
 
 const MOBILE_RECENT_ROW_HEIGHT_CLASS = "h-13";
+const MOBILE_RECENT_INITIAL_MIN_ROWS = 30;
+const MOBILE_RECENT_PAGE_SIZE = 40;
+const LOADING_ENVIRONMENT_PROVIDER = { status: "loading" } as const;
+const MISSING_ENVIRONMENT_PROVIDER = {
+  status: "loaded",
+  provider: null,
+} as const;
+
+function getInitialVisibleRowCount(): number {
+  return Math.max(
+    MOBILE_RECENT_INITIAL_MIN_ROWS,
+    getFirstPaintMobileRecentRowCount() + 15,
+  );
+}
 
 interface MobileRecentThreadRowProps {
+  environmentProviderLookup: EnvironmentDisplayProviderLookup;
   highlighted: boolean;
   onToggleCollapsed: (threadId: string) => void;
   projectName: string | null;
@@ -86,6 +104,12 @@ interface RootComposeMobileRecentsProps {
   projectNamesById: ReadonlyMap<string, string>;
   providersById: ReadonlyMap<string, ProviderInfo>;
   showCreatingRow: boolean;
+  page?: {
+    hasNextPage: boolean;
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    fetchNextPage(): Promise<void>;
+  };
   threads: readonly ThreadListEntry[];
   completeSnapshot?: boolean;
   overview?: SidebarBootstrapResponse["overview"];
@@ -96,7 +120,8 @@ interface RootComposeMobileRecentsProps {
   onLoadMoreThreads?: () => void;
 }
 
-function MobileRecentThreadRow({
+const MobileRecentThreadRow = memo(function MobileRecentThreadRow({
+  environmentProviderLookup,
   highlighted,
   onToggleCollapsed,
   projectName,
@@ -106,7 +131,6 @@ function MobileRecentThreadRow({
 }: MobileRecentThreadRowProps) {
   const { thread, depth, hasChildren, isCollapsed } = row;
   const touchStartedBeforeLink = useRef(false);
-  const { providers: environmentProviders } = useSystemEnvironmentProviders();
   const threadTitle = useThreadTitleDisplayText(getThreadDisplayTitle(thread));
   const { indicatorState, trailingIndicatorState } =
     recentThreadRowIndicatorState(row, now);
@@ -114,10 +138,6 @@ function MobileRecentThreadRow({
   const indicatorLabel = getThreadListIndicatorLabel(
     indicatorKind,
     indicatorState.queuedFailedCount,
-  );
-  const environmentProviderLookup = findEnvironmentDisplayProvider(
-    environmentProviders,
-    thread.environmentProviderId,
   );
   const providerTile = (
     <RecentThreadProviderMark
@@ -127,7 +147,7 @@ function MobileRecentThreadRow({
     />
   );
   return (
-    <ThreadActionsContextMenu thread={threadListEntryActionTarget(thread)}>
+    <ThreadActionsContextMenu thread={thread}>
       <li
         onTouchStart={(event) => {
           const touch = event.touches[0];
@@ -168,7 +188,7 @@ function MobileRecentThreadRow({
           providerTile
         )}
         <RouteAnchor
-          href={getThreadRoutePath({
+          href={getThreadLocationPath({
             projectId: thread.projectId,
             threadId: thread.id,
           })}
@@ -193,7 +213,7 @@ function MobileRecentThreadRow({
       </li>
     </ThreadActionsContextMenu>
   );
-}
+});
 
 export function RootComposeMobileRecents({
   maxRows,
@@ -201,6 +221,7 @@ export function RootComposeMobileRecents({
   projectNamesById,
   providersById,
   showCreatingRow,
+  page,
   threads,
   completeSnapshot = true,
   overview,
@@ -211,6 +232,20 @@ export function RootComposeMobileRecents({
   onLoadMoreThreads,
 }: RootComposeMobileRecentsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [visibleRowCount, setVisibleRowCount] = useState(
+    getInitialVisibleRowCount,
+  );
+  const loadMoreRef = useRef<HTMLLIElement>(null);
+  const { providers: environmentProviders } = useSystemEnvironmentProviders();
+  const environmentProviderLookup = useMemo(() => {
+    if (environmentProviders === undefined) return undefined;
+    return new Map<string, EnvironmentDisplayProviderLookup>(
+      environmentProviders.map((provider) => [
+        provider.id,
+        { status: "loaded", provider },
+      ]),
+    );
+  }, [environmentProviders]);
   const [collapsedThreadIdList, setCollapsedThreadIdList] = useAtom(
     mobileRecentsCollapsedThreadIdsAtom,
   );
@@ -222,17 +257,34 @@ export function RootComposeMobileRecents({
   const activityNow = useSecondTick(
     threads.some((thread) => thread.runtime.nativeActivity !== undefined),
   );
+  const effectiveHasMoreThreads =
+    hasMoreThreads || (page?.hasNextPage ?? false);
+  const effectiveIsLoadingMore =
+    isLoadingMoreThreads || (page?.isFetchingNextPage ?? false);
+  const effectiveIsLoadMoreError =
+    isLoadMoreThreadsError || (page?.isFetchNextPageError ?? false);
+  const effectiveOnLoadMore = useMemo(() => {
+    if (onLoadMoreThreads !== undefined) return onLoadMoreThreads;
+    if (page !== undefined) {
+      return () => {
+        void page.fetchNextPage();
+      };
+    }
+    return undefined;
+  }, [onLoadMoreThreads, page]);
   const canLoadMore =
-    maxRows === undefined && hasMoreThreads && onLoadMoreThreads !== undefined;
+    maxRows === undefined &&
+    effectiveHasMoreThreads &&
+    effectiveOnLoadMore !== undefined;
   const toggleCollapsed = useCallback(
     (threadId: string) => {
       if (
         canLoadMore &&
         collapsedThreadIds.has(threadId) &&
-        !isLoadingMoreThreads &&
-        !isLoadMoreThreadsError
+        !effectiveIsLoadingMore &&
+        !effectiveIsLoadMoreError
       ) {
-        onLoadMoreThreads();
+        effectiveOnLoadMore();
       }
       setCollapsedThreadIdList((current) =>
         current.includes(threadId)
@@ -243,29 +295,29 @@ export function RootComposeMobileRecents({
     [
       canLoadMore,
       collapsedThreadIds,
-      isLoadMoreThreadsError,
-      isLoadingMoreThreads,
-      onLoadMoreThreads,
+      effectiveIsLoadMoreError,
+      effectiveIsLoadingMore,
+      effectiveOnLoadMore,
       setCollapsedThreadIdList,
     ],
   );
   useEffect(() => {
     if (
       !canLoadMore ||
-      isLoadingMoreThreads ||
-      isLoadMoreThreadsError ||
-      !onLoadMoreThreads
+      effectiveIsLoadingMore ||
+      effectiveIsLoadMoreError ||
+      !effectiveOnLoadMore
     ) {
       return;
     }
     const scrollParent = findScrollParent(containerRef.current);
     if (!scrollParent) return;
-    return observeSidebarPageScroll(scrollParent, onLoadMoreThreads);
+    return observeSidebarPageScroll(scrollParent, effectiveOnLoadMore);
   }, [
     canLoadMore,
-    isLoadMoreThreadsError,
-    isLoadingMoreThreads,
-    onLoadMoreThreads,
+    effectiveIsLoadMoreError,
+    effectiveIsLoadingMore,
+    effectiveOnLoadMore,
   ]);
   useEffect(() => {
     if (!completeSnapshot || highlightedThreadId === null) return;
@@ -295,10 +347,45 @@ export function RootComposeMobileRecents({
       }),
     [activityNow, collapsedThreadIds, completeSnapshot, draftThreadIds, overview, threads],
   );
-  const hasMountedAllRows = useDeferredValue(true, false);
-  const renderedThreads = hasMountedAllRows
-    ? recentThreads.slice(0, maxRows)
-    : recentThreads.slice(0, maxRows ?? getFirstPaintMobileRecentRowCount());
+  const highlightedRowIndex =
+    highlightedThreadId === null
+      ? -1
+      : recentThreads.findIndex(
+          ({ thread }) => thread.id === highlightedThreadId,
+        );
+  const effectiveVisibleRowCount =
+    maxRows !== undefined
+      ? maxRows
+      : Math.max(visibleRowCount, highlightedRowIndex + 1);
+  const renderedThreads = recentThreads.slice(0, effectiveVisibleRowCount);
+  const hasMoreRows =
+    maxRows === undefined && effectiveVisibleRowCount < recentThreads.length;
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (
+      !hasMoreRows ||
+      sentinel === null ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleRowCount((count) =>
+            Math.max(count, effectiveVisibleRowCount + MOBILE_RECENT_PAGE_SIZE),
+          );
+        }
+      },
+      {
+        root: sentinel.closest("[data-page-scroll-viewport]"),
+        rootMargin: "300px 0px",
+      },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [effectiveVisibleRowCount, hasMoreRows]);
 
   if (!showCreatingRow && recentThreads.length === 0) {
     if (!isPending) return null;
@@ -335,14 +422,15 @@ export function RootComposeMobileRecents({
           >
             <span className="min-w-0 flex-1 truncate">Creating thread</span>
             <span className="flex size-6 shrink-0 items-center justify-center">
-              <Icon
-                name="Loading"
-                className={cn(
-                  "shrink-0 animate-spin",
+              <ActivityMotion
+                motion="spin"
+                icon="Loading"
+                iconClassName={cn(
+                  "shrink-0",
                   SIDEBAR_WORKING_STATUS_COLOR_CLASS,
                   COARSE_POINTER_ICON_SIZE_CLASS,
                 )}
-                aria-hidden="true"
+                aria-hidden
               />
             </span>
           </div>
@@ -352,6 +440,15 @@ export function RootComposeMobileRecents({
             {renderedThreads.map((row) => (
               <MobileRecentThreadRow
                 key={row.thread.id}
+                environmentProviderLookup={
+                  row.thread.environmentProviderId === null
+                    ? MISSING_ENVIRONMENT_PROVIDER
+                    : environmentProviderLookup === undefined
+                      ? LOADING_ENVIRONMENT_PROVIDER
+                      : (environmentProviderLookup.get(
+                          row.thread.environmentProviderId,
+                        ) ?? MISSING_ENVIRONMENT_PROVIDER)
+                }
                 highlighted={row.thread.id === highlightedThreadId}
                 onToggleCollapsed={toggleCollapsed}
                 provider={providersById.get(row.thread.providerId) ?? null}
@@ -364,19 +461,27 @@ export function RootComposeMobileRecents({
                 now={activityNow}
               />
             ))}
+            {hasMoreRows ? (
+              <li
+                ref={loadMoreRef}
+                data-mobile-recents-sentinel=""
+                aria-hidden="true"
+                className="h-px"
+              />
+            ) : null}
           </ul>
         ) : null}
-        {canLoadMore ? (
+        {!hasMoreRows && canLoadMore ? (
           <Button
             variant="ghost"
             size="sm"
-            disabled={isLoadingMoreThreads}
-            onClick={onLoadMoreThreads}
+            disabled={effectiveIsLoadingMore}
+            onClick={effectiveOnLoadMore}
             aria-label="Load more threads"
           >
-            {isLoadingMoreThreads
+            {effectiveIsLoadingMore
               ? "Loading…"
-              : isLoadMoreThreadsError
+              : effectiveIsLoadMoreError
                 ? "Retry loading"
                 : "Show more"}
           </Button>

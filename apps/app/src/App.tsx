@@ -4,10 +4,10 @@ import {
   markTerminalPerformance,
 } from "./lib/terminal-performance";
 import { appQueryClient } from "./lib/app-query-client";
+import { preloadCoreContributionParts } from "./lib/core-contribution-parts";
 import { environmentProvidersQueryOptions } from "./hooks/queries/environment-provider-queries";
 import { systemProvidersQueryOptions } from "./hooks/queries/system-queries";
 import { machineProvidersQueryOptions } from "./hooks/queries/machine-provider-queries";
-import { PluginUpdateJobsHost } from "./components/plugin/PluginUpdateJobsHost";
 import { LazyThreadDetailView } from "./views/thread-detail/LazyThreadDetailView";
 import { LazyRootComposeView } from "./views/LazyRootComposeView";
 import { ProgressiveComposer } from "./components/promptbox/ProgressiveComposerSplit";
@@ -27,10 +27,9 @@ import {
 } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
 import { QuickCreateProjectProvider } from "./hooks/useQuickCreateProject";
-import { RouteNavigationProvider } from "./components/ui/app-route-anchor";
 import { RouteNavigationIndicator } from "./components/ui/route-navigation-indicator";
 import { AppNavigationUrlHost } from "./lib/url-open-routing";
-import { NativeShellReporter } from "./lib/native-shell";
+import { NativeShellNavigator, NativeShellReporter } from "./lib/native-shell";
 import { UiPreferencesSync } from "@/lib/ui-preferences/UiPreferencesSync";
 import { AppFileExternalNavigationHost } from "./components/plugin/AppFileExternalNavigationHost";
 import { pluginDetailKeyFromRoute } from "./components/plugin/plugin-detail-key";
@@ -67,6 +66,15 @@ import {
   SETTINGS_ROUTE_PATH,
   SETTINGS_SECTION_ROUTE_PATH,
   SKILL_DETAIL_ROUTE_PATH,
+  LEGACY_SHORT_SKILL_DETAIL_ROUTE_PATH,
+  getSkillsRoutePath,
+  getSkillsLibraryRoutePath,
+  getRegistrySkillsRoutePath,
+  getSkillDetailRoutePath,
+  getRegistrySkillDetailRoutePath,
+  getPluginDetailRoutePath,
+  getPluginsRoutePath,
+  LEGACY_MARKETPLACE_ROUTE_PATH,
   SKILLS_ROUTE_PATH,
   TOOLS_PLUGIN_BROWSE_ROUTE_PATH,
   TOOLS_PLUGIN_DETAIL_ROUTE_PATH,
@@ -80,9 +88,6 @@ import {
   getAutomationDetailRoutePath,
   getAutomationEditRoutePath,
   getAutomationsRoutePath,
-  getPluginConfigurationRoutePath,
-  getSettingsRoutePath,
-  getSettingsProjectRoutePath,
 } from "./lib/route-paths";
 import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
@@ -91,10 +96,11 @@ import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/Provi
 import { ServerMoveOverlay } from "./components/machines/ServerMoveOverlay";
 import { OnboardingGate } from "./components/onboarding/OnboardingGate";
 import { AppUpdateHost } from "./components/app-update/AppUpdateHost";
-import { PluginInstallJobsHost } from "./components/plugin/PluginInstallJobsHost";
+import { PluginJobsHost } from "./components/plugin/PluginJobsHost";
 import { RouteLoadingSkeleton } from "./components/ui/route-loading-skeleton";
 import { ThreadTimelineLoadingSkeleton } from "./components/thread/timeline/ThreadTimelineLoadingSkeleton";
 import { trackCriticalLoad } from "./lib/split-prefetch";
+import { getSettingsTargetPath } from "@/components/settings/settings-sections";
 
 const AuthCallbackView = lazy(() =>
   import("./views/AuthCallbackView").then((m) => ({
@@ -117,11 +123,6 @@ const SettingsView = lazy(() =>
 const PluginsView = lazy(() =>
   import("./views/ToolsView").then((m) => ({
     default: m.PluginsView,
-  })),
-);
-const SkillsView = lazy(() =>
-  import("./views/ToolsView").then((m) => ({
-    default: m.SkillsView,
   })),
 );
 const ProjectDetailSettingsView = lazy(() =>
@@ -153,14 +154,38 @@ function NavigatePreservingLocation({ pathname }: { pathname: string }) {
   );
 }
 
+function SkillsPanelRedirect() {
+  const { skillId, registrySkillId } = useParams();
+  const { pathname, search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  const library = params.get("view") === "library";
+  if (library) params.delete("view");
+  const target =
+    registrySkillId !== undefined
+      ? getRegistrySkillDetailRoutePath({ registrySkillId })
+      : skillId !== undefined
+        ? getSkillDetailRoutePath({ skillId })
+        : matchPath(REGISTRY_SKILLS_ROUTE_PATH, pathname)
+          ? getRegistrySkillsRoutePath()
+          : library
+            ? getSkillsLibraryRoutePath()
+            : getSkillsRoutePath();
+  return (
+    <Navigate
+      to={{ pathname: target, search: params.toString(), hash }}
+      replace
+    />
+  );
+}
+
 function LegacyProjectSettingsRedirect() {
   const { projectId } = useParams<{ projectId: string }>();
   return (
     <NavigatePreservingLocation
       pathname={
         projectId
-          ? getSettingsProjectRoutePath(projectId)
-          : getSettingsRoutePath("projects")
+          ? getSettingsTargetPath({ projectId: projectId })
+          : getSettingsTargetPath({ section: "projects" })
       }
     />
   );
@@ -348,10 +373,16 @@ function WorkspaceRouteFallback({
   return (
     <RouteLoadingSkeleton
       isBoundedPane={false}
-      variant={rootCompose ? "root-compose" : "default"}
+      variant={rootCompose ? "root-compose" : thread ? "thread" : "page"}
     >
       {thread ? <ThreadTimelineLoadingSkeleton /> : null}
     </RouteLoadingSkeleton>
+  );
+}
+
+function preloadMarkdownHtml() {
+  void import("./components/ui/lazy-markdown-html").then(
+    ({ LazyMarkdownHtml }) => LazyMarkdownHtml.preload(),
   );
 }
 
@@ -368,7 +399,10 @@ export function AppRoutes() {
   }, [threadId]);
   const isRootComposeView = useLocation().pathname === APP_ROOT_ROUTE_PATH;
   useEffect(() => {
-    if (isThreadView) void trackCriticalLoad(LazyThreadDetailView.preload());
+    if (!isThreadView) return;
+    void trackCriticalLoad(LazyThreadDetailView.preload());
+    preloadMarkdownHtml();
+    preloadCoreContributionParts();
   }, [isThreadView]);
   useEffect(() => {
     if (!isRootComposeView) return;
@@ -386,9 +420,7 @@ export function AppRoutes() {
             path="/settings/usage"
             element={
               <Navigate
-                to={getPluginConfigurationRoutePath({
-                  pluginId: "bb--provider-usage",
-                })}
+                to={getSettingsTargetPath({ pluginId: "bb--provider-usage" })}
                 replace
               />
             }
@@ -417,11 +449,21 @@ export function AppRoutes() {
           />
           <Route
             path={PROJECT_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
+            element={
+              <Navigate
+                to={getSettingsTargetPath({ section: "archived" })}
+                replace
+              />
+            }
           />
           <Route
             path={PROJECTLESS_ARCHIVED_ROUTE_PATH}
-            element={<Navigate to={getSettingsRoutePath("archived")} replace />}
+            element={
+              <Navigate
+                to={getSettingsTargetPath({ section: "archived" })}
+                replace
+              />
+            }
           />
           <Route
             path={LEGACY_TOOLS_AUTOMATIONS_ROUTE_PATH}
@@ -493,15 +535,29 @@ export function AppRoutes() {
             path={LEGACY_TOOLS_SPLAT_ROUTE_PATH}
             element={<LegacyToolsPathRedirect />}
           />
-          <Route path={SKILLS_ROUTE_PATH} element={<SkillsView />} />
-          <Route path={SKILL_DETAIL_ROUTE_PATH} element={<SkillsView />} />
-          <Route path={REGISTRY_SKILLS_ROUTE_PATH} element={<SkillsView />} />
+          <Route path={SKILLS_ROUTE_PATH} element={<SkillsPanelRedirect />} />
+          <Route
+            path={SKILL_DETAIL_ROUTE_PATH}
+            element={<SkillsPanelRedirect />}
+          />
+          <Route
+            path={REGISTRY_SKILLS_ROUTE_PATH}
+            element={<SkillsPanelRedirect />}
+          />
           <Route
             path={REGISTRY_SKILL_DETAIL_ROUTE_PATH}
-            element={<SkillsView />}
+            element={<SkillsPanelRedirect />}
+          />
+          <Route
+            path={LEGACY_SHORT_SKILL_DETAIL_ROUTE_PATH}
+            element={<SkillsPanelRedirect />}
           />
           <Route path={PLUGINS_ROUTE_PATH} element={<PluginsRoute />} />
           <Route path={PLUGIN_DETAIL_ROUTE_PATH} element={<PluginsRoute />} />
+          <Route
+            path={LEGACY_MARKETPLACE_ROUTE_PATH}
+            element={<LegacyMarketplaceRedirect />}
+          />
           <Route
             path="*"
             element={
@@ -538,6 +594,30 @@ function PluginsRoute() {
   );
 }
 
+function LegacyMarketplaceRedirect() {
+  const location = useLocation();
+  const { search, hash } = location;
+  const params = new URLSearchParams(search);
+  const prefix = LEGACY_MARKETPLACE_ROUTE_PATH.replace(/\/\*$/u, "");
+  const rest = location.pathname.startsWith(prefix)
+    ? location.pathname.slice(prefix.length)
+    : "";
+  const [kind, ...segments] = rest.split("/").filter(Boolean);
+  let id = "";
+  try {
+    id = segments.map((segment) => decodeURIComponent(segment)).join("/");
+  } catch {}
+  let pathname = getPluginsRoutePath();
+  if (kind === "entry" && id) {
+    pathname = getPluginDetailRoutePath({ pluginId: id });
+  } else if (kind === "author" && id) {
+    params.set("author", id);
+  }
+  return (
+    <Navigate to={{ pathname, search: params.toString(), hash }} replace />
+  );
+}
+
 export function App() {
   useWebSocket();
   useDesktopThemeSync();
@@ -550,37 +630,35 @@ export function App() {
   return (
     <QuickCreateProjectProvider>
       <AppCommandProvider>
-        <RouteNavigationProvider>
-          <RouteNavigationIndicator />
-          <AppNavigationUrlHost>
-            <AppFileExternalNavigationHost>
-              <HashNavigationScroll />
-              <NativeShellReporter />
-              <UiPreferencesSync />
-              <Routes>
-                <Route
-                  path={AUTH_CALLBACK_ROUTE_PATH}
-                  element={<AuthCallbackRoute />}
-                />
-                <Route
-                  path="*"
-                  element={
-                    <OnboardingGate>
-                      <AppRoutes />
-                    </OnboardingGate>
-                  }
-                />
-              </Routes>
-              <WindowFindHost />
-              <DesktopZoomIndicator />
-              <ProviderCliInstallLogDialogHost />
-              <ServerMoveOverlay />
-              <AppUpdateHost />
-              <PluginInstallJobsHost />
-              <PluginUpdateJobsHost />
-            </AppFileExternalNavigationHost>
-          </AppNavigationUrlHost>
-        </RouteNavigationProvider>
+        <RouteNavigationIndicator />
+        <AppNavigationUrlHost>
+          <AppFileExternalNavigationHost>
+            <HashNavigationScroll />
+            <NativeShellReporter />
+            <NativeShellNavigator />
+            <UiPreferencesSync />
+            <Routes>
+              <Route
+                path={AUTH_CALLBACK_ROUTE_PATH}
+                element={<AuthCallbackRoute />}
+              />
+              <Route
+                path="*"
+                element={
+                  <OnboardingGate>
+                    <AppRoutes />
+                  </OnboardingGate>
+                }
+              />
+            </Routes>
+            <WindowFindHost />
+            <DesktopZoomIndicator />
+            <ProviderCliInstallLogDialogHost />
+            <ServerMoveOverlay />
+            <AppUpdateHost />
+            <PluginJobsHost />
+          </AppFileExternalNavigationHost>
+        </AppNavigationUrlHost>
       </AppCommandProvider>
     </QuickCreateProjectProvider>
   );

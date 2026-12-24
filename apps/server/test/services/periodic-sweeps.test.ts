@@ -63,6 +63,7 @@ function installHooks(registry: HookRegistry): void {
       value: await run(),
     }),
     decisionTimeoutMs: 10_000,
+    isLoadingPlugins: () => false,
   });
 }
 
@@ -363,6 +364,7 @@ describe("runPeriodicSweeps", () => {
       installHooks({
         "experimental_thread.configure": [],
         "experimental_thread.route": [],
+        "thread.delete_finalize": [],
         "message.dispatch": [
           {
             pluginId: "slow-idle-recovery",

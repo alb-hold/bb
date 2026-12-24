@@ -809,7 +809,11 @@ describe("nativeActivityGuidanceText", () => {
       nativeActivityGuidanceText(
         makeSidebarThread({
           id: "thr_x",
-          host: { id: "host_1", name: "Build box" },
+          host: {
+            id: "host_1",
+            name: "Build box",
+            experimental_icon: "machine:unknown",
+          },
           experimental_nativeActivity: unconfirmed,
         }),
       ),

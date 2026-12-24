@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, watch } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,6 +44,7 @@ export const scriptedEchoBridgeModulePath = join(
 
 export interface ScriptedEchoLaunchScript {
   startDelayMs?: number;
+  startReleasePath?: string;
   turnStartResponseDelayMs?: number;
   turnStartErrorAfterMs?: number;
   steerResponseDelayMs?: number;
@@ -83,6 +84,8 @@ export interface ScriptedEchoLaunchScript {
   failStopForThreadIds?: string[];
   hangStopOnceForThreadIds?: string[];
   emitIdentityOnSigterm?: boolean;
+  reconfiguresSkills?: boolean;
+  acceptsHttpMcpServers?: boolean;
 }
 
 export interface CreateScriptedEchoLaunchOptions {
@@ -135,11 +138,13 @@ export function scriptedEchoProcessEnv(
   return { SCRIPTED_ECHO_OPTIONS: JSON.stringify(script) };
 }
 
-type LaunchBearingMethod =
-  | "ensureProvider"
+type SessionStartMethod =
   | "startThread"
   | "prepareThreadRewind"
-  | "resumeThread"
+  | "resumeThread";
+
+type LaunchBearingMethod =
+  | "ensureProvider"
   | "archiveThread"
   | "unarchiveThread"
   | "listModels"
@@ -154,13 +159,35 @@ type WithDefaultBridgeLaunch<TMethod extends (args: never) => unknown> = (
   },
 ) => ReturnType<TMethod>;
 
+type WithDefaultSessionStart<TMethod extends (args: never) => unknown> = (
+  args: Omit<
+    Parameters<TMethod>[0],
+    "bridgeLaunch" | "additionalDirectories" | "additionalWorkspaceWriteRoots"
+  > & {
+    bridgeLaunch?: AgentRuntimeBridgeLaunch;
+    additionalDirectories?: readonly string[];
+    additionalWorkspaceWriteRoots?: readonly string[];
+  },
+) => ReturnType<TMethod>;
+
 export type LaunchBoundAgentRuntime = Omit<
   AgentRuntime,
-  LaunchBearingMethod
+  LaunchBearingMethod | SessionStartMethod
 > & {
   [TMethod in LaunchBearingMethod]: WithDefaultBridgeLaunch<
     AgentRuntime[TMethod]
   >;
+} & {
+  [
+    TMethod in Exclude<SessionStartMethod, "resumeThread">
+  ]: WithDefaultSessionStart<AgentRuntime[TMethod]>;
+} & {
+  resumeThread: (
+    args: Omit<
+      Parameters<WithDefaultSessionStart<AgentRuntime["resumeThread"]>>[0],
+      "providerThreadPrompted"
+    > & { providerThreadPrompted?: boolean },
+  ) => ReturnType<AgentRuntime["resumeThread"]>;
 };
 
 export function withBridgeLaunch(
@@ -170,10 +197,28 @@ export function withBridgeLaunch(
   return {
     ...runtime,
     ensureProvider: (args) => runtime.ensureProvider({ bridgeLaunch, ...args }),
-    startThread: (args) => runtime.startThread({ bridgeLaunch, ...args }),
+    startThread: (args) =>
+      runtime.startThread({
+        bridgeLaunch,
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
+        ...args,
+      }),
     prepareThreadRewind: (args) =>
-      runtime.prepareThreadRewind({ bridgeLaunch, ...args }),
-    resumeThread: (args) => runtime.resumeThread({ bridgeLaunch, ...args }),
+      runtime.prepareThreadRewind({
+        bridgeLaunch,
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
+        ...args,
+      }),
+    resumeThread: (args) =>
+      runtime.resumeThread({
+        bridgeLaunch,
+        additionalDirectories: [],
+        additionalWorkspaceWriteRoots: [],
+        providerThreadPrompted: true,
+        ...args,
+      }),
     archiveThread: (args) => runtime.archiveThread({ bridgeLaunch, ...args }),
     unarchiveThread: (args) =>
       runtime.unarchiveThread({ bridgeLaunch, ...args }),
@@ -242,37 +287,137 @@ export interface ScriptedEchoRequestRecord {
   path: string;
   read(): RecordedBridgeRequest[];
   last(method: string): RecordedBridgeRequest | undefined;
+  waitFor(
+    method: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<RecordedBridgeRequest>;
+}
+
+function isMissingFileError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }
 
 export function createScriptedEchoRequestRecord(): ScriptedEchoRequestRecord {
-  const path = join(
-    mkdtempSync(join(tmpdir(), "bb-scripted-echo-record-")),
-    "requests.jsonl",
-  );
+  const recordDir = mkdtempSync(join(tmpdir(), "bb-scripted-echo-record-"));
+  const path = join(recordDir, "requests.jsonl");
   const read = (): RecordedBridgeRequest[] => {
     let raw: string;
     try {
       raw = readFileSync(path, "utf8");
-    } catch {
-      return [];
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return [];
+      }
+      throw error;
     }
     return raw
       .split("\n")
       .filter((line) => line.length > 0)
       .map((line) => JSON.parse(line) as RecordedBridgeRequest);
   };
+  const last = (method: string): RecordedBridgeRequest | undefined => {
+    const requests = read();
+    for (let index = requests.length - 1; index >= 0; index -= 1) {
+      if (requests[index]?.method === method) {
+        return requests[index];
+      }
+    }
+    return undefined;
+  };
+  const lastComplete = (method: string): RecordedBridgeRequest | undefined => {
+    let raw: string;
+    try {
+      raw = readFileSync(path, "utf8");
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return undefined;
+      }
+      throw error;
+    }
+    const completeLines = raw.split("\n");
+    completeLines.pop();
+    const requests = completeLines
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as RecordedBridgeRequest);
+    for (let index = requests.length - 1; index >= 0; index -= 1) {
+      if (requests[index]?.method === method) {
+        return requests[index];
+      }
+    }
+    return undefined;
+  };
   return {
     env: { SCRIPTED_ECHO_RECORD_PATH: path },
     path,
     read,
-    last(method) {
-      const requests = read();
-      for (let index = requests.length - 1; index >= 0; index -= 1) {
-        if (requests[index]?.method === method) {
-          return requests[index];
-        }
+    last,
+    waitFor(method, options) {
+      const abortReason = (): unknown =>
+        options?.signal?.reason !== undefined
+          ? options.signal.reason
+          : new Error(`Aborted waiting for ${method}`);
+      if (options?.signal?.aborted) {
+        return Promise.reject(abortReason());
       }
-      return undefined;
+      try {
+        const existing = lastComplete(method);
+        if (existing !== undefined) {
+          return Promise.resolve(existing);
+        }
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      return new Promise<RecordedBridgeRequest>((resolve, reject) => {
+        let settled = false;
+        let watcherClosed = false;
+        const watcher = watch(recordDir, () => {
+          check();
+        });
+        watcher.unref();
+        const cleanup = (): void => {
+          options?.signal?.removeEventListener("abort", onAbort);
+          if (!watcherClosed) {
+            watcherClosed = true;
+            watcher.close();
+          }
+        };
+        const onAbort = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(abortReason());
+        };
+        const check = (): void => {
+          if (settled) return;
+          let found: RecordedBridgeRequest | undefined;
+          try {
+            found = lastComplete(method);
+          } catch (error) {
+            settled = true;
+            cleanup();
+            reject(error);
+            return;
+          }
+          if (found !== undefined) {
+            settled = true;
+            cleanup();
+            resolve(found);
+          }
+        };
+        watcher.on("error", (error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        });
+        options?.signal?.addEventListener("abort", onAbort, { once: true });
+        check();
+      });
     },
   };
 }

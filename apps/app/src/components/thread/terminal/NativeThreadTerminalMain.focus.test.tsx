@@ -108,7 +108,7 @@ function renderMain() {
       threadId="thr_1"
       threadIsProvisioning={false}
       view={view}
-      runtime={{ displayStatus: "idle" }}
+      runtime={{ displayStatus: "idle", failure: null }}
     />,
   );
 }
@@ -155,7 +155,7 @@ describe("NativeThreadTerminalMain focus", () => {
         threadId="thr_1"
         threadIsProvisioning={false}
         view={view}
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
       />,
     );
     pane.isFocused = true;
@@ -165,7 +165,7 @@ describe("NativeThreadTerminalMain focus", () => {
         threadId="thr_1"
         threadIsProvisioning={false}
         view={view}
-        runtime={{ displayStatus: "idle" }}
+        runtime={{ displayStatus: "idle", failure: null }}
       />,
     );
     expect(terminalAutoFocus()).toBe("true");
@@ -189,7 +189,7 @@ it.each(["active", "idle"] as const)(
             attention: { at: 10, kind: "bell", seq: 1 },
           },
         }}
-        runtime={{ displayStatus }}
+        runtime={{ displayStatus, failure: null }}
       />,
     );
     expect(

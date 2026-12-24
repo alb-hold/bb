@@ -65,6 +65,16 @@ function unknownProviderState(
   };
 }
 
+function readinessCheckFailedMessage(error: unknown): string {
+  const reason = (error instanceof Error ? error.message : String(error)).split(
+    "\n",
+    1,
+  )[0];
+  return reason === undefined || reason.length === 0
+    ? "Provider readiness could not be checked."
+    : `Provider readiness could not be checked: ${reason}`;
+}
+
 async function toProviderState(
   deps: LoggedWorkSessionDeps,
   args: {
@@ -143,52 +153,18 @@ async function getProviderState(
       bridgeLaunch,
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
-    if (!result.supported) {
-      return unknownProviderState(
-        deps,
-        args.provider,
-        "Provider readiness was not reported.",
-      );
-    }
-    if (args.cwd === undefined) {
+    if (result.supported && args.cwd === undefined) {
       deps.providerRegistry.rememberProviderHealthStatus(
         { hostId: args.hostId, providerId: args.provider.id },
         Promise.resolve(result.health.status),
       );
     }
-    const health = {
-      providerId: args.provider.id,
-      displayName: args.provider.displayName,
-      ...result.health,
-      localLoginCommand: result.health.localLoginCommand ?? null,
-      internal_DO_NOT_USE_guidedSignIn: guidedSignIn(deps, args.provider.id),
-      internal_DO_NOT_USE_setupGuidePlanLabel:
-        result.health.internal_DO_NOT_USE_setupGuidePlanLabel ?? null,
-    };
-    if (health.status !== "unauthenticated" && health.status !== "expired") {
-      return health;
-    }
-    const contributed = await resolvePluginProviderEnvHealth({
-      providerId: args.provider.id,
-      hostId: args.hostId,
-    });
-    if (contributed === null) return health;
-    return {
-      ...health,
-      status: "ready",
-      statusMessage: contributed.statusMessage,
-      accountEmail: null,
-      planLabel: contributed.label,
-      loginCommand: null,
-      localLoginCommand: null,
-      internal_DO_NOT_USE_guidedSignIn: guidedSignIn(deps, args.provider.id),
-      internal_DO_NOT_USE_setupGuidePlanLabel: null,
-    };
-  } catch {
+    return await toProviderState(deps, { ...args, result });
+  } catch (error) {
     return unknownProviderState(
       deps,
       args.provider,
-      "Provider readiness could not be checked.",
+      readinessCheckFailedMessage(error),
     );
   }
 }
@@ -242,7 +218,7 @@ async function getInstalledOnlyProviderState(
       return unknownProviderState(
         deps,
         provider,
-        "Provider readiness could not be checked.",
+        readinessCheckFailedMessage(error),
       );
     }
     omitInstalledProviderAfterError(deps, key, error);
@@ -255,12 +231,9 @@ async function getInstalledOnlyProviderState(
     );
   }
   if (!isInstalledProviderHealth(result)) return null;
-  return await toProviderState(deps, { ...args, result }).catch(() =>
-    unknownProviderState(
-      deps,
-      provider,
-      "Provider readiness could not be checked.",
-    ),
+  return await toProviderState(deps, { ...args, result }).catch(
+    (error: unknown) =>
+      unknownProviderState(deps, provider, readinessCheckFailedMessage(error)),
   );
 }
 

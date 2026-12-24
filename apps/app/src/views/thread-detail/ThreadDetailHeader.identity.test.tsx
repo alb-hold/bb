@@ -90,14 +90,6 @@ describe("ThreadDetailHeader identity", () => {
         thread={{
           id: "thr_one",
           projectId: "prj_one",
-          parentThreadId: null,
-          parentNotifications: "auto",
-          archivedAt: null,
-          pinnedAt: null,
-          sectionId: null,
-          isUnread: false,
-          status: "idle",
-          environment: null,
         }}
         threadTitle="Terminal session"
         hasNativeTerminal

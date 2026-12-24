@@ -10,7 +10,8 @@ import { ThreadTimelineRows } from "./ThreadTimelineRows";
 
 vi.mock("./TerminalOutputBlock.js", () => new Promise(() => undefined));
 
-vi.mock("@/lib/sdk", () => ({
+vi.mock("@/lib/sdk", async () => ({
+  BbHttpError: (await import("@bb/sdk/browser")).BbHttpError,
   sdk: {
     threads: {
       timelineTurnSummaryDetails: vi.fn(() => new Promise(() => undefined)),

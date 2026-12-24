@@ -63,8 +63,9 @@ function target(id: string): PluginThreadActionTarget {
     sectionId: null,
     parentNotifications: "auto",
     isUnread: false,
+    isHidden: false,
     status: "idle",
-    environment: { id: "env_a", path: "/workspace" },
+    environment: { id: "env_a", path: "/workspace", status: "ready", hostLifecycle: "active" },
   };
 }
 
@@ -86,7 +87,7 @@ it("does not fetch native mode for the visible sidebar row collection", async ()
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
   const { result } = renderHook(
-    () => useNativeTerminalModeData({ threadIds }),
+    () => useNativeTerminalModeData({ threadIds, experimental_threads: [] }),
     { wrapper },
   );
   await Promise.resolve();
@@ -112,7 +113,7 @@ describe("thread menu mode for threads the app has not loaded (test-change-reaso
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
-      () => useNativeTerminalModeData({ threadIds: [threadId] }),
+      () => useNativeTerminalModeData({ threadIds: [threadId], experimental_threads: [] }),
       { wrapper },
     );
     const draft = getPromptDraftAccessor({
@@ -172,7 +173,7 @@ describe("thread menu mode for threads the app has not loaded (test-change-reaso
       "thr_unknown",
     ];
     const { result } = renderHook(
-      () => useNativeTerminalModeData({ threadIds }),
+      () => useNativeTerminalModeData({ threadIds, experimental_threads: [] }),
       { wrapper },
     );
     const labels = () =>
@@ -183,7 +184,9 @@ describe("thread menu mode for threads the app has not loaded (test-change-reaso
             thread: target(id),
             data: result.current,
             navigate: {} as BbNavigate,
-            experimental_panel: {} as never,
+            panel: {} as never,
+            composer: null,
+            threadRequests: {} as never,
             sdk: {} as never,
           })?.label ?? null,
         ]),
@@ -248,7 +251,7 @@ describe("thread menu mode for threads the app has not loaded (test-change-reaso
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     );
     const { result } = renderHook(
-      () => useNativeTerminalModeData({ threadIds: ["thr_terminal"] }),
+      () => useNativeTerminalModeData({ threadIds: ["thr_terminal"], experimental_threads: [] }),
       { wrapper },
     );
     const label = () =>
@@ -256,7 +259,9 @@ describe("thread menu mode for threads the app has not loaded (test-change-reaso
         thread: target("thr_terminal"),
         data: result.current,
         navigate: {} as BbNavigate,
-        experimental_panel: {} as never,
+        panel: {} as never,
+        composer: null,
+        threadRequests: {} as never,
         sdk: {} as never,
       })?.label ?? null;
     await queryClient.fetchQuery({

@@ -98,11 +98,28 @@ function projectExtensionKinds(
   return kinds;
 }
 
+interface DeclaredProviderModel {
+  id: string;
+  displayName: string;
+  description: string;
+  supportedReasoningEfforts: readonly {
+    reasoningEffort: string;
+    description: string;
+  }[];
+  defaultReasoningEffort: string;
+  isDefault: boolean;
+}
+
 export function projectFallbackModels(
   declaration: PluginProviderDeclaration,
 ): AvailableModel[] {
-  const fallback = declaration.models?.fallback ?? [];
-  return fallback.map((model) => ({
+  return projectDeclaredModels(declaration.models?.fallback ?? []);
+}
+
+export function projectDeclaredModels(
+  declared: readonly DeclaredProviderModel[],
+): AvailableModel[] {
+  return declared.map((model) => ({
     id: model.id,
     model: model.id,
     displayName: model.displayName,
@@ -133,7 +150,10 @@ export function buildPluginProviderRegistration(args: {
   declaration: NormalizedPluginProviderDeclaration;
   iconHash: string | null;
   readSettings: () => PluginProviderOptionsContext["settings"];
-}): Omit<ProviderRegistration, "pluginId" | "iconNames"> {
+}): Omit<
+  ProviderRegistration,
+  "pluginId" | "iconNames" | "reportBridgeFailure"
+> {
   const { declaration } = args;
   const { capabilities } = declaration;
   const {
@@ -178,6 +198,9 @@ export function buildPluginProviderRegistration(args: {
     displayName: declaration.displayName,
     ...(declaration.family === undefined ? {} : { family: declaration.family }),
     available: args.available,
+    ...(declaration.experimental_placement === "server"
+      ? { placement: "server" as const }
+      : {}),
     maintenance: { ...declaration.maintenance },
     logoUrl:
       declaration.icon !== undefined &&
@@ -207,6 +230,7 @@ export function buildPluginProviderRegistration(args: {
     },
     composerActions,
     completedTurnDisplay,
+    activeTurnDisplay: declaration.experimental_activeTurnDisplay,
     ...(strings === undefined
       ? {}
       : {
@@ -243,6 +267,8 @@ export function buildPluginProviderRegistration(args: {
     bridgeOptions: declaration.experimental_bridgeOptions ?? {},
     extensionKinds: declaration.extensionKinds ?? {},
     visibility: declaration.experimental_visibility ?? "always",
+    placement: declaration.experimental_placement,
+    serverBridge: null,
     fallbackModels: projectFallbackModels(declaration),
     ...(declaration.models.childThreadModel === undefined
       ? {}

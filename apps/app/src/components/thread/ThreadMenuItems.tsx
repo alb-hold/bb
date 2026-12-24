@@ -1,7 +1,4 @@
-import type {
-  PluginThreadActionTarget,
-  PluginThreadActionsInlineItem,
-} from "@get-bb/plugin-sdk";
+import type { PluginThreadActionsInlineItem } from "@get-bb/plugin-sdk";
 import { ContextMenuLabel } from "@bb/shared-ui/context-menu";
 import { DropdownMenuLabel } from "@bb/shared-ui/dropdown-menu";
 import { ActionMenuSeparator } from "@bb/shared-ui/action-menu-items";
@@ -29,7 +26,7 @@ export function ThreadActionsMenuItems({
   drawerStep,
   onDrawerStepChange,
 }: {
-  thread: PluginThreadActionTarget;
+  thread: { id: string };
   inline?: readonly PluginThreadActionsInlineItem[];
   requestRename?: (threadId: string) => void;
   surface: ThreadActionMenuSurface;
@@ -57,7 +54,7 @@ export function ThreadBulkMenuItems({
   drawerStep,
   onDrawerStepChange,
 }: {
-  threads: readonly PluginThreadActionTarget[];
+  threads: readonly { id: string }[];
   inline?: readonly PluginThreadActionsInlineItem[];
 } & MenuItemsRenderProps) {
   const groups = useThreadBulkActionMenuGroups({ threads, inline });

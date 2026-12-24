@@ -56,9 +56,7 @@ it("keeps notification details open when dismissing the toast restores composer 
     showMore.focus();
   });
   fireEvent.click(showMore);
-  await act(async () => {
-    await settleLazyModules();
-  });
+  await settleLazyModules();
   expect(getNotificationCenterState().open).toBe(true);
   expect(getNotificationCenterState().focusedId).toBe(
     getNotifications()[0]?.id,
@@ -92,9 +90,7 @@ it.each([false, true])(
     act(() => {
       openNotificationCenter();
     });
-    await act(async () => {
-      await settleLazyModules();
-    });
+    await settleLazyModules();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
@@ -128,9 +124,7 @@ it.each([false, true])(
     act(() => {
       openNotificationCenter();
     });
-    await act(async () => {
-      await settleLazyModules();
-    });
+    await settleLazyModules();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });

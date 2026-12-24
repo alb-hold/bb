@@ -92,6 +92,8 @@ and timeout stop the session too; open a new session to resume. A run whose
 output passes 512 KB fails with exit code 1 but keeps the session open; return
 or print less and run again. Close disposes
 owned Chrome and desktop tabs the session opened while preserving a `--tab` tab.
+A foreground tab a controlled desktop page opens joins the session as a new
+page and keeps `window.opener`; a tab closing itself does not end the session.
 Close sessions after use. When `close` or `stop` fails, the session still
 accepts no more commands, but its browser may still be running; run `close`
 again to retry cleanup. `run`, `pages`, and `screenshot` renew expiry at their start and completion to
@@ -109,7 +111,7 @@ differently encoded capture fails the run. `bb browser-automation --help` and
 `bb browser-automation <command> --help` print every flag with these limits.
 Unknown commands and flags fail with a suggestion, and with `--json` a failure
 prints `{"ok":false,"error":{"code":…,"message":…,"hint":…}}` on stdout (code
-`session_unavailable` when the session stopped or expired, `screenshot_limit`
+`session_unavailable` when the session stopped, expired, or was cancelled/timed out, `screenshot_limit`
 for capture limits) while the same message stays on stderr.
 
 An unavailable backend or a failed runtime install is an actionable setup

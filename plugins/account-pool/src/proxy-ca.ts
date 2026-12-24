@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { experimental_execHostFile } from "@get-bb/plugin-sdk/process";
 import {
   X509Certificate,
   createHmac,
@@ -8,10 +8,9 @@ import {
 } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { OAUTH_PROXY_HOST } from "./oauth-proxy-policy.js";
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = experimental_execHostFile;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const CA_VALID_DAYS = 1_825;
 const CA_RENEW_BEFORE_MS = 30 * DAY_MS;

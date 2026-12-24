@@ -57,7 +57,12 @@ function observedCapabilities(adapter: BridgeProtocolAdapter) {
         cwd: "/tmp",
         sourceProviderThreadId: "prov-t1",
         sourceProviderCheckpointId: "checkpoint-1",
-        options: { ...fullRuntimeOptions, providerOptions: {} },
+        options: {
+          ...fullRuntimeOptions,
+          additionalDirectories: [],
+          additionalWorkspaceWriteRoots: [],
+          providerOptions: {},
+        },
         instructionMode: "append",
       }),
     ),
@@ -120,7 +125,6 @@ describe("an adopted bridge worker keeps its negotiated handshake", () => {
     const identityRegistry = new RuntimeThreadIdentityRegistry();
     let nextRequestId = 1;
     return new RuntimeProviderProcessManager({
-      additionalWorkspaceWriteRoots: [],
       createAdapter: (providerId, options) => {
         const adapter = createProviderForId(providerId, options);
         adapters.push(adapter);
@@ -226,6 +230,8 @@ describe("an adopted bridge worker keeps its negotiated handshake", () => {
     if (entry === undefined) throw new Error("no registered worker");
     startedPids.push(entry.pid);
     await before.runTurn({
+      additionalDirectories: [],
+      additionalWorkspaceWriteRoots: [],
       clientRequestId: "creq_555555556a",
       threadId: "t1",
       input: [promptTextInput({ text: "before the swap" })],

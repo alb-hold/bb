@@ -7,6 +7,7 @@ export const THREAD_TIMELINE_WINDOW_FIELD_KEYS = [
   "activeThinking",
   "activeWorkflows",
   "activeBackgroundCommands",
+  "pendingSteers",
   "pendingTodos",
   "goal",
   "extensionStates",

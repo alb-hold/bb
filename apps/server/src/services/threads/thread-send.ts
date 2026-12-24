@@ -85,8 +85,8 @@ import {
   type PromptWithGroups,
 } from "./deferred-first-turn-context.js";
 import type {
-  TelemetryEvent,
   TelemetryInitiator,
+  TelemetryMessageSource,
 } from "../system/telemetry.js";
 import {
   initiatorTelemetryProperty,
@@ -114,6 +114,7 @@ interface SendThreadMessageArgs {
   };
   originPluginId: string | null;
   payload: SendThreadMessagePayload;
+  senderUserId: string | null;
   systemNotice?: QueuedMessageSystemNotice;
   thread: Thread;
   trigger: SendThreadMessageTrigger;
@@ -246,6 +247,7 @@ interface AppendAndQueueSendThreadMessageArgs {
   queueInTransaction: SendThreadMessageQueueRequest;
   requestId: ClientTurnRequestId;
   senderThreadId: string | null;
+  senderUserId: string | null;
   systemNotice: QueuedMessageSystemNotice | undefined;
   target: TurnRequestTarget;
   thread: Thread;
@@ -366,6 +368,7 @@ function ensureRuntimeCanAcceptActiveSend(
 
   const runtime = resolveThreadRuntimeState(deps, {
     environmentHostId: args.environment.hostId,
+    failure: null,
     status: args.thread.status,
   });
   if (runtime.displayStatus === "active") {
@@ -472,32 +475,25 @@ export async function appendPluginMentionContext(
   };
 }
 
-type UserMessageSentProperties = Extract<
-  TelemetryEvent,
-  { name: "user_message_sent" }
->["properties"];
-
-export function captureUserMessageSentTelemetry(
+export function countMessageSent(
   deps: Pick<LoggedPendingInteractionWorkSessionDeps, "config" | "telemetry">,
   args: {
     isChildThread: boolean;
-    messageSource: UserMessageSentProperties["message_source"];
+    messageSource: TelemetryMessageSource;
     providerId: string;
     initiator: TelemetryInitiator;
   },
 ): void {
-  deps.telemetry.capture({
-    name: "user_message_sent",
-    properties: {
-      is_child_thread: args.isChildThread,
-      message_source: args.messageSource,
-      provider: args.providerId,
-      ...initiatorTelemetryProperty(deps.config.featureFlags, args.initiator),
-    },
+  deps.telemetry.count({
+    name: "message_sent",
+    provider: args.providerId,
+    ...initiatorTelemetryProperty(deps.config.featureFlags, args.initiator),
+    isChildThread: args.isChildThread,
+    messageSource: args.messageSource,
   });
 }
 
-function appendAndQueueSendThreadMessageInTransaction({
+export function appendAndQueueSendThreadMessageInTransaction({
   retryOf,
   beforeAppendInTransaction,
   db,
@@ -510,6 +506,7 @@ function appendAndQueueSendThreadMessageInTransaction({
   queueInTransaction,
   requestId,
   senderThreadId,
+  senderUserId,
   systemNotice,
   target,
   thread,
@@ -533,6 +530,7 @@ function appendAndQueueSendThreadMessageInTransaction({
             initiator,
             originPluginId,
             senderThreadId,
+            senderUserId,
             ...(systemNotice !== undefined
               ? {
                   systemMessageKind: systemNotice.kind,
@@ -570,7 +568,7 @@ function appendAndQueueSendThreadMessageInTransaction({
   return { lifecycle, request };
 }
 
-function recordSentTurnRequestInTransaction(
+export function recordSentTurnRequestInTransaction(
   deps: ThreadLifecycleTransactionDeps,
   args: {
     hostId: string;
@@ -643,6 +641,7 @@ async function sendThreadMessageWithoutContextClear(
     ensureThreadIsNotAwaitingUserInteraction(deps, thread.id);
   }
   const mode = resolveSendMode(thread, payload.mode);
+  const interrupt = payload.mode !== "steer-if-supported";
   ensureRuntimeCanAcceptActiveSend(deps, args);
   if (mode === "start") {
     ensureThreadCanStartRequest(thread);
@@ -776,6 +775,7 @@ async function sendThreadMessageWithoutContextClear(
     originPluginId: args.originPluginId,
     ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
     senderThreadId,
+    senderUserId: args.senderUserId,
     ...(args.systemNotice !== undefined
       ? {
           systemMessageKind: args.systemNotice.kind,
@@ -786,7 +786,7 @@ async function sendThreadMessageWithoutContextClear(
   });
   if (reprovisionDispatch !== null) {
     if (shouldCaptureUserMessageSent) {
-      captureUserMessageSentTelemetry(deps, {
+      countMessageSent(deps, {
         isChildThread: thread.parentThreadId !== null,
         messageSource: "thread_send",
         providerId: thread.providerId,
@@ -854,10 +854,12 @@ async function sendThreadMessageWithoutContextClear(
         }
       : await prepareReadyThreadTurnCommand(deps, {
           ...commandArgs,
-          mayJoinRunningTurn:
+          joinRunningTurn:
             payload.mode !== "start" &&
             args.retryOf === undefined &&
-            !hasCommandMention(input),
+            !hasCommandMention(input)
+              ? { interrupt }
+              : null,
         });
     const preparedRpc =
       args.checkDeliveredRetry &&
@@ -892,6 +894,7 @@ async function sendThreadMessageWithoutContextClear(
       }),
       requestId,
       senderThreadId,
+      senderUserId: args.senderUserId,
       systemNotice: args.systemNotice,
       target,
       thread,
@@ -938,7 +941,7 @@ async function sendThreadMessageWithoutContextClear(
       },
     });
     if (shouldCaptureUserMessageSent) {
-      captureUserMessageSentTelemetry(deps, {
+      countMessageSent(deps, {
         isChildThread: thread.parentThreadId !== null,
         messageSource: "thread_send",
         providerId: thread.providerId,
@@ -965,6 +968,7 @@ async function sendThreadMessageWithoutContextClear(
     target: {
       mode,
       expectedTurnId: expectedSteerTurnId,
+      interrupt,
     },
     environment: {
       id: readyEnvironment.id,
@@ -1008,6 +1012,7 @@ async function sendThreadMessageWithoutContextClear(
     }),
     requestId,
     senderThreadId,
+    senderUserId: args.senderUserId,
     systemNotice: args.systemNotice,
     target,
     thread,
@@ -1049,7 +1054,7 @@ async function sendThreadMessageWithoutContextClear(
     },
   });
   if (shouldCaptureUserMessageSent) {
-    captureUserMessageSentTelemetry(deps, {
+    countMessageSent(deps, {
       isChildThread: thread.parentThreadId !== null,
       messageSource: "thread_send",
       providerId: thread.providerId,

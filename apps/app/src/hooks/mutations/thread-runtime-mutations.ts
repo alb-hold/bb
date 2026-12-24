@@ -55,6 +55,7 @@ import {
   invalidateThreadBannerQueries,
   invalidateThreadHistoryRewriteQueries,
   invalidateThreadQueuedMessageListQuery,
+  invalidateThreadQueuedMessageSendQueries,
 } from "../cache-owners/mutation-cache-effects";
 
 interface CreateThreadQueuedMessageMutationRequest extends CreateQueuedMessageRequest {
@@ -204,6 +205,18 @@ export function sendThreadMessageMutationOptions(queryClient: QueryClient) {
 export function useSendThreadMessage() {
   const queryClient = useQueryClient();
   return useMutation(sendThreadMessageMutationOptions(queryClient));
+}
+
+export function useRetryThreadTurn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorMessage: "Failed to retry the turn." },
+    mutationFn: (args: { threadId: string; turnRequestId: string }) =>
+      sdk.threads.retry(args),
+    onSuccess: (_result, { threadId }) => {
+      invalidateThreadQueuedMessageSendQueries({ queryClient, threadId });
+    },
+  });
 }
 
 export function editThreadMessageMutationOptions(queryClient: QueryClient) {
@@ -502,6 +515,15 @@ export function useStopThread() {
     },
     onSettled: (_data, _error, _threadId, context) => {
       settleStopThreadTransaction({ queryClient, transaction: context });
+    },
+  });
+}
+
+export function useStopThreadBackgroundTask() {
+  return useMutation({
+    meta: { errorMessage: "Failed to stop background task." },
+    mutationFn: async (args: { threadId: string; itemId: string }) => {
+      await sdk.threads.experimental_backgroundTasks.stop(args);
     },
   });
 }

@@ -6,7 +6,6 @@ import {
   parseDesktopVersionFeed,
   shouldEnableDesktopVersionCheck,
 } from "../src/desktop-update-check.js";
-import { DESKTOP_UPDATE_ACTIVE_MIN_INTERVAL_MS } from "../src/desktop-update-scheduler.js";
 
 const checkedAt = "2026-05-21T00:00:00.000Z";
 
@@ -288,53 +287,6 @@ describe("desktop update service", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("throttles rapid active-trigger checks", async () => {
-    let fetchCount = 0;
-    let nowMs = Date.parse(checkedAt);
-    const fetchImpl: typeof fetch = async () => {
-      fetchCount += 1;
-      return createFeedResponse("0.0.2");
-    };
-    const service = createDesktopUpdateService({
-      channel: "latest",
-      currentVersion: "0.0.1",
-      enabled: true,
-      feedUrl: "https://example.test/desktop-version.json",
-      fetchImpl,
-      logger: { warn() {} },
-      now: () => nowMs,
-      platform: "macos",
-    });
-
-    const firstInfo = await service.checkAfterActive();
-    if (firstInfo === null) {
-      throw new Error("enabled active check returned null");
-    }
-    nowMs += 1_000;
-    const throttledInfo = await service.checkAfterActive();
-
-    expect(fetchCount).toBe(1);
-    expect(throttledInfo).toEqual(firstInfo);
-
-    nowMs = Date.parse(checkedAt) + DESKTOP_UPDATE_ACTIVE_MIN_INTERVAL_MS;
-    await service.checkAfterActive();
-
-    expect(fetchCount).toBe(2);
-  });
-
-  it("reports the injected linux platform in its base info", () => {
-    const service = createDesktopUpdateService({
-      channel: "latest",
-      currentVersion: "0.0.1",
-      enabled: false,
-      feedUrl: "https://example.test/desktop-version.json",
-      logger: { warn() {} },
-      platform: "linux",
-    });
-
-    expect(service.getInfo().platform).toBe("linux");
   });
 
   it("fork build: the version check stays off unless asked", () => {

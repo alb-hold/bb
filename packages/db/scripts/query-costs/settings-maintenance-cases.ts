@@ -8,9 +8,12 @@ import {
   getAppSettings,
   getAutoAppUpdate,
   getDisabledPluginProviderCatalog,
+  getOrCreateServerId,
   getDisabledProviderIds,
   getPluginRecommendationId,
   getPluginSafeMode,
+  getRequireSignIn,
+  getServerAccessOrigins,
   getSkippedAppUpdate,
   isAppUpdateSendHoldSet,
   setAiServiceSelection,
@@ -22,6 +25,8 @@ import {
   setDisabledProviderIds,
   setPluginRecommendationId,
   setPluginSafeMode,
+  setRequireSignIn,
+  setServerAccessOrigins,
   setSkippedAppUpdate,
 } from "../../src/data/app-settings.js";
 import {
@@ -49,6 +54,7 @@ import {
   interruptPendingInteractionsForThreads,
   listActivePluginPendingInteractions,
   listActiveProviderPendingInteractionsForHost,
+  listHostThreadIdsWithInterruptiblePendingInteractions,
   listPendingInteractionsByThread,
   setPendingInteractionInterrupted,
   setPendingInteractionResolved,
@@ -61,6 +67,7 @@ import {
   type StoredProviderModelCatalog,
 } from "../../src/data/provider-model-catalogs.js";
 import { pruneRateLimitSnapshotWindow } from "../../src/data/rate-limit-pruning.js";
+import { pruneProviderEnvValueWindow } from "../../src/data/provider-env-value-pruning.js";
 import {
   advanceLiveEventPruning,
   rewindResolvedItemPruning,
@@ -77,16 +84,20 @@ import {
   CLOSED_SESSION_ROW_RETENTION_MS,
   DEFAULT_CLOSED_SESSION_PRUNE_BATCH_SIZE,
   DEFAULT_COMPLETED_EVENT_OUTPUT_MIGRATION_SCAN_LIMIT,
+  DEFAULT_FILE_CHANGE_DIFF_MIGRATION_SCAN_LIMIT,
   DEFAULT_LEGACY_IMAGE_GENERATION_MIGRATION_SCAN_LIMIT,
   migrateNextCompletedEventItemOutput,
+  migrateNextFileChangeDiffOutput,
   migrateNextLegacyImageGenerationOutput,
   pruneClosedSessions,
 } from "../../src/data/sweeps.js";
-import { listHostThreadIds } from "../../src/data/threads.js";
+import { listRuntimeHostThreadIds } from "../../src/data/threads.js";
 import {
   deleteSweepItemFailures,
+  deleteSweepItemFailuresAfterAttempts,
   deleteSweepItemFailuresOfUnknownSweeps,
   getSweepItemFailure,
+  listAllSweepItemFailures,
   listSweepItemFailures,
   upsertSweepItemFailure,
 } from "../../src/data/sweep-item-failures.js";
@@ -126,6 +137,7 @@ const EXPERIMENTS = `${DATA}/experiments.ts`;
 const UI_PREFERENCES = `${DATA}/ui-preferences.ts`;
 const MAINTENANCE = `${DATA}/maintenance.ts`;
 const RATE_LIMIT_PRUNING = `${DATA}/rate-limit-pruning.ts`;
+const PROVIDER_ENV_VALUE_PRUNING = `${DATA}/provider-env-value-pruning.ts`;
 const RESOLVED_ITEM_PRUNING = `${DATA}/resolved-item-pruning.ts`;
 const RETAINED_EVENT_OUTPUTS = `${DATA}/retained-event-outputs.ts`;
 const SWEEPS = `${DATA}/sweeps.ts`;
@@ -151,6 +163,10 @@ const COMMAND_OUTPUT_TARGET = {
 const IMAGE_OUTPUT_TARGET = {
   itemKind: "imageGeneration",
   outputPath: "result",
+} as const;
+const FILE_CHANGE_DIFF_TARGET = {
+  itemKind: "fileChange",
+  outputPath: "changes",
 } as const;
 
 type Case = QueryCostCase<SettingsMaintenanceSeed>;
@@ -209,7 +225,7 @@ function positionMigrationCursor(
   args: {
     policy: string;
     target: {
-      itemKind: "commandExecution" | "imageGeneration";
+      itemKind: "commandExecution" | "fileChange" | "imageGeneration";
       outputPath: string;
     };
     lastCreatedAt: number;
@@ -271,6 +287,29 @@ function positionCommandMigrationBefore(
   });
 }
 
+function positionFileChangeMigrationBefore(
+  db: DbConnection,
+  eventId: string,
+): void {
+  const previous = db.$client
+    .prepare<[string], { created_at: number; id: string }>(
+      `SELECT created_at, id FROM events
+        WHERE type = 'item/completed' AND item_kind = 'fileChange'
+          AND (created_at, id) < (SELECT created_at, id FROM events WHERE id = ?)
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(eventId);
+  if (previous === undefined) {
+    throw new Error("Expected a completed file change before the legacy row");
+  }
+  positionMigrationCursor(db, {
+    policy: "legacy_file_change_diff_sidecar",
+    target: FILE_CHANGE_DIFF_TARGET,
+    lastCreatedAt: previous.created_at,
+    lastEventId: previous.id,
+  });
+}
+
 function positionImageMigrationBefore(db: DbConnection, eventId: string): void {
   const previous = db.$client
     .prepare<[string], { id: string | null }>(
@@ -327,6 +366,10 @@ const SETTINGS_CASES: readonly Case[] = [
     run: (db) => setPluginSafeMode(db, true),
   },
   {
+    name: `${APP_SETTINGS}#setRequireSignIn`,
+    run: (db) => setRequireSignIn(db, true),
+  },
+  {
     name: `${APP_SETTINGS}#setDisabledProviderIds`,
     run: (db) =>
       setDisabledProviderIds(db, [
@@ -358,12 +401,45 @@ const SETTINGS_CASES: readonly Case[] = [
     run: (db) => setAutoAppUpdate(db, false),
   },
   {
+    name: `${APP_SETTINGS}#getOrCreateServerId`,
+    run: (db) => getOrCreateServerId(db),
+  },
+  {
+    name: `${APP_SETTINGS}#setServerAccessOrigins`,
+    run: (db) =>
+      setServerAccessOrigins(db, [
+        {
+          providerId: "tailscale",
+          pluginId: "bb--tailscale",
+          origin: "https://mini.tail1234.ts.net",
+        },
+        {
+          providerId: "connect",
+          pluginId: "connect",
+          origin: "https://bee.getbb.app",
+        },
+        {
+          providerId: "local-network",
+          pluginId: null,
+          origin: "http://192.168.1.5:38886",
+        },
+      ]),
+  },
+  {
     name: `${APP_SETTINGS}#getAiServiceSelections`,
     run: (db) => getAiServiceSelections(db),
   },
   {
     name: `${APP_SETTINGS}#getPluginSafeMode`,
     run: (db) => getPluginSafeMode(db),
+  },
+  {
+    name: `${APP_SETTINGS}#getRequireSignIn`,
+    run: (db) => getRequireSignIn(db),
+  },
+  {
+    name: `${APP_SETTINGS}#getServerAccessOrigins`,
+    run: (db) => getServerAccessOrigins(db),
   },
   {
     name: `${APP_SETTINGS}#getDisabledProviderIds`,
@@ -433,16 +509,11 @@ const SETTINGS_CASES: readonly Case[] = [
     name: `${EXPERIMENTS}#setExperiments`,
     run: (db) =>
       setExperiments(db, {
-        agentCpuPriority: false,
         compactExpiredCache: true,
-        keyedPluginCss: true,
         serverMove: false,
         performanceDiagnostics: true,
         pluginUpdates: true,
-        resumeDaemonSessions: true,
-        skipFocusedThreadNotifications: true,
-        threadContextCard: true,
-        walCheckpointWorker: true,
+        serverRoutes: true,
       }),
   },
   {
@@ -497,6 +568,10 @@ const MAINTENANCE_CASES: readonly Case[] = [
   },
   {
     name: `${MAINTENANCE}#dropDeferredLegacyTables`,
+    growsWith: {
+      history:
+        "Drops the deferred legacy tables, freeing every page, and the seed grows their rows",
+    },
     run: (db) => dropDeferredLegacyTables(db),
   },
   {
@@ -528,6 +603,18 @@ const MAINTENANCE_CASES: readonly Case[] = [
           threadId: seed.rateLimitThreadId,
           afterSequence: 0,
           throughSequence: seed.rateLimitLatestSequence - 1,
+          limit: RATE_LIMIT_CHUNK_SIZE,
+        }),
+      ),
+  },
+  {
+    name: `${PROVIDER_ENV_VALUE_PRUNING}#pruneProviderEnvValueWindow`,
+    run: (db, _fixture, seed) =>
+      db.transaction((tx) =>
+        pruneProviderEnvValueWindow(tx, {
+          threadId: seed.rateLimitThreadId,
+          afterSequence: 0,
+          throughSequence: seed.rateLimitLatestSequence,
           limit: RATE_LIMIT_CHUNK_SIZE,
         }),
       ),
@@ -628,6 +715,10 @@ const MAINTENANCE_CASES: readonly Case[] = [
   },
   {
     name: `${SWEEPS}#pruneClosedSessions`,
+    growsWith: {
+      history:
+        "Deletes up to one batch of 1,000 closed sessions, and the smaller world has fewer than a batch",
+    },
     run: (db) =>
       pruneClosedSessions(db, {
         closedBefore: Date.now() - CLOSED_SESSION_ROW_RETENTION_MS,
@@ -643,6 +734,17 @@ const MAINTENANCE_CASES: readonly Case[] = [
       migrateNextCompletedEventItemOutput(db, {
         ...COMMAND_OUTPUT_TARGET,
         limit: DEFAULT_COMPLETED_EVENT_OUTPUT_MIGRATION_SCAN_LIMIT,
+        migratedAt: Date.now(),
+      }),
+  },
+  {
+    name: `${SWEEPS}#migrateNextFileChangeDiffOutput`,
+    prepare: (db, _fixture, seed) => {
+      positionFileChangeMigrationBefore(db, seed.legacyFileChangeEventId);
+    },
+    run: (db) =>
+      migrateNextFileChangeDiffOutput(db, {
+        limit: DEFAULT_FILE_CHANGE_DIFF_MIGRATION_SCAN_LIMIT,
         migratedAt: Date.now(),
       }),
   },
@@ -693,6 +795,14 @@ const MAINTENANCE_CASES: readonly Case[] = [
     name: `${SWEEP_ITEM_FAILURES}#deleteSweepItemFailuresOfUnknownSweeps`,
     run: (db) => deleteSweepItemFailuresOfUnknownSweeps(db, KNOWN_SWEEPS),
   },
+  {
+    name: `${SWEEP_ITEM_FAILURES}#listAllSweepItemFailures`,
+    run: (db) => listAllSweepItemFailures(db),
+  },
+  {
+    name: `${SWEEP_ITEM_FAILURES}#deleteSweepItemFailuresAfterAttempts`,
+    run: (db) => deleteSweepItemFailuresAfterAttempts(db, 7),
+  },
 ];
 
 const INTERACTION_CASES: readonly Case[] = [
@@ -728,6 +838,13 @@ const INTERACTION_CASES: readonly Case[] = [
     name: `${PENDING_INTERACTIONS}#listActiveProviderPendingInteractionsForHost`,
     run: (db, fixture) =>
       listActiveProviderPendingInteractionsForHost(db, {
+        hostId: fixture.hostId,
+      }),
+  },
+  {
+    name: `${PENDING_INTERACTIONS}#listHostThreadIdsWithInterruptiblePendingInteractions`,
+    run: (db, fixture) =>
+      listHostThreadIdsWithInterruptiblePendingInteractions(db, {
         hostId: fixture.hostId,
       }),
   },
@@ -779,8 +896,12 @@ const INTERACTION_CASES: readonly Case[] = [
   },
   {
     name: `${PENDING_INTERACTIONS}#interruptPendingInteractionsForThreads`,
+    growsWith: {
+      history:
+        "Probes pending interactions once per passed thread, and the case passes every live or running thread on the host, which the seed grows with the thread count",
+    },
     prepare: (db, fixture) => {
-      hostThreadIds = listHostThreadIds(db, { hostId: fixture.hostId });
+      hostThreadIds = listRuntimeHostThreadIds(db, { hostId: fixture.hostId });
     },
     run: (db) =>
       interruptPendingInteractionsForThreads(db, {
@@ -791,8 +912,12 @@ const INTERACTION_CASES: readonly Case[] = [
   },
   {
     name: `${PENDING_INTERACTIONS}#interruptPendingInteractionsForThreadIds`,
+    growsWith: {
+      history:
+        "Probes pending interactions once per passed thread, and the case passes every live or running thread on the host, which the seed grows with the thread count",
+    },
     prepare: (db, fixture) => {
-      hostThreadIds = listHostThreadIds(db, { hostId: fixture.hostId });
+      hostThreadIds = listRuntimeHostThreadIds(db, { hostId: fixture.hostId });
     },
     run: (db) =>
       interruptPendingInteractionsForThreadIds(db, {

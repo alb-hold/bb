@@ -21,7 +21,7 @@ import { CachedRootComposeRecents } from "@/views/CachedRootComposeRecents";
 interface RouteLoadingSkeletonProps {
   children?: ReactNode;
   isBoundedPane: boolean;
-  variant?: "default" | "root-compose";
+  variant: "thread" | "root-compose" | "page";
 }
 
 let mountedRouteLoadingSkeletons = 0;
@@ -37,7 +37,7 @@ const STANDALONE_SHELL_BLEED_CLASS =
 export function RouteLoadingSkeleton({
   children,
   isBoundedPane,
-  variant = "default",
+  variant,
 }: RouteLoadingSkeletonProps) {
   const isRootCompose = variant === "root-compose";
   const cachedNavigation = isRootCompose ? readCachedSidebarBootstrap() : null;
@@ -107,7 +107,7 @@ export function RouteLoadingSkeleton({
             </>
           }
         />
-      ) : (
+      ) : variant === "thread" ? (
         <>
           <div
             className={cn(
@@ -132,7 +132,7 @@ export function RouteLoadingSkeleton({
             )}
           </div>
         </>
-      )}
+      ) : null}
     </div>
   );
 }

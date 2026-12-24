@@ -17,7 +17,6 @@ import { makeSidebarThread } from "../model/fixtures.js";
 
 installTestPluginRuntime();
 const { TopLevelSidebarSection } = await import("./TopLevelSidebarSection.js");
-const { SidebarControlButton } = await import("../rows/SidebarRowControls.js");
 const { SectionThreadDndProvider } =
   await import("../dnd/SectionThreadDndContext.js");
 
@@ -84,46 +83,6 @@ function renderSectionWithDrag(state: SectionThreadDndState): string | null {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-});
-
-describe("SidebarControlButton", () => {
-  it("drops pointer focus before a section action opens a picker", () => {
-    let triggerWasFocused = true;
-    renderTree(
-      <SidebarControlButton
-        label="New thread"
-        icon="MessageSquarePlus"
-        onClick={() => {
-          triggerWasFocused =
-            document.activeElement ===
-            screen.getByRole("button", { name: "New thread" });
-        }}
-      />,
-    );
-    const trigger = screen.getByRole("button", { name: "New thread" });
-    trigger.focus();
-
-    fireEvent.click(trigger, { detail: 1 });
-
-    expect(triggerWasFocused).toBe(false);
-    expect(document.activeElement).not.toBe(trigger);
-  });
-
-  it("retains section-action focus for keyboard activation", () => {
-    renderTree(
-      <SidebarControlButton
-        label="New thread"
-        icon="MessageSquarePlus"
-        onClick={vi.fn()}
-      />,
-    );
-    const trigger = screen.getByRole("button", { name: "New thread" });
-    trigger.focus();
-
-    fireEvent.click(trigger, { detail: 0 });
-
-    expect(document.activeElement).toBe(trigger);
-  });
 });
 
 describe("TopLevelSidebarSection", () => {

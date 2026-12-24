@@ -20,7 +20,7 @@ on:
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: "false"
   NODE_VERSION: "22.x"
-  PNPM_VERSION: "9.15.0"
+  PNPM_VERSION: "12.26.0"
 
 permissions:
   contents: read

@@ -1,6 +1,7 @@
 import {
   cliCommand,
   defineCli,
+  experimental_BbHttpError,
   experimental_PluginRpcRefusal,
   PluginCliError,
   type BbPluginApi,
@@ -64,15 +65,6 @@ function errorMessage(error: unknown): string {
   } catch {
     return "unprintable error";
   }
-}
-
-function httpStatusOf(error: unknown): number | null {
-  return typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof error.status === "number"
-    ? error.status
-    : null;
 }
 
 const IDENTITY_OPTIONS = {
@@ -239,7 +231,8 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     try {
       return await bb.sdk.environments.get({ environmentId });
     } catch (error) {
-      if (httpStatusOf(error) === 404) return null;
+      if (error instanceof experimental_BbHttpError && error.status === 404)
+        return null;
       throw error;
     }
   }
@@ -762,20 +755,47 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
 
   for (const event of ["thread.idle", "thread.failed"] as const) {
     bb.events.on(event, async ({ thread }) => {
-      const environmentId = thread.environmentId;
-      if (environmentId === null || !store.isWatched(environmentId)) return;
-      if (!store.hasPullRequest(environmentId))
-        store.refresh(environmentId, true);
-      else {
-        try {
-          if (await turnRanGh(thread.id)) store.recheck(environmentId);
-        } catch {
-          store.refresh(environmentId);
+      const environmentIds = [
+        ...(thread.environmentId === null ? [] : [thread.environmentId]),
+        ...thread.workEnvironmentIds,
+      ];
+      let ranGh: boolean | undefined;
+      let ranGhFailed = false;
+      for (const environmentId of environmentIds) {
+        const watched = store.isWatched(environmentId);
+        if (watched && !store.hasPullRequest(environmentId)) {
+          store.refresh(environmentId, true);
+          bb.rpc.experimental_invalidate([
+            environmentPullRequestTag(environmentId),
+          ]);
+          continue;
+        }
+        if (ranGh === undefined && !ranGhFailed) {
+          try {
+            ranGh = await turnRanGh(thread.id);
+          } catch {
+            ranGhFailed = true;
+          }
+        }
+        if (ranGhFailed) {
+          if (watched) {
+            store.refresh(environmentId);
+            bb.rpc.experimental_invalidate([
+              environmentPullRequestTag(environmentId),
+            ]);
+          }
+          continue;
+        }
+        if (ranGh) {
+          if (watched) store.recheck(environmentId);
+          else void store.check(environmentId);
+        }
+        if (watched) {
+          bb.rpc.experimental_invalidate([
+            environmentPullRequestTag(environmentId),
+          ]);
         }
       }
-      bb.rpc.experimental_invalidate([
-        environmentPullRequestTag(environmentId),
-      ]);
     });
   }
 

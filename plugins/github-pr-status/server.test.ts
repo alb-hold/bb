@@ -1,5 +1,4 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
-
+import { experimental_BbHttpError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   createFakePluginHost,
   makeHostResponse,
@@ -52,6 +51,8 @@ function environment(overrides: Partial<Environment> = {}): Environment {
     environmentProviderSelection: null,
     environmentProviderInstanceKey: null,
     managed: true,
+    heldBy: null,
+    statusMessage: null,
     workspaceProvisionType: "worktree",
     ...overrides,
   } as Environment;
@@ -130,6 +131,7 @@ async function setup(options: {
   listThreadEvents?: BbPluginApi["sdk"]["threads"]["events"]["list"];
   getEnvironment?: (environmentId: string) => Promise<Environment>;
   debug?: (message: string) => void;
+  turnCommands?: string[];
 }) {
   const environments = options.environments ?? { "env-1": environment() };
   const sdkCalls: string[] = [];
@@ -147,9 +149,6 @@ async function setup(options: {
           environmentChangedHandlers.push(args.callback);
         return () => {};
       },
-      threads: {
-        events: { list: options.listThreadEvents ?? (async () => []) },
-      },
       environments: {
         get: async ({ environmentId }: { environmentId: string }) => {
           sdkCalls.push(`environments.get ${environmentId}`);
@@ -157,8 +156,11 @@ async function setup(options: {
             return options.getEnvironment(environmentId);
           const found = environments[environmentId];
           if (found === undefined) {
-            throw Object.assign(new Error("Environment not found"), {
+            throw new experimental_BbHttpError({
               status: 404,
+              code: null,
+              message: "Environment not found",
+              body: null,
             });
           }
           return found;
@@ -173,6 +175,25 @@ async function setup(options: {
       ...(options.subscribe === undefined
         ? {}
         : { subscribe: options.subscribe }),
+      threads: {
+        events: {
+          list: async (
+            ...args: Parameters<BbPluginApi["sdk"]["threads"]["events"]["list"]>
+          ) => {
+            sdkCalls.push("threads.events.list");
+            if (options.listThreadEvents !== undefined)
+              return options.listThreadEvents(...args);
+            return [
+              ...(options.turnCommands ?? []).map((command, index) => ({
+                seq: 3 + index,
+                type: "item/started",
+                data: { item: { type: "commandExecution", command } },
+              })),
+              { seq: 1, type: "client/turn/requested", data: {} },
+            ];
+          },
+        },
+      },
     },
     experimental_callHostRpc: async (call) => {
       const result = await (
@@ -767,7 +788,7 @@ describe("GitHub PR Status server", () => {
     stopWatching();
   });
 
-  it("refreshes and invalidates when thread event lookup rejects", async () => {
+  it("refreshes and invalidates when thread event lookup rejects on a later turn", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(1_000_000));
     const listThreadEvents = vi.fn(async () => {
@@ -803,6 +824,110 @@ describe("GitHub PR Status server", () => {
       ).toHaveLength(2),
     );
     stopWatching();
+  });
+
+  it("looks for a pull request in a watched environment a thread made when that thread goes idle, and in none it is not watching", async () => {
+    const fake = await setup({
+      environments: {
+        "env-1": environment(),
+        "env-2": environment({ id: "env-2", path: "/work/env-2" }),
+      },
+      subscribe: () => () => {},
+      callHost: (call) =>
+        call.method === "views"
+          ? viewResults(call, () => ({ outcome: "none" }))
+          : { ok: true },
+    });
+    const viewReads = () =>
+      fake.harness.experimental_hostRpcCalls
+        .filter((call) => call.method === "views")
+        .flatMap((call) =>
+          (call.input as { reads: ViewRead[] }).reads.map((read) => read.path),
+        );
+    fake.harness.experimental_watchRpc("pullRequests", { key: "env-1" });
+    await fake.harness.callRpc("pullRequests", { keys: ["env-1"] });
+    expect(viewReads()).toEqual(["/work/env-1"]);
+
+    await fake.harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        environmentId: null,
+        workEnvironmentIds: ["env-2", "env-1"],
+      }),
+      lastAssistantText: null,
+    });
+    await vi.waitFor(() =>
+      expect(viewReads()).toEqual(["/work/env-1", "/work/env-1"]),
+    );
+  });
+
+  it("looks for a pull request in every environment a thread works in after a turn that ran gh, watched or not", async () => {
+    let created = false;
+    const fake = await setup({
+      environments: {
+        "env-1": environment(),
+        "env-2": environment({ id: "env-2", path: "/work/env-2" }),
+      },
+      subscribe: () => () => {},
+      turnCommands: ["git push -u origin HEAD && gh pr create --fill"],
+      callHost: (call) =>
+        call.method === "views"
+          ? viewResults(call, () =>
+              created
+                ? { outcome: "found", pullRequest: view() }
+                : { outcome: "none" },
+            )
+          : { ok: true },
+    });
+    const viewReads = () =>
+      fake.harness.experimental_hostRpcCalls
+        .filter((call) => call.method === "views")
+        .flatMap((call) =>
+          (call.input as { reads: ViewRead[] }).reads.map((read) => read.path),
+        );
+    await fake.harness.callRpc("pullRequests", { keys: ["env-1", "env-2"] });
+    expect(viewReads()).toEqual(["/work/env-1", "/work/env-2"]);
+
+    created = true;
+    await fake.harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        environmentId: null,
+        workEnvironmentIds: ["env-2", "env-1"],
+      }),
+      lastAssistantText: null,
+    });
+    await vi.waitFor(() => expect(viewReads()).toHaveLength(4));
+    expect(viewReads().slice(2).sort()).toEqual(["/work/env-1", "/work/env-2"]);
+    await expect(
+      fake.harness.callRpc("pullRequests", { keys: ["env-1", "env-2"] }),
+    ).resolves.toMatchObject({
+      "env-1": { outcome: "available", pullRequest: { number: 7 } },
+      "env-2": { outcome: "available", pullRequest: { number: 7 } },
+    });
+  });
+
+  it("leaves unwatched environments alone after a turn that did not run gh", async () => {
+    const fake = await setup({
+      subscribe: () => () => {},
+      turnCommands: ["git push", "echo gh-pages"],
+      callHost: (call) =>
+        call.method === "views"
+          ? viewResults(call, () => ({ outcome: "none" }))
+          : { ok: true },
+    });
+    await fake.harness.callRpc("pullRequests", { keys: ["env-1"] });
+    await fake.harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ environmentId: "env-1" }),
+      lastAssistantText: null,
+    });
+    await vi.waitFor(() =>
+      expect(fake.sdkCalls).toContain("threads.events.list"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      fake.harness.experimental_hostRpcCalls.filter(
+        (call) => call.method === "views",
+      ),
+    ).toHaveLength(1);
   });
 
   it("refuses actions without calling a machine that isn't available", async () => {

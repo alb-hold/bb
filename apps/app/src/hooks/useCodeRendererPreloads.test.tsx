@@ -140,5 +140,5 @@ it("test-change-reason: upstream holds tracked lazy imports, so the warm-up is s
   );
   expect(screen.getByText("Built-in diff ready")).toBeDefined();
   expect(screen.getByText("Built-in source ready")).toBeDefined();
-  expect(view.container.querySelector(".animate-pulse")).toBeNull();
+  expect(view.container.querySelector('[data-motion="pulse"]')).toBeNull();
 });

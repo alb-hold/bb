@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { requirePublicThread } from "../../services/lib/entity-lookup.js";
+import { isServerPlacedProvider } from "../../services/threads/server-placed-thread.js";
 import { requireThreadCommandEnvironment } from "../../services/threads/thread-command-environment.js";
 
 const pendingInteractionIdSchema = z
@@ -66,7 +67,9 @@ export function registerThreadInteractionRoutes(
         "This question is open in the thread's native terminal. Answer it there.",
       );
     }
-    await requireThreadCommandEnvironment(deps, { thread });
+    if (!isServerPlacedProvider(deps, thread.providerId)) {
+      await requireThreadCommandEnvironment(deps, { thread });
+    }
     return context.json(
       deps.pendingInteractions.resolvePendingInteraction({
         threadId: thread.id,

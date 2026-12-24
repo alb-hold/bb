@@ -6,6 +6,7 @@ import {
   filterTree,
   type FlatEntry,
   type TreeNode,
+  absoluteTreePath,
 } from "../lib/file-tree.js";
 import { copy } from "../lib/editor-commands.js";
 import {
@@ -15,6 +16,7 @@ import {
 } from "../lib/file-tree-height.js";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu.js";
 import { cn } from "@/lib/utils";
+import { isNonImeKey } from "@/lib/ime-keyboard";
 
 export interface FileTreePanelProps {
   entries: readonly FlatEntry[];
@@ -95,11 +97,7 @@ export function FileTreePanel({
           label: "Copy absolute path",
           onSelect: () =>
             void copy(
-              root === ""
-                ? node.path
-                : root.includes("\\")
-                  ? `${root}\\${node.path.replace(/\//g, "\\")}`
-                  : `${root}/${node.path}`,
+              absoluteTreePath(root, node.path),
               "Absolute path copied",
             ),
         },
@@ -162,7 +160,7 @@ export function FileTreePanel({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (!isNonImeKey(event, "Escape")) return;
             event.stopPropagation();
             if (query !== "") setQuery("");
             else onClose();

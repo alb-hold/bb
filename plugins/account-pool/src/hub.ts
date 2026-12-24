@@ -1,9 +1,11 @@
+import { experimental_sliceUtf16Head as sliceUtf16Head } from "@get-bb/plugin-sdk";
 import type { ImportedProviderAccount } from "./provider-adapter.js";
 import { writeQuotaIfCurrent, type QuotaWriteGuard } from "./store.js";
 import type {
   ImportedClaudeCredentials,
   ImportedCodexCredentials,
 } from "./credentials.js";
+import { isPluginPrincipal } from "./plugin-principal.js";
 import {
   retryAvailabilitySchema,
   type RetryAvailability,
@@ -15,6 +17,7 @@ import type {
   AccountPoolConfig,
   AccountQuota,
   AccountSecret,
+  AccountSelection,
   ImportProbe,
   ModelFamily,
   PoolProvider,
@@ -51,6 +54,8 @@ import {
   isPastThreshold,
   isQuotaExhausted,
   isUsageRestricted,
+  longestWindowPace,
+  longestWindowResetAt,
   retryAfterMilliseconds,
 } from "./quota.js";
 import type {
@@ -71,6 +76,7 @@ import {
   classifyOAuthProxyRequest,
   oauthProxyRouteLabel,
 } from "./oauth-proxy-policy.js";
+import { isHostUnreachableTransportError } from "./upstream-transport.js";
 
 const ROUTE = "/api/v1/plugins/account-pool/http";
 const DEFAULT_REFRESH_URL = "https://platform.claude.com/v1/oauth/token";
@@ -80,16 +86,33 @@ const DEFAULT_USAGE_REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
 const EXHAUSTED_USAGE_REFRESH_INTERVAL_MS = 30 * 1_000;
 const TRANSIENT_USAGE_RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000];
 const MIN_USAGE_LOOP_DELAY_MS = 1_000;
+const USAGE_FAILURE_INITIAL_BACKOFF_MS = 30 * 1_000;
+const USAGE_FAILURE_MAX_BACKOFF_MS = 5 * 60 * 1_000;
 const MAX_INLINE_HOLD_MS = 20_000;
 const MAX_INLINE_PACING_MS = 2_000;
 const TRANSIENT_RETRY_DELAYS_MS = [1_000, 2_000];
+const TRANSPORT_BACKOFF_INITIAL_MS = 2_000;
+const TRANSPORT_BACKOFF_MAX_MS = 8_000;
 const MAX_REFRESH_BACKOFF_MS = 60_000;
 const MAX_REFRESH_BACKOFFS = 1_024;
 const UPSTREAM_REJECTION_HOLD_MS = 60_000;
+const TRANSIENT_FAILURE_COOLDOWN_MS = 60_000;
 const MAX_FAILURE_DETAIL_BYTES = 1_024;
 const MAX_BODY_REJECTION_BYTES = 16_384;
 const FAILURE_DISPOSAL_TIMEOUT_MS = 250;
 const AFFINITY_IDLE_TTL_MS = 65 * 60 * 1_000;
+
+function compareOrderKeys(
+  left: readonly number[],
+  right: readonly number[],
+): number {
+  for (let index = 0; index < left.length; index += 1) {
+    const leftValue = left[index] ?? 0;
+    const rightValue = right[index] ?? 0;
+    if (leftValue !== rightValue) return leftValue < rightValue ? -1 : 1;
+  }
+  return 0;
+}
 const MAX_AFFINITY_BINDINGS = 4_096;
 const OAUTH_PROXY_MAX_BODY_BYTES = 32 * 1_024 * 1_024;
 const OAUTH_PROXY_REQUEST_HEADERS = new Set([
@@ -291,6 +314,18 @@ interface FailureSummary {
   headers: Record<string, string>;
 }
 
+interface TransportBackoff {
+  retryAt: number;
+  delayMs: number;
+  probing: boolean;
+}
+
+interface UsageCheckFailure {
+  kind: "rate-limited" | "failed";
+  retryAt: number;
+  attempts: number;
+}
+
 class UpstreamConnectionError extends Error {}
 
 async function readBoundedBody(
@@ -328,7 +363,12 @@ export class AccountPoolHub {
   private readonly activeControllers = new Set<AbortController>();
   private readonly refreshes = new Map<string, SecretFlight>();
   private readonly refreshBackoffs = new Map<string, RefreshBackoff>();
+  private readonly transportBackoffs = new Map<
+    PoolProvider,
+    TransportBackoff
+  >();
   private readonly pacingByAccount = new Map<string, PacingFlight>();
+  private readonly transientFailures = new Map<string, number>();
   private affinityBindings = new Map<string, AccountBinding>();
   private activeAccounts = new Map<PoolProvider, ActiveAccount>();
   private readonly usageRefreshes = new Map<string, Promise<boolean>>();
@@ -338,6 +378,7 @@ export class AccountPoolHub {
     string,
     { attempts: number; delayMs: number }
   >();
+  private readonly usageFailures = new Map<string, UsageCheckFailure>();
   private readonly drainWaiters = new Set<() => void>();
 
   constructor(private readonly options: HubOptions) {
@@ -354,6 +395,7 @@ export class AccountPoolHub {
         controller.abort(new Error("The account was removed."));
       this.usageRefreshes.delete(accountId);
       this.lastUsageRefreshAt.delete(accountId);
+      this.usageFailures.delete(accountId);
     });
   }
 
@@ -364,6 +406,7 @@ export class AccountPoolHub {
     );
     this.activeAccounts = this.options.affinity.loadActiveAccounts();
     this.pacingByAccount.clear();
+    this.transportBackoffs.clear();
     this.stopped.abort();
     const lifecycle = new AbortController();
     this.stopped = lifecycle;
@@ -377,7 +420,7 @@ export class AccountPoolHub {
     try {
       while (!lifecycle.signal.aborted) {
         const delayMs = await abortable(
-          this.refreshScheduledUsage(),
+          this.refreshScheduledUsage(lifecycle.signal),
           lifecycle.signal,
         ).catch((error: unknown) => {
           if (!lifecycle.signal.aborted) throw error;
@@ -428,11 +471,17 @@ export class AccountPoolHub {
               provider,
             ),
           };
-    const hostId =
+    let hostId =
       threadRoute?.hostId ??
       (await this.options.threadTokens.authenticateNested(token))?.hostId ??
       catalogHostId ??
       null;
+    if (hostId === null) {
+      const hubPrincipal = await this.options.hubTokens.authenticate(token);
+      if (hubPrincipal !== null && isPluginPrincipal(hubPrincipal)) {
+        hostId = hubPrincipal;
+      }
+    }
     return { threadRoute, hostId, actorRoute };
   }
 
@@ -878,41 +927,70 @@ export class AccountPoolHub {
         (accountId === undefined || account.id === accountId),
     );
     signal?.throwIfAborted();
-    const refreshed = await Promise.all(
-      accounts.map((account) =>
-        this.refreshAccountUsage(
-          account,
-          force ? 0 : DEFAULT_USAGE_REFRESH_INTERVAL_MS,
-          force,
-          signal,
-        ),
-      ),
+    return this.refreshAccountsSequentiallyByProvider(
+      accounts,
+      () => (force ? 0 : DEFAULT_USAGE_REFRESH_INTERVAL_MS),
+      force,
+      signal,
     );
-    return refreshed.every(Boolean);
   }
 
-  private async refreshScheduledUsage(): Promise<number> {
-    const accounts = (await this.options.accounts.list()).filter(
+  private async refreshAccountsSequentiallyByProvider(
+    accounts: readonly Account[],
+    minIntervalMs: number | ((account: Account) => number),
+    recoverError = false,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const byProvider = new Map<PoolProvider, Account[]>();
+    for (const account of accounts) {
+      const group = byProvider.get(account.provider);
+      if (group === undefined) byProvider.set(account.provider, [account]);
+      else group.push(account);
+    }
+    const results = await Promise.all(
+      [...byProvider.values()].map(async (group) => {
+        let allOk = true;
+        for (const account of group) {
+          if (signal?.aborted) return false;
+          const interval =
+            typeof minIntervalMs === "function"
+              ? minIntervalMs(account)
+              : minIntervalMs;
+          const ok = await this.refreshAccountUsage(
+            account,
+            interval,
+            recoverError,
+            signal,
+          );
+          if (!ok) allOk = false;
+        }
+        return allOk;
+      }),
+    );
+    return results.every(Boolean);
+  }
+
+  private async refreshScheduledUsage(signal?: AbortSignal): Promise<number> {
+    const accounts = (await this.options.accounts.list(signal)).filter(
       (account) => account.enabled && account.kind === "oauth",
     );
     const listed = new Set(accounts.map((account) => account.id));
     for (const id of [...this.transientUsageRetries.keys()])
       if (!listed.has(id)) this.transientUsageRetries.delete(id);
-    this.syncGenerations(await this.options.accounts.list());
+    this.syncGenerations(await this.options.accounts.list(signal));
     const before = new Map(
       accounts.map((account) => [
         account.id,
         this.lastUsageRefreshAt.get(account.id),
       ]),
     );
-    await Promise.all(
-      accounts.map((account) =>
-        this.refreshAccountUsage(
-          account,
-          this.transientUsageRetries.get(account.id)?.delayMs ??
-            DEFAULT_USAGE_REFRESH_INTERVAL_MS,
-        ),
-      ),
+    await this.refreshAccountsSequentiallyByProvider(
+      accounts,
+      (account) =>
+        this.transientUsageRetries.get(account.id)?.delayMs ??
+        DEFAULT_USAGE_REFRESH_INTERVAL_MS,
+      false,
+      signal,
     );
     const now = this.options.now();
     let next = DEFAULT_USAGE_REFRESH_INTERVAL_MS;
@@ -947,6 +1025,7 @@ export class AccountPoolHub {
     candidateIds: ReadonlySet<string>,
     attempted: ReadonlySet<string>,
     family: ModelFamily,
+    signal?: AbortSignal,
   ): Promise<void> {
     const now = this.options.now();
     const threshold = this.options.getSettings().switchThreshold;
@@ -963,11 +1042,35 @@ export class AccountPoolHub {
         quota.error === null && isPastThreshold(quota, family, threshold, now)
       );
     });
-    await Promise.all(
-      accounts.map((account) =>
-        this.refreshAccountUsage(account, EXHAUSTED_USAGE_REFRESH_INTERVAL_MS),
-      ),
+    await this.refreshAccountsSequentiallyByProvider(
+      accounts,
+      EXHAUSTED_USAGE_REFRESH_INTERVAL_MS,
+      false,
+      signal,
     );
+  }
+
+  private recordUsageFailure(
+    accountId: string,
+    kind: UsageCheckFailure["kind"],
+    retryAfterMs: number | null,
+  ): void {
+    const now = this.options.now();
+    const previous = this.usageFailures.get(accountId);
+    const attempts = previous?.kind === kind ? previous.attempts + 1 : 1;
+    const backoffMs = Math.min(
+      USAGE_FAILURE_MAX_BACKOFF_MS,
+      USAGE_FAILURE_INITIAL_BACKOFF_MS * 2 ** (attempts - 1),
+    );
+    const delayMs =
+      kind === "rate-limited" && retryAfterMs !== null
+        ? Math.max(retryAfterMs, backoffMs)
+        : backoffMs;
+    this.usageFailures.set(accountId, {
+      kind,
+      retryAt: now + delayMs,
+      attempts,
+    });
   }
 
   private async refreshAccountUsage(
@@ -985,17 +1088,20 @@ export class AccountPoolHub {
     signal.throwIfAborted();
     this.observeAccount(account);
     const adapter = this.adapter(account.provider);
-    if (
-      adapter.usageFromResponses &&
-      (this.inFlightByAccount.get(account.id) ?? 0) > 0
-    )
-      return true;
     const running = this.usageRefreshes.get(account.id);
     if (running !== undefined) return running;
     const now = this.options.now();
-    const last = this.lastUsageRefreshAt.get(account.id);
-    if (last !== undefined && now - last < minIntervalMs) return true;
-    this.lastUsageRefreshAt.set(account.id, now);
+    const failure = this.usageFailures.get(account.id);
+    if (failure !== undefined) {
+      if (
+        failure.retryAt > now &&
+        (failure.kind === "rate-limited" || minIntervalMs > 0)
+      )
+        return false;
+    } else {
+      const last = this.lastUsageRefreshAt.get(account.id);
+      if (last !== undefined && now - last < minIntervalMs) return true;
+    }
     const recover =
       recoverError && this.options.quotas.get(account.id).error !== null;
     const aborts = this.usageAborts.get(account.id) ?? new Set();
@@ -1033,10 +1139,32 @@ export class AccountPoolHub {
             generation: account.generation,
           }),
       })
-      .then(
-        () => true,
-        () => false,
-      )
+      .then((result) => {
+        if (result === undefined || result.kind === "done") {
+          this.usageFailures.delete(account.id);
+          this.lastUsageRefreshAt.set(account.id, this.options.now());
+          return true;
+        }
+        this.recordUsageFailure(
+          account.id,
+          result.kind,
+          result.kind === "rate-limited" ? result.retryAfterMs : null,
+        );
+        return false;
+      })
+      .catch(() => {
+        const quotaError = this.options.quotas.get(account.id).error;
+        if (
+          quotaError !== null &&
+          adapter.isTransientUsageError?.(quotaError) === true
+        ) {
+          this.usageFailures.delete(account.id);
+          this.lastUsageRefreshAt.set(account.id, this.options.now());
+        } else {
+          this.recordUsageFailure(account.id, "failed", null);
+        }
+        return false;
+      })
       .finally(() => {
         aborts.delete(controller);
         if (aborts.size === 0 && this.usageAborts.get(account.id) === aborts)
@@ -1046,6 +1174,10 @@ export class AccountPoolHub {
       });
     this.usageRefreshes.set(account.id, refresh);
     return refresh;
+  }
+
+  usageCheckFailure(accountId: string): "rate-limited" | "failed" | null {
+    return this.usageFailures.get(accountId)?.kind ?? null;
   }
 
   async stop(): Promise<void> {
@@ -1183,6 +1315,7 @@ export class AccountPoolHub {
     signal?.throwIfAborted();
     const hosts = await this.options.hubTokens.list();
     signal?.throwIfAborted();
+    const activeIds = this.newConversationAccounts(accounts, now);
     return {
       route: ROUTE,
       enabledAccountCount: accounts.filter((account) => account.enabled).length,
@@ -1194,14 +1327,13 @@ export class AccountPoolHub {
         const { accountId: _accountId, ...quotaFields } = quota;
         return {
           ...account,
-          active:
-            this.activeAccounts.get(account.provider)?.accountId === account.id,
           balance: accountBalance(account.provider, quota, null, now),
           lastAutomaticChoice:
             automaticChoices.get(`${account.provider}:${account.id}`) ?? null,
           lastUsedHostName: null,
           ...quotaFields,
           inFlight: this.inFlightByAccount.get(account.id) ?? 0,
+          active: activeIds.has(account.id),
           status: accountStatus(account, quota, now),
           signInExpired: isSignInRejection(quota.error),
           organizationUuid: organizations.get(account.id) ?? null,
@@ -1295,18 +1427,27 @@ export class AccountPoolHub {
         ({ account, quota }) =>
           !this.usageErrorBlocks(account.provider, quota.error) &&
           !isUsageRestricted(quota, now) &&
-          (!isQuotaExhausted(quota, null, now) ||
-            hasExtraUsage(quota)),
+          (!isQuotaExhausted(quota, null, now) || hasExtraUsage(quota)),
       );
     const usable = available.filter(
-      ({ quota }) => !isQuotaExhausted(quota, "other", now) || hasExtraUsage(quota),
+      ({ quota }) =>
+        !isQuotaExhausted(quota, "other", now) || hasExtraUsage(quota),
     );
-    const accepted = usable.filter(({ quota }) => !isQuotaExhausted(quota, "other", now));
-    const included = accepted.filter(({ quota }) => !isPastThreshold(quota, "other", threshold, now));
-    let eligible = [included, accepted].find((tier) =>
-      tier.some(({ quota }) => quota.heldUntil === null || quota.heldUntil <= now),
-    ) ?? usable;
-    const bindingEligibleAccountIds = (eligible === usable ? usable : accepted).map(({ account }) => account.id);
+    const accepted = usable.filter(
+      ({ quota }) => !isQuotaExhausted(quota, "other", now),
+    );
+    const included = accepted.filter(
+      ({ quota }) => !isPastThreshold(quota, "other", threshold, now),
+    );
+    let eligible =
+      [included, accepted].find((tier) =>
+        tier.some(
+          ({ quota }) => quota.heldUntil === null || quota.heldUntil <= now,
+        ),
+      ) ?? usable;
+    const bindingEligibleAccountIds = (
+      eligible === usable ? usable : accepted
+    ).map(({ account }) => account.id);
     eligible = eligible.filter(
       ({ quota }) => quota.heldUntil === null || quota.heldUntil <= now,
     );
@@ -1322,11 +1463,53 @@ export class AccountPoolHub {
       reason: choice.reason,
       headroom: enabled.map((account) => ({
         accountId: account.id,
-        balance: accountBalance(account.provider, this.options.quotas.get(account.id), null, now),
+        balance: accountBalance(
+          account.provider,
+          this.options.quotas.get(account.id),
+          null,
+          now,
+        ),
         eligible: eligibleIds.has(account.id),
       })),
       bindingEligibleAccountIds,
     };
+  }
+
+  private newConversationAccounts(
+    accounts: readonly Account[],
+    now: number,
+  ): Set<string> {
+    const { switchThreshold: threshold, accountSelection } =
+      this.options.getSettings();
+    const ids = new Set<string>();
+    for (const provider of new Set(accounts.map(({ provider }) => provider))) {
+      if (accountSelection === "stay") {
+        const active = this.activeAccounts.get(provider);
+        if (active !== undefined) ids.add(active.accountId);
+        continue;
+      }
+      const open = this.eligibility(
+        accounts,
+        provider,
+        null,
+        threshold,
+        now,
+        () => true,
+      )
+        .eligible.filter(
+          ({ quota }) => quota.heldUntil === null || quota.heldUntil <= now,
+        )
+        .map(({ account }) => account);
+      const warm = open.filter((account) => !this.coolingDown(account.id, now));
+      const starts = warm.length > 0 ? warm : open;
+      if (accountSelection === "spread") {
+        for (const account of starts) ids.add(account.id);
+        continue;
+      }
+      const first = this.newConversationOrder(starts, accountSelection, now)[0];
+      if (first !== undefined) ids.add(first.id);
+    }
+    return ids;
   }
 
   private async forward(
@@ -1406,7 +1589,20 @@ export class AccountPoolHub {
                     parsed.parentAffinityId,
                   ],
           );
+    let transportProbe: TransportBackoff | null = null;
     try {
+      signal.throwIfAborted();
+      if (accounts.some((account) => account.enabled)) {
+        const attempt = this.beginProviderTransportAttempt(adapter.provider);
+        if (attempt.retryAfterSeconds !== null) {
+          return adapter.errorResponse(
+            502,
+            "Account Pooler could not reach " + adapter.upstreamName + ".",
+            { "retry-after": String(attempt.retryAfterSeconds) },
+          );
+        }
+        transportProbe = attempt.probe;
+      }
       while (attempted.size < candidateIds.size) {
         signal.throwIfAborted();
         const selected = await this.select(
@@ -1434,7 +1630,7 @@ export class AccountPoolHub {
         ) {
           usageRefreshed = true;
           await abortable(
-            this.refreshExhaustedUsage(candidateIds, attempted, family),
+            this.refreshExhaustedUsage(candidateIds, attempted, family, signal),
             signal,
           );
           continue;
@@ -1562,6 +1758,18 @@ export class AccountPoolHub {
             }
             signal.throwIfAborted();
             if (!(error instanceof UpstreamConnectionError)) throw error;
+            if (isHostUnreachableTransportError(error.cause)) {
+              const retryAfterSeconds = this.recordHostUnreachable(
+                adapter.provider,
+                transportProbe,
+              );
+              return adapter.errorResponse(
+                502,
+                "Account Pooler could not reach " + adapter.upstreamName + ".",
+                { "retry-after": String(retryAfterSeconds) },
+              );
+            }
+            this.clearProviderTransportBackoff(adapter.provider);
             failure = {
               status: 502,
               message:
@@ -1569,8 +1777,13 @@ export class AccountPoolHub {
               headers: {},
             };
             if (await retryTransient(null)) continue;
+            this.transientFailures.set(
+              selected.account.id,
+              this.options.now() + TRANSIENT_FAILURE_COOLDOWN_MS,
+            );
             break;
           }
+          this.clearProviderTransportBackoff(adapter.provider);
           if (request.signal.aborted) {
             await this.discardUpstream(upstream, false);
             signal.throwIfAborted();
@@ -1686,6 +1899,10 @@ export class AccountPoolHub {
             const rejected = response.status === 401 || response.status === 403;
             if (!rejected) {
               if (await retryTransient(retryAfter)) continue;
+              this.transientFailures.set(
+                selected.account.id,
+                this.options.now() + TRANSIENT_FAILURE_COOLDOWN_MS,
+              );
               break;
             }
             if (secret.kind === "oauth" && !authRetried) {
@@ -1752,9 +1969,11 @@ export class AccountPoolHub {
             }
             break;
           }
-          if (response.ok) selected.accept();
+          if (response.ok) {
+            this.transientFailures.delete(selected.account.id);
+            selected.accept();
+          }
           if (response.ok && adapter.transformResponse !== undefined) {
-            const accountId = selected.account.id;
             upstream = {
               ...upstream,
               response: adapter.transformResponse(response, {
@@ -1796,6 +2015,8 @@ export class AccountPoolHub {
           ? "Account Pooler request was canceled."
           : "Account Pooler stopped accepting requests.",
       );
+    } finally {
+      this.releaseProviderTransportProbe(adapter.provider, transportProbe);
     }
   }
 
@@ -1914,61 +2135,20 @@ export class AccountPoolHub {
     this.syncGenerations(accounts);
     signal.throwIfAborted();
     const now = this.options.now();
-    const threshold = this.options.getSettings().switchThreshold;
-    const available = accounts
-      .filter((account) => account.provider === provider && account.enabled)
-      .map((account) => {
-        const quota = this.options.quotas.get(account.id);
-        return {
-          account,
-          quota: unmetered
-            ? {
-                ...quota,
-                limitWindows: [],
-                familyWeekly: {
-                  fable: null,
-                  sonnet: null,
-                  opus: null,
-                  haiku: null,
-                  other: null,
-                },
-                usageRestriction: null,
-                heldUntil: null,
-              }
-            : quota,
-        };
-      })
-      .filter(
-        ({ account, quota }) =>
-          !this.usageErrorBlocks(account.provider, quota.error) &&
-          !isUsageRestricted(quota, now),
-      )
-      .filter(
-        ({ quota }) =>
-          !isQuotaExhausted(quota, null, now) || hasExtraUsage(quota),
-      );
-    const usable = available.filter(
-      ({ quota }) =>
-        !isQuotaExhausted(quota, family, now) || hasExtraUsage(quota),
-    );
-    const isUnattempted = ({ account }: (typeof usable)[number]) =>
+    const { switchThreshold: threshold, accountSelection } =
+      this.options.getSettings();
+    const reorders = accountSelection !== "stay";
+    const isUnattempted = ({ account }: { account: Account }) =>
       candidateIds.has(account.id) && !attempted.has(account.id);
-    const included = usable.filter(
-      ({ quota }) => !isPastThreshold(quota, family, threshold, now),
+    const { available, usable, accepted, eligible } = this.eligibility(
+      accounts,
+      provider,
+      family,
+      threshold,
+      now,
+      isUnattempted,
+      unmetered,
     );
-    const accepted = usable.filter(
-      ({ quota }) =>
-        !isQuotaExhausted(quota, family, now),
-    );
-    const eligible =
-      [included, accepted].find((tier) =>
-        tier.some(
-          (candidate) =>
-            isUnattempted(candidate) &&
-            (candidate.quota.heldUntil === null ||
-              candidate.quota.heldUntil <= now),
-        ),
-      ) ?? usable;
     const pinnable = eligible === usable ? usable : accepted;
     const unattempted = eligible.filter(isUnattempted);
     const candidates = unattempted.filter(
@@ -2025,10 +2205,13 @@ export class AccountPoolHub {
     const anchorIndex = accounts.findIndex(
       (account) => account.id === anchorId,
     );
-    const ordered = [
-      ...accounts.slice(anchorIndex + 1),
-      ...accounts.slice(0, anchorIndex + 1),
-    ];
+    const ordered =
+      accountSelection === "stay"
+        ? [
+            ...accounts.slice(anchorIndex + 1),
+            ...accounts.slice(0, anchorIndex + 1),
+          ]
+        : this.newConversationOrder(accounts, accountSelection, now);
     const next = ordered
       .map((account) =>
         candidates.find((candidate) => candidate.account.id === account.id),
@@ -2044,7 +2227,11 @@ export class AccountPoolHub {
     const selected =
       selectedBound ??
       inherited ??
-      (balancing ? balanced.candidate : legacyAutomatic);
+      (reorders
+        ? (next ?? null)
+        : balancing
+          ? balanced.candidate
+          : legacyAutomatic);
     if (selected === null) return null;
     const choiceReason =
       selectedBound !== null || inherited !== undefined
@@ -2106,10 +2293,12 @@ export class AccountPoolHub {
     const advance =
       routing.selectionAccountId === null &&
       !familyDetour(active.accountId) &&
-      (activeAccount === undefined ||
-        active.accountId === selected.account.id ||
-        (active === routing.active && attempted.has(active.accountId)) ||
-        (balancing && automaticChoice !== null));
+      (reorders
+        ? selected === next
+        : activeAccount === undefined ||
+          active.accountId === selected.account.id ||
+          (active === routing.active && attempted.has(active.accountId)) ||
+          (balancing && automaticChoice !== null));
     return {
       ...selected,
       keepAffinity:
@@ -2142,6 +2331,109 @@ export class AccountPoolHub {
         }
       },
     };
+  }
+
+  private eligibility(
+    accounts: readonly Account[],
+    provider: PoolProvider,
+    family: ModelFamily | null,
+    threshold: number,
+    now: number,
+    isOpen: (candidate: { account: Account }) => boolean,
+    unmetered = false,
+  ) {
+    const available = accounts
+      .filter((account) => account.provider === provider && account.enabled)
+      .map((account) => {
+        const quota = this.options.quotas.get(account.id);
+        return {
+          account,
+          quota: unmetered
+            ? {
+                ...quota,
+                limitWindows: [],
+                familyWeekly: {
+                  fable: null,
+                  sonnet: null,
+                  opus: null,
+                  haiku: null,
+                  other: null,
+                },
+                usageRestriction: null,
+                heldUntil: null,
+              }
+            : quota,
+        };
+      })
+      .filter(
+        ({ account, quota }) =>
+          !this.usageErrorBlocks(account.provider, quota.error) &&
+          !isUsageRestricted(quota, now),
+      )
+      .filter(
+        ({ quota }) =>
+          !isQuotaExhausted(quota, null, now) || hasExtraUsage(quota),
+      );
+    const usable = available.filter(
+      ({ quota }) =>
+        !isQuotaExhausted(quota, family, now) || hasExtraUsage(quota),
+    );
+    const included = usable.filter(
+      ({ quota }) => !isPastThreshold(quota, family, threshold, now),
+    );
+    const accepted = usable.filter(
+      ({ quota }) => !isQuotaExhausted(quota, family, now),
+    );
+    const eligible =
+      [included, accepted].find((tier) =>
+        tier.some(
+          (candidate) =>
+            isOpen(candidate) &&
+            (candidate.quota.heldUntil === null ||
+              candidate.quota.heldUntil <= now),
+        ),
+      ) ?? usable;
+    return { available, usable, accepted, eligible };
+  }
+
+  private coolingDown(accountId: string, now: number): boolean {
+    return (this.transientFailures.get(accountId) ?? 0) > now;
+  }
+
+  private newConversationOrder(
+    accounts: readonly Account[],
+    accountSelection: Exclude<AccountSelection, "stay">,
+    now: number,
+  ): Account[] {
+    const conversations = new Map<string, number>();
+    if (accountSelection === "spread") {
+      for (const live of this.affinityBindings.values()) {
+        if (now - live.lastUsedAt >= AFFINITY_IDLE_TTL_MS) continue;
+        conversations.set(
+          live.accountId,
+          (conversations.get(live.accountId) ?? 0) + 1,
+        );
+      }
+    }
+    const orderKey = (account: Account): number[] => {
+      const quota = this.options.quotas.get(account.id);
+      const cooling = this.coolingDown(account.id, now) ? 1 : 0;
+      if (accountSelection === "expiring-first")
+        return [
+          cooling,
+          longestWindowResetAt(quota, now) ?? Number.POSITIVE_INFINITY,
+        ];
+      if (accountSelection === "spread")
+        return [
+          cooling,
+          conversations.get(account.id) ?? 0,
+          -longestWindowPace(quota, now),
+        ];
+      return [cooling];
+    };
+    return [...accounts].sort((left, right) =>
+      compareOrderKeys(orderKey(left), orderKey(right)),
+    );
   }
 
   private async freshSecret(
@@ -2597,38 +2889,58 @@ export class AccountPoolHub {
     accounts: readonly Account[],
     family: ModelFamily,
   ): RetryAvailability {
+    return this.evaluateAccountAvailability(accounts, family).availability;
+  }
+
+  private evaluateAccountAvailability(
+    accounts: readonly Account[],
+    family: ModelFamily,
+  ): { availability: RetryAvailability; quotaExhausted: boolean } {
     const enabled = accounts.filter((account) => account.enabled);
-    if (enabled.length === 0)
-      return { kind: "unavailable", reason: "no-enabled-account" };
+    if (enabled.length === 0) {
+      return {
+        availability: { kind: "unavailable", reason: "no-enabled-account" },
+        quotaExhausted: false,
+      };
+    }
     const now = this.options.now();
     const resets: number[] = [];
     let unknown = false;
+    let usable = 0;
+    let quotaExhausted = true;
     for (const account of enabled) {
       const quota = this.options.quotas.get(account.id);
       if (this.usageErrorBlocks(account.provider, quota.error)) continue;
+      usable += 1;
       if (isUsageRestricted(quota, now)) {
         unknown = true;
         continue;
       }
       const exhausted =
         isQuotaExhausted(quota, family, now) && !hasExtraUsage(quota);
-      const resetAt = exhausted
-        ? blockingResetAt(quota, family, now)
-        : now;
+      if (!exhausted) quotaExhausted = false;
+      const resetAt = exhausted ? blockingResetAt(quota, family, now) : now;
       if (resetAt === null) {
         unknown = true;
         continue;
       }
       const availableAt = Math.max(resetAt, quota.heldUntil ?? 0);
-      if (availableAt <= now) return { kind: "ready" };
+      if (availableAt <= now) {
+        return { availability: { kind: "ready" }, quotaExhausted: false };
+      }
       resets.push(availableAt);
     }
-    return resets.length > 0
-      ? { kind: "blocked", retryAt: Math.min(...resets) }
-      : {
-          kind: "unavailable",
-          reason: unknown ? "reset-unknown" : "authentication",
-        };
+    const availability: RetryAvailability =
+      resets.length > 0
+        ? { kind: "blocked", retryAt: Math.min(...resets) }
+        : {
+            kind: "unavailable",
+            reason: unknown ? "reset-unknown" : "authentication",
+          };
+    return {
+      availability,
+      quotaExhausted: usable > 0 && quotaExhausted,
+    };
   }
 
   private noEligibleResponse(
@@ -2643,20 +2955,24 @@ export class AccountPoolHub {
       );
     }
     const now = this.options.now();
-    const availability = this.accountAvailability(accounts, family);
+    const { availability, quotaExhausted } = this.evaluateAccountAvailability(
+      accounts,
+      family,
+    );
     const next =
       availability.kind === "blocked" ? availability.retryAt : undefined;
     const retryAfter = Math.max(
       1,
       Math.ceil(((next ?? now + 1_000) - now) / 1_000),
     );
-    return adapter.errorResponse(
-      429,
+    const message =
       next === undefined
         ? "No Account Pooler account is currently eligible."
-        : `No Account Pooler account is currently eligible. Next account is expected to be available at ${new Date(next).toISOString()} (in ${retryAfter} seconds).`,
-      { "retry-after": String(retryAfter) },
-    );
+        : `No Account Pooler account is currently eligible. Next account is expected to be available at ${new Date(next).toISOString()} (in ${retryAfter} seconds).`;
+    const headers = { "retry-after": String(retryAfter) };
+    return quotaExhausted && adapter.quotaExhaustedResponse !== undefined
+      ? adapter.quotaExhaustedResponse(message, next ?? null, headers)
+      : adapter.errorResponse(429, message, headers);
   }
 
   private holdUpstreamRejection(
@@ -2741,7 +3057,9 @@ export class AccountPoolHub {
       id: account.id,
       generation: account.generation,
       project:
-        account.provider === "gemini" ? (account.geminiProject ?? null) : undefined,
+        account.provider === "gemini"
+          ? (account.geminiProject ?? null)
+          : undefined,
     };
   }
 
@@ -2764,11 +3082,16 @@ export class AccountPoolHub {
       committed.project !== sentOn.geminiProject
     )
       return;
-    await writeQuotaIfCurrent(this.options.accounts, this.guardOf(sentOn), () => {
-      const current = this.options.quotas.get(sentOn.id);
-      if (current.error?.startsWith(GEMINI_COMMIT_ERROR_PREFIX) === true) return;
-      this.putQuota(change(current));
-    });
+    await writeQuotaIfCurrent(
+      this.options.accounts,
+      this.guardOf(sentOn),
+      () => {
+        const current = this.options.quotas.get(sentOn.id);
+        if (current.error?.startsWith(GEMINI_COMMIT_ERROR_PREFIX) === true)
+          return;
+        this.putQuota(change(current));
+      },
+    );
   }
 
   private async setError(
@@ -2781,7 +3104,7 @@ export class AccountPoolHub {
       { id: captured.id, generation: captured.generation },
       () => {
         const quota = this.options.quotas.get(captured.id);
-        const error = message?.slice(0, 1_000) ?? null;
+        const error = message === null ? null : sliceUtf16Head(message, 1_000);
         if (quota.error === error) return;
         this.putQuota({ ...quota, error });
         this.options.onAccountsChanged();
@@ -2802,6 +3125,68 @@ export class AccountPoolHub {
       error !== null &&
       this.adapter(provider).isNonBlockingUsageError?.(error) !== true
     );
+  }
+
+  private beginProviderTransportAttempt(provider: PoolProvider): {
+    probe: TransportBackoff | null;
+    retryAfterSeconds: number | null;
+  } {
+    const backoff = this.transportBackoffs.get(provider);
+    if (backoff === undefined) return { probe: null, retryAfterSeconds: null };
+    const now = this.options.now();
+    if (now < backoff.retryAt) {
+      return {
+        probe: null,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((backoff.retryAt - now) / 1_000),
+        ),
+      };
+    }
+    if (backoff.probing) {
+      return { probe: null, retryAfterSeconds: 1 };
+    }
+    backoff.probing = true;
+    return { probe: backoff, retryAfterSeconds: null };
+  }
+
+  private releaseProviderTransportProbe(
+    provider: PoolProvider,
+    probe: TransportBackoff | null,
+  ): void {
+    if (probe !== null && this.transportBackoffs.get(provider) === probe) {
+      probe.probing = false;
+    }
+  }
+
+  private recordHostUnreachable(
+    provider: PoolProvider,
+    probe: TransportBackoff | null,
+  ): number {
+    const now = this.options.now();
+    const existing = this.transportBackoffs.get(provider);
+    if (
+      existing !== undefined &&
+      existing !== probe &&
+      !existing.probing &&
+      now < existing.retryAt
+    ) {
+      return Math.max(1, Math.ceil((existing.retryAt - now) / 1_000));
+    }
+    const delayMs =
+      existing === undefined
+        ? TRANSPORT_BACKOFF_INITIAL_MS
+        : Math.min(existing.delayMs * 2, TRANSPORT_BACKOFF_MAX_MS);
+    this.transportBackoffs.set(provider, {
+      retryAt: now + delayMs,
+      delayMs,
+      probing: false,
+    });
+    return Math.max(1, Math.ceil(delayMs / 1_000));
+  }
+
+  private clearProviderTransportBackoff(provider: PoolProvider): void {
+    this.transportBackoffs.delete(provider);
   }
 
   private adapter(provider: PoolProvider): ProviderAdapter {

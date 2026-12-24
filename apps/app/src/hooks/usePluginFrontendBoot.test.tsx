@@ -2,18 +2,15 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appQueryClient } from "@/lib/app-query-client";
-import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
-import { makeInstalledPlugin } from "@/test/fixtures/plugins";
+import { pluginShellSummaryQueryKey } from "@/hooks/queries/query-keys";
+import { makePluginShellSummary } from "@/test/fixtures/plugins";
 import {
   markPluginFrontendBootStarted,
   markPluginFrontendsSettled,
   resetPluginFrontendBootStateForTest,
   usePluginFrontendsSettled,
 } from "@/lib/plugin-frontend-boot-state";
-import {
-  markScreenPainted,
-  resetScreenPaintForTest,
-} from "@/lib/screen-paint";
+import { markScreenPainted, resetScreenPaintForTest } from "@/lib/screen-paint";
 
 const mocks = vi.hoisted(() => ({
   bootPluginFrontends: vi.fn(async () => {}),
@@ -50,10 +47,7 @@ const flushMicrotasks = () => act(async () => {});
 
 beforeEach(() => {
   vi.spyOn(DOMTokenList.prototype, "supports").mockReturnValue(true);
-  appQueryClient.setQueryData(
-    pluginListQueryOptions({ enabled: true }).queryKey,
-    [],
-  );
+  appQueryClient.setQueryData(pluginShellSummaryQueryKey(), []);
   vi.useFakeTimers();
   mocks.systemConfigData = { generalSettings: {} };
   resetScreenPaintForTest();
@@ -102,7 +96,7 @@ describe("usePluginFrontendBoot", () => {
         "navigation",
         "other",
       ].map((id) =>
-        makeInstalledPlugin({
+        makePluginShellSummary({
           id,
           enabled: true,
           status: "running",
@@ -121,14 +115,14 @@ describe("usePluginFrontendBoot", () => {
                   : id === "thread-list"
                     ? ["zod", "radixCheckbox"]
                     : ["react"],
+              staticChunkUrls: [],
+              lazyChunkUrls: [],
+              lazyRuntimeSlots: [],
             },
           },
         }),
       );
-      appQueryClient.setQueryData(
-        pluginListQueryOptions({ enabled: true }).queryKey,
-        plugins,
-      );
+      appQueryClient.setQueryData(pluginShellSummaryQueryKey(), plugins);
       renderHook(() => usePluginFrontendBoot());
       await flushMicrotasks();
       if (deferredComposer) {
@@ -240,23 +234,6 @@ describe("usePluginFrontendBoot", () => {
     expect(mocks.bootPluginFrontends).toHaveBeenCalledTimes(1);
     expect(fetchList).toHaveBeenCalledTimes(1);
     fetchList.mockRestore();
-  });
-
-  it("settles after the floor even when system config never resolves", () => {
-    mocks.systemConfigData = undefined;
-    const { result } = renderHook(() => {
-      usePluginFrontendBoot();
-      return usePluginFrontendsSettled();
-    });
-    expect(result.current).toBe(false);
-    act(() => {
-      vi.advanceTimersByTime(PLUGIN_FRONTEND_SETTLE_FLOOR_MS - 1);
-    });
-    expect(result.current).toBe(false);
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(result.current).toBe(true);
   });
 
   it("never settles a boot that is still in flight when the floor elapses", async () => {

@@ -2,10 +2,16 @@ import type { CSSProperties, ReactNode } from "react";
 import { matchPath, useLocation } from "react-router-dom";
 import { AppPageHeader } from "@/components/layout/AppPageHeader";
 import { SettingsSidebarContent } from "@/components/settings/SettingsSidebar";
+import {
+  SettingsPage,
+  settingsPageOwnsHeader,
+} from "@/components/settings/SettingsPage";
+import type { PluginSettingsEntry } from "@/components/settings/plugin-settings-entries";
 import type { SettingsSearchCondition } from "@/components/settings/settings-search";
 import {
   SETTINGS_NAV_SECTIONS,
   type SettingsSectionId,
+  getSettingsTargetPath,
 } from "@/components/settings/settings-sections";
 import {
   Sidebar,
@@ -18,7 +24,6 @@ import {
   SETTINGS_ROUTE_PATH,
   SETTINGS_MACHINE_ROUTE_PATH,
   SETTINGS_PROJECT_ROUTE_PATH,
-  getSettingsRoutePath,
 } from "@/lib/route-paths";
 
 export type SettingsStoryRoute =
@@ -39,7 +44,7 @@ export function useSettingsStoryRoute(): SettingsStoryRoute {
   const section = SETTINGS_NAV_SECTIONS.find((entry) =>
     entry.id === "general"
       ? pathname === SETTINGS_ROUTE_PATH
-      : getSettingsRoutePath(entry.id) === pathname,
+      : getSettingsTargetPath({ section: entry.id }) === pathname,
   );
   return { kind: "section", id: section?.id ?? "general" };
 }
@@ -50,6 +55,33 @@ const STORY_SEARCH_CONDITIONS: ReadonlySet<SettingsSearchCondition> = new Set([
   "filePreferences",
   "performanceDiagnostics",
 ]);
+
+const STORY_PLUGIN_ENTRIES: readonly PluginSettingsEntry[] = [
+  {
+    hasSettingsForm: true,
+    icon: "Layers",
+    id: "account-pool",
+    label: "Account Pooler [Experimental]",
+  },
+  {
+    hasSettingsForm: true,
+    icon: "GitPullRequest",
+    id: "github-pr-status",
+    label: "GitHub PR Status",
+  },
+  {
+    hasSettingsForm: true,
+    icon: "Cloud",
+    id: "environment-modal-sandbox",
+    label: "Modal Sandbox [Experimental]",
+  },
+  {
+    hasSettingsForm: true,
+    icon: "ArchiveRestore",
+    id: "storage-retention",
+    label: "Storage & retention [Experimental]",
+  },
+];
 
 export function SettingsStoryChrome({
   activeSection,
@@ -81,7 +113,7 @@ export function SettingsStoryChrome({
           navigation={{
             activePluginId: null,
             activeSection: resolvedActiveSection,
-            pluginEntries: [],
+            pluginEntries: STORY_PLUGIN_ENTRIES,
             sections: SETTINGS_NAV_SECTIONS,
           }}
           onResizeMouseDown={() => {}}
@@ -109,8 +141,14 @@ export function SettingsStoryChrome({
               children
             ) : (
               <PageShell contentClassName="pt-4 md:pt-5">
-                <div className="mx-auto w-full max-w-3xl space-y-10">
-                  {children}
+                <div className="mx-auto w-full max-w-3xl pb-10">
+                  {settingsPageOwnsHeader(resolvedActiveSection) ? (
+                    children
+                  ) : (
+                    <SettingsPage section={resolvedActiveSection}>
+                      {children}
+                    </SettingsPage>
+                  )}
                 </div>
               </PageShell>
             )}

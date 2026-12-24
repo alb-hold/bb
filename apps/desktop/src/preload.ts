@@ -1,10 +1,14 @@
 import {
-  bbDesktopServerChoicesSchema,
+  bbDesktopServerListSchema,
+  bbDesktopPairServerResultSchema,
   bbDesktopSignInWindowResultSchema,
   DROPPED_FILE_MAX_BYTES,
+  type BbDesktopPairServerRequest,
+  type BbDesktopPairServerResult,
   MACOS_TRAFFIC_LIGHT_INSET_PX,
   MACOS_TRAFFIC_LIGHT_TOP_INSET_PX,
   type BbDesktopServerChoice,
+  type BbDesktopServerList,
 } from "@bb/desktop-contract";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import { appCommandIdSchema, type AppCommandId } from "@bb/domain";
@@ -104,8 +108,11 @@ import {
   BB_DESKTOP_GET_SERVER_CHOICES_CHANNEL,
   BB_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
   BB_DESKTOP_SELECT_SERVER_CHANNEL,
+  BB_DESKTOP_ADD_SERVER_CHANNEL,
+  BB_DESKTOP_SIGN_IN_TO_CONNECT_CHANNEL,
   BB_DESKTOP_APP_COMMAND_CHANNEL,
   BB_DESKTOP_OPEN_WINDOW_FIND_CHANNEL,
+  BB_DESKTOP_PAIR_SERVER_CHANNEL,
   BB_DESKTOP_RELOAD_WINDOW_CHANNEL,
   BB_DESKTOP_SET_SPLIT_NAVIGATION_ENABLED_CHANNEL,
   BB_DESKTOP_CLOSE_WINDOW_REQUEST_CHANNEL,
@@ -145,9 +152,7 @@ function createInitialDesktopWindowState(): BbDesktopWindowState {
   };
 }
 
-const serverChoiceListeners = new Set<
-  (choices: BbDesktopServerChoice[]) => void
->();
+const serverListListeners = new Set<(list: BbDesktopServerList) => void>();
 const listeners = new Set<BbDesktopInfoChangeHandler>();
 const appCommandListeners = new Set<BbDesktopAppCommandHandler>();
 const windowStateListeners = new Set<BbDesktopWindowStateChangeHandler>();
@@ -270,10 +275,14 @@ function addListener<T>(listeners: Set<T>, listener: T): () => void {
   };
 }
 
-async function listServerChoices(): Promise<BbDesktopServerChoice[]> {
-  return bbDesktopServerChoicesSchema.parse(
+async function getServerList(): Promise<BbDesktopServerList> {
+  return bbDesktopServerListSchema.parse(
     await ipcRenderer.invoke(BB_DESKTOP_GET_SERVER_CHOICES_CHANNEL),
   );
+}
+
+async function listServerChoices(): Promise<BbDesktopServerChoice[]> {
+  return (await getServerList()).servers;
 }
 
 function forwardParsed<T>(
@@ -447,10 +456,22 @@ const bbDesktopApi: BbDesktopApi = {
   getServerChoices: listServerChoices,
   listServerChoices,
   onServerChoicesChange(listener) {
-    return addListener(serverChoiceListeners, listener);
+    return addListener(serverListListeners, (list: BbDesktopServerList) =>
+      listener(list.servers),
+    );
+  },
+  getServerList,
+  onServerListChange(listener) {
+    return addListener(serverListListeners, listener);
   },
   selectServer(id) {
     ipcRenderer.send(BB_DESKTOP_SELECT_SERVER_CHANNEL, id);
+  },
+  addServer() {
+    ipcRenderer.send(BB_DESKTOP_ADD_SERVER_CHANNEL);
+  },
+  signInToConnect() {
+    ipcRenderer.send(BB_DESKTOP_SIGN_IN_TO_CONNECT_CHANNEL);
   },
   get lastCheckedAt() {
     return currentInfo.lastCheckedAt;
@@ -542,6 +563,13 @@ const bbDesktopApi: BbDesktopApi = {
   async openServerDaemonLogs(): Promise<void> {
     await ipcRenderer.invoke(BB_DESKTOP_OPEN_SERVER_DAEMON_LOGS_CHANNEL);
   },
+  async pairServer(
+    request: BbDesktopPairServerRequest,
+  ): Promise<BbDesktopPairServerResult> {
+    return bbDesktopPairServerResultSchema.parse(
+      await ipcRenderer.invoke(BB_DESKTOP_PAIR_SERVER_CHANNEL, request),
+    );
+  },
   reloadWindow(): void {
     ipcRenderer.send(BB_DESKTOP_RELOAD_WINDOW_CHANNEL);
   },
@@ -581,8 +609,8 @@ const bbDesktopApi: BbDesktopApi = {
 
 forwardParsed(
   BB_DESKTOP_SERVER_CHOICES_CHANGED_CHANNEL,
-  bbDesktopServerChoicesSchema,
-  serverChoiceListeners,
+  bbDesktopServerListSchema,
+  serverListListeners,
 );
 
 ipcRenderer.on(BB_DESKTOP_INFO_CHANGED_CHANNEL, (_event, payload: unknown) => {

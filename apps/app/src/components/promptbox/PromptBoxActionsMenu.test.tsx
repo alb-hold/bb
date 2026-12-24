@@ -11,10 +11,10 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { render } from "@/test/render-with-query-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectPluginAppRegistrations,
@@ -121,11 +121,22 @@ describe("PromptBoxActionsMenu", () => {
     expect(onAttach).toHaveBeenCalledOnce();
   });
 
-  it.each<PluginComposerScope>([
+  it.each([
     { kind: "new-thread", projectId: null },
-    { kind: "thread", threadId: "thread-1" },
-    { kind: "queued-message", threadId: "thread-1", queuedMessageId: "q-1" },
-  ])(
+    {
+      kind: "thread",
+      threadId: "thread-1",
+      projectId: "proj-1",
+      environmentId: null,
+    },
+    {
+      kind: "queued-message",
+      threadId: "thread-1",
+      queuedMessageId: "q-1",
+      projectId: "proj-1",
+      environmentId: null,
+    },
+  ] satisfies readonly PluginComposerScope[])(
     "lists provider actions before the Automation and Plugin rows in a $kind composer",
     async (scope) => {
       registerComposerMenuPlugins();

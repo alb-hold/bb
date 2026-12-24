@@ -4,6 +4,7 @@ import {
   experimental_joinHostPath as joinPath,
   experimental_getHostPathDirname as getHostPathDirname,
   experimental_getRelativeHostPath as getRelativeHostPath,
+  experimental_sliceUtf16Head as sliceUtf16Head,
 } from "@get-bb/plugin-sdk";
 import { proposalSchema, type Proposal } from "./proposals.js";
 import os from "node:os";
@@ -16,7 +17,6 @@ import {
   defineCli,
   type BbPluginApi,
   type PluginCliContext,
-  type PluginCliResult,
   type PluginRpcHandlers,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -65,7 +65,7 @@ class CliUsageError extends PluginCliError {
 
 const DOCS_DESCRIPTION = [
   "Vaults hold the documents; every path is relative to its vault.",
-  "Pull a scope into a workspace directory, edit the files with normal tools, then run status and push.",
+  "Pull a scope into a local directory, edit the files with normal tools, then run status and push.",
 ].join("\n");
 
 const DOCS_STATUS_DESCRIPTION = [
@@ -97,7 +97,7 @@ const WORKSPACE_HOST_OPTION = {
   placeholder: "id",
   aliases: ["host", "host-id"],
   description:
-    "Host holding the workspace directory; defaults to the thread environment's host",
+    "Host holding the local directory; required for file operations from a thread without an environment",
 } as const;
 
 const JSON_OPTION = {
@@ -277,11 +277,12 @@ function summarizeMarkdown(
     : documentHeadingIndex >= 0
       ? documentHeadingIndex
       : firstContentIndex;
-  const title = (
+  const title = sliceUtf16Head(
     document.title ??
-    (titleLineIndex >= 0 ? cleanedLines[titleLineIndex] : null) ??
-    fallback
-  ).slice(0, 120);
+      (titleLineIndex >= 0 ? cleanedLines[titleLineIndex] : null) ??
+      fallback,
+    120,
+  );
   const firstHeadingIndex = lines.findIndex(
     (line) => markdownHeadingLevel(line) !== null,
   );
@@ -291,16 +292,18 @@ function summarizeMarkdown(
       : firstHeadingIndex >= 0 && cleanedLines[firstHeadingIndex] === title
         ? firstHeadingIndex
         : -1;
-  const preview = cleanedLines
-    .filter(
-      (line, index) =>
-        index !== previewHeadingIndex &&
-        line &&
-        line !== title &&
-        !line.startsWith("::html{"),
-    )
-    .join(" ")
-    .slice(0, PREVIEW_LENGTH);
+  const preview = sliceUtf16Head(
+    cleanedLines
+      .filter(
+        (line, index) =>
+          index !== previewHeadingIndex &&
+          line &&
+          line !== title &&
+          !line.startsWith("::html{"),
+      )
+      .join(" "),
+    PREVIEW_LENGTH,
+  );
   return { title, preview };
 }
 
@@ -318,12 +321,14 @@ function kebabCase(text: string): string {
 }
 
 function sanitizeName(raw: string): string {
-  return raw
-    .replace(/\.(md|html?)$/i, "")
-    .replace(/[/\\:*?"<>|]/g, "-")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 80);
+  return sliceUtf16Head(
+    raw
+      .replace(/\.(md|html?)$/i, "")
+      .replace(/[/\\:*?"<>|]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim(),
+    80,
+  );
 }
 
 function parseVaultRow(value: unknown): Vault {
@@ -805,7 +810,7 @@ export default async function plugin(
         environmentId: source.environmentId,
       });
       if (!environment.path) {
-        throw new Error("This environment has no workspace path");
+        throw new Error("This environment has no folder path");
       }
       return {
         path: localFilePath(environment.path, filePath),
@@ -830,16 +835,16 @@ export default async function plugin(
       if (!projectSource) {
         throw new Error(
           source.experimental_hostId
-            ? "This project has no workspace on the selected host"
-            : "This project has no workspace on the server machine",
+            ? "This project has no folder on the selected host"
+            : "This project has no folder on the server machine",
         );
       }
       if (matchingSources.length > 1) {
-        throw new Error("This project has multiple workspaces on that host");
+        throw new Error("This project has multiple folders on that host");
       }
       const rootPath = normalizeHostRoot(projectSource.path);
       if (!isAbsoluteHostPath(rootPath)) {
-        throw new Error("This project has no absolute workspace path");
+        throw new Error("This project has no absolute folder path");
       }
       return {
         path: localFilePath(rootPath, filePath),
@@ -866,7 +871,7 @@ export default async function plugin(
       };
     }
     throw new Error(
-      "Docs can open workspace, host, and thread-storage files only",
+      "Docs can open folder, host, and thread-storage files only",
     );
   }
 
@@ -1865,7 +1870,10 @@ export default async function plugin(
     if (args.workspaceHostId) return args.workspaceHostId;
     if (!context.threadId) return undefined;
     const thread = await bb.sdk.threads.get({ threadId: context.threadId });
-    if (!thread.environmentId) return undefined;
+    if (!thread.environmentId)
+      throw new CliUsageError(
+        "This thread has no environment for local files; pass --host <machine>.",
+      );
     const environment = await bb.sdk.environments.get({
       environmentId: thread.environmentId,
     });
@@ -1906,13 +1914,13 @@ export default async function plugin(
       parsed = JSON.parse(file.content);
     } catch {
       throw new Error(
-        `${SYNC_STATE_FILE} is malformed; move this workspace aside and pull into a clean directory`,
+        `${SYNC_STATE_FILE} is malformed; move this directory aside and pull into a clean directory`,
       );
     }
     const result = syncStateSchema.safeParse(parsed);
     if (!result.success) {
       throw new Error(
-        `${SYNC_STATE_FILE} is invalid: ${z.prettifyError(result.error)}. Move this workspace aside and pull into a clean directory`,
+        `${SYNC_STATE_FILE} is invalid: ${z.prettifyError(result.error)}. Move this directory aside and pull into a clean directory`,
       );
     }
     const remotePaths = result.data.entries.map((entry) => entry.remotePath);
@@ -1956,7 +1964,7 @@ export default async function plugin(
     });
     if (result.outcome === "conflict") {
       throw new Error(
-        `${SYNC_STATE_FILE} changed concurrently; remote changes were left intact and the workspace can be recovered by rerunning pull`,
+        `${SYNC_STATE_FILE} changed concurrently; remote changes were left intact and the directory can be recovered by rerunning pull`,
       );
     }
   }
@@ -2241,7 +2249,7 @@ export default async function plugin(
       args.positionals[0] ?? args.into ?? `docs-${defaultVault.id}`,
     );
     if (args.positionals.length > 1) {
-      throw new Error("push/status accepts only one workspace directory");
+      throw new Error("push/status accepts only one directory");
     }
     const hostId = await resolveWorkspaceHostId(args, context);
     const existing = await readSyncState(rootPath, hostId);
@@ -2252,7 +2260,7 @@ export default async function plugin(
     }
     if (args.vaultId && args.vaultId !== existing.state.vault.id) {
       throw new Error(
-        `Workspace belongs to vault ${existing.state.vault.id}, not ${args.vaultId}`,
+        `Directory belongs to vault ${existing.state.vault.id}, not ${args.vaultId}`,
       );
     }
     const snapshot = await syncSnapshot(
@@ -2269,7 +2277,7 @@ export default async function plugin(
     });
     if (listing.truncated) {
       throw new Error(
-        `Local workspace exceeds ${MAX_TREE_ENTRIES} entries; narrow the pull scope`,
+        `Local directory exceeds ${MAX_TREE_ENTRIES} entries; narrow the pull scope`,
       );
     }
     const localPaths = listing.paths
@@ -2559,7 +2567,7 @@ export default async function plugin(
       const warnings = Array.isArray(result.warnings) ? result.warnings : [];
       const conflicts = Array.isArray(result.conflicts) ? result.conflicts : [];
       const lines = [
-        `Docs workspace: ${String(result.rootPath)}`,
+        `Docs directory: ${String(result.rootPath)}`,
         `Vault: ${String(result.vaultId)}`,
         `Changes: ${writes.length} write(s), ${deletes.length} file deletion(s), ${directories.length} directory creation(s), ${deleteDirectories.length} directory deletion(s), ${warnings.length} warning(s), ${conflicts.length} conflict(s)`,
       ];
@@ -2603,19 +2611,6 @@ export default async function plugin(
     handlers.syncSnapshot,
   );
   routeRpc("/sync/apply", docsRpcContract.syncApply.input, handlers.syncApply);
-
-  async function attemptCli(
-    work: () => Promise<PluginCliResult>,
-  ): Promise<PluginCliResult> {
-    try {
-      return await work();
-    } catch (error) {
-      if (error instanceof PluginCliError) throw error;
-      throw new PluginCliError(errorMessage(error), {
-        code: "operation_failed",
-      });
-    }
-  }
 
   function renderCliResult(
     command: string,
@@ -2700,21 +2695,18 @@ export default async function plugin(
           version: proposalVersionOption,
           json: JSON_OPTION,
         },
-        run: (input) =>
-          attemptCli(async () => {
-            const expectedVersion = parseProposalVersion(input.options.version);
-            if (expectedVersion === null)
-              throw new CliUsageError(
-                "This action requires a proposal version.",
-              );
-            const result = await handlers.resolveProposal({
-              vaultId: input.options.vault,
-              path: requireVaultPath(input.positionals.path),
-              action,
-              expectedVersion,
-            });
-            return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
-          }),
+        run: async (input) => {
+          const expectedVersion = parseProposalVersion(input.options.version);
+          if (expectedVersion === null)
+            throw new CliUsageError("This action requires a proposal version.");
+          const result = await handlers.resolveProposal({
+            vaultId: input.options.vault,
+            path: requireVaultPath(input.positionals.path),
+            action,
+            expectedVersion,
+          });
+          return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
+        },
       }),
     ]),
   );
@@ -2731,18 +2723,17 @@ export default async function plugin(
           summary: "Read the current proposal and its version",
           positionals: proposalPositionals,
           options: { vault: VAULT_OPTION, json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: JSON.stringify(
-                await handlers.readProposal({
-                  vaultId: input.options.vault,
-                  path: requireVaultPath(input.positionals.path),
-                }),
-                null,
-                2,
-              ),
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: JSON.stringify(
+              await handlers.readProposal({
+                vaultId: input.options.vault,
+                path: requireVaultPath(input.positionals.path),
+              }),
+              null,
+              2,
+            ),
+          }),
         }),
         propose: cliCommand({
           summary: "Propose a Markdown revision without changing the document",
@@ -2760,45 +2751,42 @@ export default async function plugin(
               type: "string",
               required: true,
               description:
-                "Workspace UTF-8 file containing the complete proposed Markdown",
+                "Local UTF-8 file containing the complete proposed Markdown",
             },
             "workspace-host": WORKSPACE_HOST_OPTION,
           },
-          run: (input, context) =>
-            attemptCli(async () => {
-              const candidatePath = resolveHostPath(
-                context.cwd ?? process.cwd(),
-                input.options.file,
-              );
-              const hostId = await resolveWorkspaceHostId(
-                workspaceArgs({
-                  positionals: [],
-                  vaultId: input.options.vault,
-                  into: undefined,
-                  workspaceHostId: input.options["workspace-host"],
-                }),
-                context,
-              );
-              const file = await bb.sdk.files.read({
-                ...hostIdArgs(hostId),
-                path: candidatePath,
-                rootPath: hostPathDirname(candidatePath),
-              });
-              if (file.contentEncoding !== "utf8")
-                throw new CliUsageError(
-                  "Proposal file must be UTF-8 Markdown.",
-                );
-              const result = await handlers.proposeNote({
+          run: async (input, context) => {
+            const candidatePath = resolveHostPath(
+              context.cwd ?? process.cwd(),
+              input.options.file,
+            );
+            const hostId = await resolveWorkspaceHostId(
+              workspaceArgs({
+                positionals: [],
                 vaultId: input.options.vault,
-                path: requireVaultPath(input.positionals.path, {
-                  extension: ".md",
-                }),
-                content: file.content,
-                expectedSha256: input.options["expected-sha256"],
-                expectedVersion: parseProposalVersion(input.options.version),
-              });
-              return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
-            }),
+                into: undefined,
+                workspaceHostId: input.options["workspace-host"],
+              }),
+              context,
+            );
+            const file = await bb.sdk.files.read({
+              ...hostIdArgs(hostId),
+              path: candidatePath,
+              rootPath: hostPathDirname(candidatePath),
+            });
+            if (file.contentEncoding !== "utf8")
+              throw new CliUsageError("Proposal file must be UTF-8 Markdown.");
+            const result = await handlers.proposeNote({
+              vaultId: input.options.vault,
+              path: requireVaultPath(input.positionals.path, {
+                extension: ".md",
+              }),
+              content: file.content,
+              expectedSha256: input.options["expected-sha256"],
+              expectedVersion: parseProposalVersion(input.options.version),
+            });
+            return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
+          },
         }),
         "proposal-update": cliCommand({
           summary: "Edit a pending candidate using its version",
@@ -2813,37 +2801,29 @@ export default async function plugin(
               description: "Complete candidate Markdown",
             },
           },
-          run: (input) =>
-            attemptCli(async () => {
-              const expectedVersion = parseProposalVersion(
-                input.options.version,
+          run: async (input) => {
+            const expectedVersion = parseProposalVersion(input.options.version);
+            if (expectedVersion === null)
+              throw new CliUsageError(
+                "This action requires a proposal version.",
               );
-              if (expectedVersion === null)
-                throw new CliUsageError(
-                  "This action requires a proposal version.",
-                );
-              const result = await handlers.updateProposal({
-                vaultId: input.options.vault,
-                path: requireVaultPath(input.positionals.path),
-                content: input.options.content,
-                expectedVersion,
-              });
-              return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
-            }),
+            const result = await handlers.updateProposal({
+              vaultId: input.options.vault,
+              path: requireVaultPath(input.positionals.path),
+              content: input.options.content,
+              expectedVersion,
+            });
+            return { exitCode: 0, stdout: JSON.stringify(result, null, 2) };
+          },
         }),
         vaults: cliCommand({
           summary: "List configured vaults",
           suggestFor: ["vault"],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "vaults",
-                listVaults(),
-                input.options.json,
-              ),
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult("vaults", listVaults(), input.options.json),
+          }),
         }),
         "vault-add": cliCommand({
           summary: "Add a vault",
@@ -2867,19 +2847,18 @@ export default async function plugin(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "vault-add",
-                await handlers.createVault({
-                  name: input.positionals.name,
-                  rootPath: input.positionals["absolute-root"],
-                  hostId: input.positionals["host-id"],
-                }),
-                input.options.json,
-              ),
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "vault-add",
+              await handlers.createVault({
+                name: input.positionals.name,
+                rootPath: input.positionals["absolute-root"],
+                hostId: input.positionals["host-id"],
+              }),
+              input.options.json,
+            ),
+          }),
         }),
         "vault-remove": cliCommand({
           summary: "Remove a vault configuration",
@@ -2892,29 +2871,27 @@ export default async function plugin(
             },
           ],
           options: { json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "vault-remove",
-                await handlers.removeVault({ vaultId: input.positionals.id }),
-                input.options.json,
-              ),
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "vault-remove",
+              await handlers.removeVault({ vaultId: input.positionals.id }),
+              input.options.json,
+            ),
+          }),
         }),
         list: cliCommand({
           summary: "List notes and folders",
           aliases: ["ls"],
           options: { vault: VAULT_OPTION, json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "list",
-                await notebookData(input.options.vault),
-                input.options.json,
-              ),
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "list",
+              await notebookData(input.options.vault),
+              input.options.json,
+            ),
+          }),
         }),
         read: cliCommand({
           summary: "Read a file",
@@ -2927,27 +2904,26 @@ export default async function plugin(
             },
           ],
           options: { vault: VAULT_OPTION, json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => {
-              const result = await readFile(
-                input.options.vault,
-                input.positionals.path,
-              );
-              return {
-                exitCode: 0,
-                stdout:
-                  !input.options.json &&
-                  isRecord(result) &&
-                  typeof result.content === "string"
-                    ? result.content
-                    : renderCliResult("read", result, input.options.json),
-              };
-            }),
+          run: async (input) => {
+            const result = await readFile(
+              input.options.vault,
+              input.positionals.path,
+            );
+            return {
+              exitCode: 0,
+              stdout:
+                !input.options.json &&
+                isRecord(result) &&
+                typeof result.content === "string"
+                  ? result.content
+                  : renderCliResult("read", result, input.options.json),
+            };
+          },
         }),
         pull: cliCommand({
           summary: "Pull one file, a folder subtree, or a whole vault",
           description:
-            "Writes the scope into a workspace directory with a .bb-docs-state.json manifest. Edit the files with ordinary tools, then run bb docs status and bb docs push.",
+            "Writes the scope into a local directory with a .bb-docs-state.json manifest. Edit the files with ordinary tools, then run bb docs status and bb docs push.",
           suggestFor: ["fetch", "clone", "checkout"],
           positionals: [
             {
@@ -2963,7 +2939,7 @@ export default async function plugin(
               placeholder: "dir",
               aliases: ["dir", "target"],
               description:
-                "Workspace directory to pull into; defaults to docs-<vault-id> under the working directory",
+                "Local directory to pull into; defaults to docs-<vault-id> under the working directory",
             },
             "workspace-host": WORKSPACE_HOST_OPTION,
             all: {
@@ -2978,40 +2954,39 @@ export default async function plugin(
             json: JSON_OPTION,
           },
           constraints: [{ kind: "at-most-one", options: ["all", "folder"] }],
-          run: (input, context) =>
-            attemptCli(async () => {
-              const path = input.positionals.path;
-              const result = await runPull(
-                workspaceArgs({
-                  positionals: path === undefined ? [] : [path],
-                  vaultId: input.options.vault,
-                  into: input.options.into,
-                  workspaceHostId: input.options["workspace-host"],
-                  all: input.options.all,
-                  folder: input.options.folder,
-                }),
-                context,
-              );
-              return {
-                exitCode: !isRecord(result)
-                  ? 0
-                  : result.outcome === "conflict"
-                    ? 3
-                    : result.outcome === "partial"
-                      ? 1
-                      : 0,
-                stdout: renderCliResult("pull", result, input.options.json),
-              };
-            }),
+          run: async (input, context) => {
+            const path = input.positionals.path;
+            const result = await runPull(
+              workspaceArgs({
+                positionals: path === undefined ? [] : [path],
+                vaultId: input.options.vault,
+                into: input.options.into,
+                workspaceHostId: input.options["workspace-host"],
+                all: input.options.all,
+                folder: input.options.folder,
+              }),
+              context,
+            );
+            return {
+              exitCode: !isRecord(result)
+                ? 0
+                : result.outcome === "conflict"
+                  ? 3
+                  : result.outcome === "partial"
+                    ? 1
+                    : 0,
+              stdout: renderCliResult("pull", result, input.options.json),
+            };
+          },
         }),
         status: cliCommand({
           summary: "Show local edits, conflicts, and ignored deletions",
           description: DOCS_STATUS_DESCRIPTION,
           positionals: [
             {
-              name: "workspace-dir",
+              name: "directory",
               description:
-                "Pulled workspace directory; defaults to --into or docs-<vault-id>",
+                "Pulled local directory; defaults to --into or docs-<vault-id>",
             },
           ],
           options: {
@@ -3021,26 +2996,25 @@ export default async function plugin(
             diff: DIFF_OPTION,
             json: JSON_OPTION,
           },
-          run: (input, context) =>
-            attemptCli(async () => {
-              const directory = input.positionals["workspace-dir"];
-              const result = await runPushPlan(
-                workspaceArgs({
-                  positionals: directory === undefined ? [] : [directory],
-                  vaultId: input.options.vault,
-                  into: undefined,
-                  workspaceHostId: input.options["workspace-host"],
-                  delete: input.options.delete,
-                  diff: input.options.diff,
-                }),
-                context,
-                false,
-              );
-              return {
-                exitCode: statusExitCode(result),
-                stdout: renderCliResult("status", result, input.options.json),
-              };
-            }),
+          run: async (input, context) => {
+            const directory = input.positionals["directory"];
+            const result = await runPushPlan(
+              workspaceArgs({
+                positionals: directory === undefined ? [] : [directory],
+                vaultId: input.options.vault,
+                into: undefined,
+                workspaceHostId: input.options["workspace-host"],
+                delete: input.options.delete,
+                diff: input.options.diff,
+              }),
+              context,
+              false,
+            );
+            return {
+              exitCode: statusExitCode(result),
+              stdout: renderCliResult("status", result, input.options.json),
+            };
+          },
         }),
         push: cliCommand({
           summary: "Safely push local edits using optimistic concurrency",
@@ -3048,9 +3022,9 @@ export default async function plugin(
             "Refuses to write when a vault file changed since the pull; resolve the conflict, then pull or push again.",
           positionals: [
             {
-              name: "workspace-dir",
+              name: "directory",
               description:
-                "Pulled workspace directory; defaults to --into or docs-<vault-id>",
+                "Pulled local directory; defaults to --into or docs-<vault-id>",
             },
           ],
           options: {
@@ -3065,33 +3039,32 @@ export default async function plugin(
             diff: DIFF_OPTION,
             json: JSON_OPTION,
           },
-          run: (input, context) =>
-            attemptCli(async () => {
-              const directory = input.positionals["workspace-dir"];
-              const result = await runPushPlan(
-                workspaceArgs({
-                  positionals: directory === undefined ? [] : [directory],
-                  vaultId: input.options.vault,
-                  into: undefined,
-                  workspaceHostId: input.options["workspace-host"],
-                  delete: input.options.delete,
-                  dryRun: input.options["dry-run"],
-                  diff: input.options.diff,
-                }),
-                context,
-                true,
-              );
-              return {
-                exitCode: !isRecord(result)
-                  ? 0
-                  : result.outcome === "conflict"
-                    ? 3
-                    : result.outcome === "partial"
-                      ? 1
-                      : 0,
-                stdout: renderCliResult("push", result, input.options.json),
-              };
-            }),
+          run: async (input, context) => {
+            const directory = input.positionals["directory"];
+            const result = await runPushPlan(
+              workspaceArgs({
+                positionals: directory === undefined ? [] : [directory],
+                vaultId: input.options.vault,
+                into: undefined,
+                workspaceHostId: input.options["workspace-host"],
+                delete: input.options.delete,
+                dryRun: input.options["dry-run"],
+                diff: input.options.diff,
+              }),
+              context,
+              true,
+            );
+            return {
+              exitCode: !isRecord(result)
+                ? 0
+                : result.outcome === "conflict"
+                  ? 3
+                  : result.outcome === "partial"
+                    ? 1
+                    : 0,
+              stdout: renderCliResult("push", result, input.options.json),
+            };
+          },
         }),
         write: cliCommand({
           summary: "Deprecated: write a UTF-8 file directly",
@@ -3115,20 +3088,19 @@ export default async function plugin(
             },
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "write",
-                await writeFile({
-                  vaultId: input.options.vault,
-                  rawPath: input.positionals.path,
-                  content: input.options.content,
-                }),
-                input.options.json,
-              ),
-              stderr: DEPRECATED_MUTATION_WARNING,
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "write",
+              await writeFile({
+                vaultId: input.options.vault,
+                rawPath: input.positionals.path,
+                content: input.options.content,
+              }),
+              input.options.json,
+            ),
+            stderr: DEPRECATED_MUTATION_WARNING,
+          }),
         }),
         mkdir: cliCommand({
           summary: "Deprecated: create a folder directly",
@@ -3142,19 +3114,18 @@ export default async function plugin(
             },
           ],
           options: { vault: VAULT_OPTION, json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "mkdir",
-                await handlers.createFolder({
-                  vaultId: input.options.vault,
-                  path: input.positionals.path,
-                }),
-                input.options.json,
-              ),
-              stderr: DEPRECATED_MUTATION_WARNING,
-            })),
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "mkdir",
+              await handlers.createFolder({
+                vaultId: input.options.vault,
+                path: input.positionals.path,
+              }),
+              input.options.json,
+            ),
+            stderr: DEPRECATED_MUTATION_WARNING,
+          }),
         }),
         move: cliCommand({
           summary: "Deprecated: move a path directly",
@@ -3173,20 +3144,19 @@ export default async function plugin(
             },
           ],
           options: { vault: VAULT_OPTION, json: JSON_OPTION },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "move",
-                await movePath(
-                  input.options.vault,
-                  input.positionals.from,
-                  input.positionals.to,
-                ),
-                input.options.json,
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "move",
+              await movePath(
+                input.options.vault,
+                input.positionals.from,
+                input.positionals.to,
               ),
-              stderr: DEPRECATED_MUTATION_WARNING,
-            })),
+              input.options.json,
+            ),
+            stderr: DEPRECATED_MUTATION_WARNING,
+          }),
         }),
         remove: cliCommand({
           summary: "Deprecated: remove a file or directory directly",
@@ -3208,20 +3178,19 @@ export default async function plugin(
             },
             json: JSON_OPTION,
           },
-          run: (input) =>
-            attemptCli(async () => ({
-              exitCode: 0,
-              stdout: renderCliResult(
-                "remove",
-                await removePath(
-                  input.options.vault,
-                  input.positionals.path,
-                  input.options.recursive,
-                ),
-                input.options.json,
+          run: async (input) => ({
+            exitCode: 0,
+            stdout: renderCliResult(
+              "remove",
+              await removePath(
+                input.options.vault,
+                input.positionals.path,
+                input.options.recursive,
               ),
-              stderr: DEPRECATED_DELETION_WARNING,
-            })),
+              input.options.json,
+            ),
+            stderr: DEPRECATED_DELETION_WARNING,
+          }),
         }),
       },
     }),
@@ -3230,11 +3199,13 @@ export default async function plugin(
   bb.ui.registerMentionProvider({
     id: "note",
     label: "Docs",
-    async search({ query }) {
+    async search({ query, experimental_signal }) {
       const needle = query.trim().toLowerCase();
       const matches = [];
       for (const vault of listVaults()) {
-        for (const note of await mentionNoteSummaries(vault)) {
+        const notes = await mentionNoteSummaries(vault);
+        experimental_signal.throwIfAborted();
+        for (const note of notes) {
           if (
             needle &&
             !`${vault.name} ${note.title} ${note.preview} ${note.path}`

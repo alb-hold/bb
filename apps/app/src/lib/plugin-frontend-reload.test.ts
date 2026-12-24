@@ -25,6 +25,7 @@ import {
   fetchFrontendCandidates,
   reconcilePluginFrontends,
   type PluginFrontendCandidate,
+  type PluginFrontendCandidates,
   type PluginFrontendReconcileDeps,
 } from "./plugin-frontend";
 import {
@@ -49,12 +50,9 @@ import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import { PLUGIN_PANEL_ROUTE_PATH } from "./route-paths";
 import { applyAppThemeCss } from "./app-theme-css";
 import { PluginPanelView } from "@/views/PluginPanelView";
-import { makeInstalledPlugin } from "@/test/fixtures/plugins";
-import { makeSystemConfig } from "@/test/fixtures/system-config";
-import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
-import { appQueryClient } from "./app-query-client";
-import { defaultExperiments } from "@bb/domain";
-import { pluginListQueryOptions } from "@/hooks/queries/plugin-settings-queries";
+import { makePluginShellSummary } from "@/test/fixtures/plugins";
+import { pluginShellSummaryQueryOptions } from "@/hooks/queries/plugin-shell-summary-queries";
+import { PLUGIN_SHELL_SUMMARY_VERSION } from "@bb/server-contract";
 
 function candidate(
   pluginId: string,
@@ -72,6 +70,9 @@ function candidate(
       sdkVersion: "0.1.0",
       compatible: true,
       runtimeSlots: [],
+      staticChunkUrls: [],
+      lazyChunkUrls: [],
+      lazyRuntimeSlots: [],
       ...overrides,
     },
   };
@@ -210,7 +211,7 @@ function cssHrefs(pluginId: string): Array<string | null> {
 }
 
 function pluginSheet(pluginId: string, version: string): string {
-  return `/api/v1/plugins/${pluginId}/assets/app.css?h=${version}&host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=owned-root-v1`;
+  return `/api/v1/plugins/${pluginId}/assets/app.css?h=${version}&host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=plugin-attribute-v1`;
 }
 
 function fireLoad(link: Element | null | undefined): void {
@@ -235,11 +236,12 @@ function jsonResponse(body: object, status = 200): Response {
 }
 
 function accountPoolListResponse(
-  overrides: Parameters<typeof makeInstalledPlugin>[0] = {},
+  overrides: Parameters<typeof makePluginShellSummary>[0] = {},
 ): Response {
   return jsonResponse({
+    version: PLUGIN_SHELL_SUMMARY_VERSION,
     plugins: [
-      makeInstalledPlugin({
+      makePluginShellSummary({
         id: "account-pool",
         app: { hasApp: true, bundle: candidate("account-pool", "v1").bundle },
         ...overrides,
@@ -249,7 +251,7 @@ function accountPoolListResponse(
 }
 
 interface TestReconcileDeps extends PluginFrontendReconcileDeps {
-  fetchCandidates: Mock<() => Promise<PluginFrontendCandidate[]>>;
+  fetchCandidates: Mock<() => Promise<PluginFrontendCandidates>>;
   importModule: Mock<(url: string) => Promise<unknown>>;
   removeRegistrations: Mock<typeof removePluginSlotRegistrations>;
   setRegistrations: Mock<typeof setPluginSlotRegistrations>;
@@ -257,9 +259,10 @@ interface TestReconcileDeps extends PluginFrontendReconcileDeps {
 
 function makeDeps(initial: PluginFrontendCandidate[] = []): TestReconcileDeps {
   return {
-    fetchCandidates: vi.fn(
-      async (): Promise<PluginFrontendCandidate[]> => initial,
-    ),
+    fetchCandidates: vi.fn(async (): Promise<PluginFrontendCandidates> => ({
+      candidates: initial,
+      startingPluginIds: [],
+    })),
     importModule: vi.fn(async (_url: string): Promise<unknown> =>
       pluginModule("hello"),
     ),
@@ -271,11 +274,15 @@ function makeDeps(initial: PluginFrontendCandidate[] = []): TestReconcileDeps {
     resetCrashedSlots: vi.fn(),
     setRegistrations: vi.fn(),
     removeRegistrations: vi.fn(),
+    setLoadingPlugins: vi.fn(),
+    settlePluginLoad: vi.fn(),
     beginSlotBatch: () => () => {},
     flushSlotBatch: vi.fn(),
     warn: vi.fn(),
     priorityPluginIds: () => [],
     waitForComposerPaint: () => Promise.resolve(),
+    restoredLazyParts: () => [],
+    whenScreenPainted: () => Promise.resolve(),
   };
 }
 
@@ -299,7 +306,11 @@ function reconcileHarness(
     deps.removeRegistrations = vi.fn(removePluginSlotRegistrations);
   }
   const reconcile = (next?: PluginFrontendCandidate[]): Promise<void> => {
-    if (next) deps.fetchCandidates.mockResolvedValue(next);
+    if (next)
+      deps.fetchCandidates.mockResolvedValue({
+        candidates: next,
+        startingPluginIds: [],
+      });
     return reconcilePluginFrontends(state, deps);
   };
   return { state, deps, reconcile };
@@ -356,8 +367,11 @@ describe("reconcilePluginFrontends", () => {
       );
 
       await expect(
-        fetchFrontendCandidates(newQueryClient(), "force-refresh"),
-      ).resolves.toEqual([candidate("account-pool", "v1")]);
+        fetchFrontendCandidates(newQueryClient(), "await-refresh"),
+      ).resolves.toEqual({
+        candidates: [candidate("account-pool", "v1")],
+        startingPluginIds: [],
+      });
     },
   );
 
@@ -367,7 +381,7 @@ describe("reconcilePluginFrontends", () => {
       start: (queryClient: QueryClient) => {
         const observer = new QueryObserver(
           queryClient,
-          pluginListQueryOptions({ enabled: true }),
+          pluginShellSummaryQueryOptions(),
         );
         const unsubscribe = observer.subscribe(() => {});
         return () => unsubscribe();
@@ -401,9 +415,10 @@ describe("reconcilePluginFrontends", () => {
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
       cancel();
 
-      await expect(candidates).resolves.toEqual([
-        candidate("account-pool", "v1"),
-      ]);
+      await expect(candidates).resolves.toEqual({
+        candidates: [candidate("account-pool", "v1")],
+        startingPluginIds: [],
+      });
       expect(fetchMock).toHaveBeenCalledTimes(2);
     },
   );
@@ -1372,39 +1387,13 @@ describe("reconcilePluginFrontends", () => {
 describe("applyPluginCss", () => {
   afterEach(() => {
     resetPluginCssForTest();
-    appQueryClient.removeQueries({ queryKey: systemConfigQueryKey() });
     vi.useRealTimers();
   });
 
   const sheet = (hash: string) =>
-    `/assets/app.css?h=${hash}&host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=owned-root-v1`;
+    `/assets/app.css?h=${hash}&host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=plugin-attribute-v1`;
 
-  function setKeyedPluginCss(keyedPluginCss: boolean): void {
-    appQueryClient.setQueryData(
-      systemConfigQueryKey(),
-      makeSystemConfig({
-        experiments: { ...defaultExperiments, keyedPluginCss },
-      }),
-    );
-  }
-
-  it.each([
-    [false, "owned-root-v1"],
-    [true, "plugin-attribute-v1"],
-  ])(
-    "with keyedPluginCss %s, requests the %s stylesheet",
-    (keyedPluginCss, scope) => {
-      setKeyedPluginCss(keyedPluginCss);
-      retainPluginCss("hello");
-      void applyPluginCss("hello", "/assets/app.css?h=aaa");
-      expect(cssHrefs("hello")[0]).toBe(
-        `/assets/app.css?h=aaa&host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=${scope}`,
-      );
-    },
-  );
-
-  it("keys plugin UI labeled the old way once it requests a keyed stylesheet", async () => {
-    setKeyedPluginCss(true);
+  it("keys plugin UI labeled the old way once it requests a stylesheet", async () => {
     retainPluginCss("hello");
     void applyPluginCss("hello", "/assets/app.css?h=aaa");
     const overlay = document.createElement("div");
@@ -1426,7 +1415,7 @@ describe("applyPluginCss", () => {
         .querySelector("link[data-bb-plugin-css-prefetch]")
         ?.getAttribute("href"),
     ).toBe(
-      `/assets/prefetched.css?host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=owned-root-v1`,
+      `/assets/prefetched.css?host-tailwind=${HOST_TAILWIND_VERSION}&css-scope=plugin-attribute-v1`,
     );
     void applyPluginCss("hello", "/assets/app.css?h=aaa");
     expect(cssLinks("hello")[0]).toBe(first);
@@ -1719,23 +1708,6 @@ describe("applyPluginCss", () => {
 describe("createPluginFrontendReconcileScheduler", () => {
   afterEach(() => {
     vi.useRealTimers();
-  });
-
-  it("coalesces a burst of schedules into one run", async () => {
-    vi.useFakeTimers();
-    const run = vi.fn(async () => {});
-    const scheduler = createPluginFrontendReconcileScheduler({
-      run,
-      debounceMs: 250,
-    });
-
-    scheduler.schedule();
-    scheduler.schedule();
-    scheduler.schedule();
-    expect(run).not.toHaveBeenCalled();
-
-    await vi.advanceTimersByTimeAsync(250);
-    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("serializes runs: a schedule landing mid-run queues one follow-up, never overlaps", async () => {

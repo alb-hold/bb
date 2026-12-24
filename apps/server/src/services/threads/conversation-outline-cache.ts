@@ -302,7 +302,6 @@ export function projectConversationOutlineIncrementally(args: {
   maxSeq: number;
   contextBoundarySeq: number;
   historySequenceStart: number;
-  orderingBoundarySequence: number | null;
   resolveProjectionState: (
     sequenceStart: number,
     previous: ConversationOutlineProjectionState | null,

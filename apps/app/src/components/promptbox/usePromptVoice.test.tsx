@@ -22,6 +22,7 @@ const voiceInput = {
   microphoneWarning: null,
   isSupported: true,
   unsupportedReason: null,
+  levels: null,
   stream: null,
   start: vi.fn(),
   stop: vi.fn(),

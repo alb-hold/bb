@@ -20,6 +20,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "./button";
+import { ActivityMotion } from "./activity-motion";
 import { Icon } from "./icon";
 import { OverflowFade } from "./overflow-fade";
 import { VoiceInputTextarea } from "./voice-input-textarea";
@@ -36,6 +37,8 @@ import {
   type QuestionFormState,
 } from "./question-form-state";
 import { useQuestionFormDraft } from "./question-form-draft";
+import { isNonImeKey } from "../../lib/ime-keyboard";
+import { Markdown } from "@get-bb/plugin-sdk/app";
 
 const OTHER_OPTION_LABEL = "Other…";
 const FREE_TEXT_MIN_HEIGHT = 84;
@@ -345,8 +348,7 @@ function QuestionInputBlock({
   ): void => {
     if (
       isPointerCoarse ||
-      event.nativeEvent.isComposing ||
-      event.key !== "Enter" ||
+      !isNonImeKey(event, "Enter") ||
       event.shiftKey ||
       event.metaKey ||
       event.ctrlKey ||
@@ -362,9 +364,10 @@ function QuestionInputBlock({
     <fieldset disabled={disabled} className="min-w-0">
       <legend className="sr-only">{question.prompt}</legend>
       {showPrompt && question.prompt ? (
-        <div className="text-xs font-medium text-foreground">
-          {question.prompt}
-        </div>
+        <Markdown
+          content={question.prompt}
+          className="text-xs font-medium text-foreground"
+        />
       ) : null}
       {question.required ? null : (
         <div className="text-xs text-muted-foreground">Optional</div>
@@ -456,7 +459,6 @@ export function QuestionForm({
   const {
     density,
     promptShownAbove,
-    closeInline,
     shortcuts,
     actionShortcuts,
     registerChoiceHandler,
@@ -472,8 +474,7 @@ export function QuestionForm({
     [formState, questions],
   );
   const navigationDisabled = disabled || voiceBusy;
-  const cancelBlocked =
-    closeInline === null && (cancelDisabled || settledAction !== null);
+  const cancelBlocked = cancelDisabled || settledAction !== null;
 
   const updateQuestionState = useCallback(
     (
@@ -541,10 +542,6 @@ export function QuestionForm({
   };
 
   const handleCancel = async (): Promise<void> => {
-    if (closeInline) {
-      closeInline();
-      return;
-    }
     try {
       await onCancel();
       setSettledAction("cancel");
@@ -616,8 +613,7 @@ export function QuestionForm({
         if (
           event.target !== event.currentTarget ||
           event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
-          event.key !== "Enter" ||
+          !isNonImeKey(event, "Enter") ||
           event.shiftKey ||
           event.metaKey ||
           event.ctrlKey ||
@@ -705,7 +701,11 @@ export function QuestionForm({
             onClick={handleAdvance}
           >
             {inputDisabled || settledAction === "submit" ? (
-              <Icon name="Spinner" className="size-3 animate-spin" />
+              <ActivityMotion
+                motion="spin"
+                icon="Spinner"
+                iconClassName="size-3"
+              />
             ) : null}
             {isLast
               ? density === "compact"

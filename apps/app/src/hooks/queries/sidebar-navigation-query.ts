@@ -17,10 +17,14 @@ import {
 import { useCallback, useMemo } from "react";
 import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@bb/domain";
 import {
+  DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
   mergeSidebarBootstrapPages,
   type SidebarBootstrapResponse,
 } from "@bb/server-contract";
-import { listSidebarNavigationThreads, writeSidebarNavigation } from "@/hooks/cache-owners/query-cache";
+import {
+  listSidebarNavigationThreads,
+  writeSidebarNavigation,
+} from "@/hooks/cache-owners/query-cache";
 import { apiClient } from "@/lib/api-server";
 import { request, requestOptions } from "@/lib/api";
 import {
@@ -31,12 +35,15 @@ import {
 } from "@/hooks/useRealtimeSubscription";
 import type { QueryOptions } from "./query-helpers";
 import {
+  compactSidebarNavigationQueryKey,
   sidebarNavigationPagesQueryKey,
   sidebarNavigationQueryKey,
 } from "./query-keys";
 import { REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY } from "./query-policies";
 import {
   readCachedSidebarBootstrap,
+  readCachedCompactSidebarBootstrap,
+  writeCachedCompactSidebarBootstrap,
   writeCachedSidebarBootstrap,
 } from "@/lib/sidebar-bootstrap-cache";
 
@@ -235,25 +242,78 @@ export async function fetchSidebarNavigation({
   }
 }
 
-export function useSidebarNavigation(options?: QueryOptions & { includePreview?: boolean }) {
+function fetchCompactSidebarNavigation(
+  signal?: AbortSignal,
+  limit = DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+): Promise<SidebarBootstrapResponse> {
+  return request<SidebarBootstrapResponse>(
+    apiClient["sidebar-bootstrap"].$get(
+      {
+        query: {
+          view: "compact",
+          ...(limit === DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT
+            ? {}
+            : { limit: String(limit) }),
+          ...(typeof window !== "undefined" &&
+          window.bbDesktop?.setAttentionThreads !== undefined
+            ? { attention: "ids" }
+            : {}),
+        },
+      },
+      requestOptions(signal),
+    ),
+  );
+}
+
+export interface SidebarNavigationOptions extends QueryOptions {
+  includePreview?: boolean;
+  view?: "full" | "compact";
+  limit?: number;
+}
+
+export function useSidebarNavigation(options?: SidebarNavigationOptions) {
   const enabled = options?.enabled ?? true;
+  const compact = options?.view === "compact";
+  const limit = options?.limit ?? DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT;
+  const replayCompact = limit === DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT;
   const queryClient = useQueryClient();
-  syncSidebarNavigationPagesCache(queryClient);
+  if (!compact) {
+    syncSidebarNavigationPagesCache(queryClient);
+  }
   useEnvironmentListRealtimeSubscription({ enabled });
   useHostListRealtimeSubscription({ enabled });
   useProjectListRealtimeSubscription({ enabled });
   useThreadListRealtimeSubscription({ enabled });
 
   const completeQuery = useQuery<SidebarBootstrapResponse>({
-    queryKey: sidebarNavigationQueryKey(),
-    queryFn: fetchSidebarNavigation,
-    enabled: false,
+    queryKey: compact
+      ? compactSidebarNavigationQueryKey(limit)
+      : sidebarNavigationQueryKey(),
+    queryFn: compact
+      ? async ({ signal }) => {
+          const response = await fetchCompactSidebarNavigation(signal, limit);
+          if (replayCompact) writeCachedCompactSidebarBootstrap(response);
+          return response;
+        }
+      : fetchSidebarNavigation,
+    enabled: compact ? enabled : false,
     ...REALTIME_OWNED_STATIC_CACHE_QUERY_POLICY,
-    placeholderData: () => readCachedSidebarBootstrap() ?? undefined,
+    placeholderData: () => {
+      if (!enabled) return undefined;
+      if (!compact) return readCachedSidebarBootstrap() ?? undefined;
+      return replayCompact
+        ? (readCachedCompactSidebarBootstrap() ?? undefined)
+        : undefined;
+    },
   });
-  const pagesQuery = useInfiniteQuery(sidebarNavigationPagesQueryOptions(queryClient, enabled));
+  const pagesQuery = useInfiniteQuery(
+    sidebarNavigationPagesQueryOptions(queryClient, enabled && !compact),
+  );
 
   const preview = useSidebarNavigationPreview();
+  if (compact) {
+    return completeQuery;
+  }
   if (pagesQuery.isError) {
     return {
       ...completeQuery,

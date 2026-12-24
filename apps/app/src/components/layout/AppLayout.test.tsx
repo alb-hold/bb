@@ -50,9 +50,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppCommandProvider } from "@/components/commands/AppCommandProvider";
 
 import { AppLayout } from "./AppLayout";
-
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
-
 import { setCompactSecondaryPanelPresentation } from "@/components/ui/secondary-panel-shelf-visibility";
 
 import { beginSplitDrag } from "@/lib/split-drag";
@@ -92,7 +90,10 @@ const useThreadDetailBootstrapMock = vi.hoisted(() =>
 
 const sidebarThreadsMock = vi.hoisted(() => {
   const threads: import("@bb/domain").ThreadListEntry[] = [];
-  return { threads };
+  return {
+    threads,
+    page: undefined as import("@bb/server-contract").SidebarBootstrapResponse["page"],
+  };
 });
 
 
@@ -260,6 +261,7 @@ vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
         updatedAt: 1,
       },
       projects: [],
+      page: sidebarThreadsMock.page,
     },
     isError: false,
     isSuccess: true,
@@ -269,6 +271,7 @@ vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
 
 vi.mock("@/hooks/queries/thread-queries", () => ({
   useArchivedThreads: () => ({ data: undefined }),
+  useChildThreads: () => ({ data: undefined }),
   didThreadDetailBootstrapRefreshAfterMount: () => true,
   useThread: useThreadMock,
   useThreadDetailBootstrap: useThreadDetailBootstrapMock,
@@ -330,6 +333,7 @@ function renderLayout(initialPath = "/", children: ReactNode = null) {
 beforeEach(() => {
   sidebarThreadsMock.threads = [];
   useThreadMock.mockReturnValue({ data: undefined });
+  sidebarThreadsMock.page = undefined;
   window.localStorage.clear();
   window.sessionStorage.clear();
   useThreadDetailBootstrapMock.mockReset();
@@ -547,7 +551,6 @@ describe("canonical thread routes", () => {
   });
 });
 
-
 describe("mobile workspace sidebar access", () => {
   it.each([
     "/plugins",
@@ -584,7 +587,6 @@ describe("mobile workspace sidebar access", () => {
     },
   );
 });
-
 
 describe("AppLayout Back to app", () => {
   it.each([...SECONDARY_ROUTES, "/plugins/drag-test/panel"])(
@@ -1044,4 +1046,25 @@ it("synchronizes desktop attention when sidebar state changes and clears its rep
     pendingThreadIds: [],
     unreadThreadIds: [],
   });
+});
+
+it("reports desktop attention for threads outside the loaded page", async () => {
+  const setAttentionThreads = vi.fn();
+  vi.stubGlobal("bbDesktop", { setAttentionThreads });
+  sidebarThreadsMock.page = {
+    nextCursor: "next",
+    hasUnread: true,
+    pendingCount: 1,
+    attention: {
+      pendingThreadIds: ["older-pending"],
+      unreadThreadIds: ["older-unread"],
+    },
+  };
+  renderLayout();
+  await waitFor(() =>
+    expect(setAttentionThreads).toHaveBeenLastCalledWith({
+      pendingThreadIds: ["older-pending"],
+      unreadThreadIds: ["older-unread"],
+    }),
+  );
 });

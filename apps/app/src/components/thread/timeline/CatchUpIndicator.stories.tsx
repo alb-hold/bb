@@ -160,7 +160,6 @@ export function Overview() {
         >
           <ThreadTimelineSurface
             activeThinking={null}
-            canSpawnChild={false}
             contextBoundarySeq={null}
             hasOlderTimelineRows={false}
             isCatchingUpTimeline={isCatchingUp}

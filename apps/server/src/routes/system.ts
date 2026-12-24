@@ -1,3 +1,4 @@
+import { operationComplete } from "../services/lib/operation-response.js";
 import { withReportedProviderId } from "../services/system/provider-telemetry.js";
 import { rememberPluginRecommendation } from "../services/plugins/plugin-use-telemetry.js";
 import { createMobileAppReleaseService } from "../services/install/mobile-app-releases.js";
@@ -9,10 +10,16 @@ import {
   machineEnvironmentView,
   replaceMachineEnvironment,
 } from "../services/machines/environment-settings.js";
-import { getGateAuthKind } from "../request-context.js";
-import { serverAccessStatus } from "../services/machines/server-access.js";
+import {
+  isMachineRequest,
+  type RequestAccessReader,
+} from "../request-access.js";
+import { serverAccessOverview } from "../services/machines/server-access.js";
+import { isSignInRequired } from "../services/access/require-sign-in.js";
+import { turnSignInOffIfServerRoutesFlips } from "./access.js";
 import {
   getAppSettings,
+  listRunningThreads,
   getAppKeybindingOverrides,
   getExperiments,
   getStoredFaviconColor,
@@ -210,9 +217,12 @@ export function registerSystemRoutes(
         ...deps.hub.listDaemonLocalApiPorts(),
       ]),
     ];
+    const access = await serverAccessOverview(deps);
     return {
+      serverId: access.serverId,
+      routes: access.routes,
       generalSettings: compatibleGeneralSettings(),
-      serverAccess: await serverAccessStatus(deps),
+      serverAccess: access.status,
       keybindings: applyAppKeybindingOverrides(
         DEFAULT_APP_KEYBINDINGS,
         keybindingOverrides,
@@ -220,6 +230,7 @@ export function registerSystemRoutes(
       defaultKeybindings: DEFAULT_APP_KEYBINDINGS,
       keybindingOverrides,
       experiments: getExperiments(deps.db),
+      requireSignIn: isSignInRequired(deps.db),
       performanceDiagnosticsAvailable:
         deps.config.performanceDiagnosticsAvailable,
       appearance: await resolveSelectedTheme(
@@ -255,7 +266,7 @@ export function registerSystemRoutes(
     };
   }
   post(routes.setMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
+    if (isMachineRequest(context))
       throw new ApiError(
         403,
         "forbidden",
@@ -273,7 +284,7 @@ export function registerSystemRoutes(
   });
 
   del(routes.deleteMachineEnvironmentVariable, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
+    if (isMachineRequest(context))
       throw new ApiError(
         403,
         "forbidden",
@@ -289,7 +300,7 @@ export function registerSystemRoutes(
     context.json(await machineEnvironmentView(deps.db)),
   );
   put(routes.replaceMachineEnvironment, async (context, payload) => {
-    if (getGateAuthKind(context) === "machine")
+    if (isMachineRequest(context))
       throw new ApiError(
         403,
         "forbidden",
@@ -301,7 +312,15 @@ export function registerSystemRoutes(
     return context.json(await machineEnvironmentView(deps.db));
   });
 
-  put(routes.generalSettings, (context, payload) => {
+  get(routes.quitStatus, (context) => {
+    context.header("cache-control", "no-store");
+    return context.json({
+      confirmDesktopQuit: getAppSettings(deps.db).confirmDesktopQuit,
+      runningAgentCount: listRunningThreads(deps.db).length,
+    });
+  });
+
+  put(routes.generalSettings, async (context, payload) => {
     const { showUnhandledProviderEvents, ...settings } = payload;
     const current = getAppSettings(deps.db);
     const diagnosticValue =
@@ -326,6 +345,8 @@ export function registerSystemRoutes(
         settings.summarizeShellCommands ?? current.summarizeShellCommands,
       confirmThreadArchive:
         settings.confirmThreadArchive ?? current.confirmThreadArchive,
+      confirmDesktopQuit:
+        settings.confirmDesktopQuit ?? current.confirmDesktopQuit,
       earlyAdopter: settings.earlyAdopter ?? current.earlyAdopter,
       onboardingCompletedAt:
         settings.onboardingCompletedAt === undefined
@@ -338,11 +359,14 @@ export function registerSystemRoutes(
           ? showUnhandledProviderEvents
           : diagnosticValue,
     });
-    setAppSettings(deps.db, updatedSettings);
+    turnSignInOffIfServerRoutesFlips(context, deps, () =>
+      setAppSettings(deps.db, updatedSettings),
+    );
     if (current.telemetryEnabled && !updatedSettings.telemetryEnabled) {
       deps.telemetry.capture({ name: "telemetry_disabled" });
     }
     deps.telemetry.setEnabled(updatedSettings.telemetryEnabled);
+    await pluginService.experimentsChanged();
     deps.hub.notifySystem(["config-changed"]);
     return context.json(compatibleGeneralSettings());
   });
@@ -361,7 +385,7 @@ export function registerSystemRoutes(
       );
     }
     deps.telemetry.capture(withReportedProviderId(payload));
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 
   put(routes.keyboardSettings, (context, payload) => {
@@ -370,8 +394,11 @@ export function registerSystemRoutes(
     return context.json(getAppKeybindingOverrides(deps.db));
   });
 
-  put(routes.experiments, (context, payload) => {
-    setExperiments(deps.db, payload);
+  put(routes.experiments, async (context, payload) => {
+    turnSignInOffIfServerRoutesFlips(context, deps, () =>
+      setExperiments(deps.db, payload),
+    );
+    await pluginService.experimentsChanged();
     deps.hub.notifySystem(["config-changed"]);
     return context.json(getExperiments(deps.db));
   });
@@ -430,7 +457,7 @@ export function registerSystemRoutes(
       const message = error instanceof Error ? error.message : String(error);
       throw new ApiError(422, "invalid_config", message);
     }
-    return context.json({ ok: true });
+    return context.json(operationComplete());
   });
 
   get(routes.cliSkillsStatus, async (context, query) =>
@@ -721,8 +748,7 @@ export function registerSystemRoutes(
   get(routes.appUpdate, async (context, query) =>
     context.json(
       await deps.appUpdate.getStatus({
-        forceRefresh:
-          query.force === "true" && getGateAuthKind(context) !== "machine",
+        forceRefresh: query.force === "true" && !isMachineRequest(context),
       }),
     ),
   );
@@ -773,10 +799,8 @@ export function registerSystemRoutes(
   });
 }
 
-function assertCliCommandChangeAllowed(
-  context: Parameters<typeof getGateAuthKind>[0],
-): void {
-  if (getGateAuthKind(context) === "machine") {
+function assertCliCommandChangeAllowed(context: RequestAccessReader): void {
+  if (isMachineRequest(context)) {
     throw new ApiError(
       403,
       "forbidden",
@@ -785,10 +809,8 @@ function assertCliCommandChangeAllowed(
   }
 }
 
-function assertAppUpdateAllowed(
-  context: Parameters<typeof getGateAuthKind>[0],
-): void {
-  if (getGateAuthKind(context) === "machine") {
+function assertAppUpdateAllowed(context: RequestAccessReader): void {
+  if (isMachineRequest(context)) {
     throw new ApiError(
       403,
       "forbidden",

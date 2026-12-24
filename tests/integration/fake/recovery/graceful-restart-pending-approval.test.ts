@@ -56,7 +56,7 @@ async function waitForPendingInteractionById(
   throw new Error(`Pending interaction ${interactionId} was not restored`);
 }
 
-describe.sequential("fake provider graceful restart while awaiting approval", () => {
+describe("fake provider graceful restart while awaiting approval", () => {
   it(
     "restores the same approval after adoption, and its answer reaches the adopted provider",
     () =>

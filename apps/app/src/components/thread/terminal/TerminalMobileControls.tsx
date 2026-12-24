@@ -95,9 +95,9 @@ export function TerminalMobileControls({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const updateOverflow = useCallback(() => {
     const width = controlsRef.current?.clientWidth ?? 0;
-    let remaining = width - 16 - 80;
+    let remaining = width - 16 - 80 - 48;
     let count = 0;
-    for (const keyWidth of [44, 44, 44, 56, 44, 44, 44]) {
+    for (const keyWidth of [44, 44, 44, 56, 44, 44]) {
       remaining -= keyWidth + 4;
       if (remaining < 0) break;
       count++;
@@ -111,10 +111,10 @@ export function TerminalMobileControls({
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const controls = controlsRef.current;
-    return observeSharedResize(
-      controls ? [scroller, controls] : [scroller],
-      { read: () => undefined, write: updateOverflow },
-    );
+    return observeSharedResize(controls ? [scroller, controls] : [scroller], {
+      read: () => undefined,
+      write: updateOverflow,
+    });
   }, [typingKeys, updateOverflow]);
   const keyProps = { disabled };
   const readOnlyKeyProps = { disabled: readOnlyDisabled };
@@ -187,15 +187,6 @@ export function TerminalMobileControls({
       Enter
     </Key>,
     <Key
-      key="shift-left"
-      {...keyProps}
-      label="Shift Arrow left"
-      className="w-11"
-      onPress={() => onInput("\x1b[1;2D")}
-    >
-      ⇧←
-    </Key>,
-    <Key
       key="up"
       {...keyProps}
       label="Arrow up"
@@ -214,6 +205,16 @@ export function TerminalMobileControls({
       <Icon name="ArrowDown" className="size-4" />
     </Key>,
   ];
+  const shiftLeftKey = (
+    <Key
+      {...keyProps}
+      label="Shift Arrow left"
+      className="w-11"
+      onPress={() => onInput("\x1b[1;2D")}
+    >
+      ⇧←
+    </Key>
+  );
   const moreKey = (
     <Key
       {...keyProps}
@@ -414,7 +415,9 @@ export function TerminalMobileControls({
         data-terminal-key-scroller=""
         className="flex min-w-0 flex-nowrap gap-1 pt-1.5"
       >
-        {primaryKeys.slice(0, primaryKeyCount)}
+        {primaryKeys.slice(0, Math.min(primaryKeyCount, 4))}
+        {shiftLeftKey}
+        {primaryKeys.slice(4, primaryKeyCount)}
         {secondaryKeysInline ? secondaryKeys : null}
         {moreKey}
       </div>

@@ -59,12 +59,7 @@ import {
   type ComposerDraftStore,
   type PluginComposerHost,
 } from "@/components/plugin/plugin-composer-host";
-import {
-  useResolvedComposerEditor,
-  useResolvedComposerPlusMenuItems,
-  useResolvedComposerPopups,
-  useResolvedComposerSendMenuItems,
-} from "@/components/plugin/composer-slot-hooks";
+import { useResolvedComposerContributions } from "@/components/plugin/composer-slot-hooks";
 import {
   useAppCommandKeyDispatch,
   useAppCommandShortcut,
@@ -86,10 +81,13 @@ import {
   publishComposerEditorBridge,
 } from "@/lib/composer-editor-registry";
 import type {
-  ComposerEditorState,
   ComposerEditorSubmission,
   ComposerSubmitExtras,
 } from "@get-bb/plugin-sdk/internal/composer-handle";
+import {
+  composerHostState,
+  type ComposerHostState,
+} from "./composer-host-state";
 import {
   readMessageClipboardHtml,
   readMessageClipboardImage,
@@ -184,6 +182,7 @@ export interface PromptVoiceConfig extends Omit<
 > {
   unsupportedReason?: VoiceUnsupportedReason | null;
   runtime?: ReactNode;
+  stream: MediaStream | null;
 }
 
 export interface PromptBoxSubmissionConfig extends Omit<
@@ -228,13 +227,18 @@ const COMPOSER_SLOT_KIND = "composer";
 interface RetiredComposerRendererMembers {
   view: ComposerView;
   key: string;
+  input: ExperimentalComposerInput & RetiredComposerInputMembers;
+}
+
+interface RetiredComposerInputMembers {
+  handoff?: ReactNode;
 }
 
 function composerVoice(
   voice: PromptVoiceConfig | undefined,
 ): ExperimentalComposerVoice | undefined {
   if (voice === undefined) return undefined;
-  const { unsupportedReason, ...rest } = voice;
+  const { unsupportedReason, runtime: _runtime, ...rest } = voice;
   return {
     ...rest,
     unsupportedMessage: voiceUnsupportedMessage(unsupportedReason ?? null),
@@ -279,6 +283,37 @@ function mentionLinkResolver({
         projectId,
       });
   };
+}
+
+function useStableComposerHostState(
+  next: ComposerHostState,
+): ComposerHostState {
+  const {
+    isRunning,
+    isSubmitting,
+    isSubmittingBlocked,
+    submittingBlockedReason,
+    isAttaching,
+    attachmentError,
+  } = next;
+  return useMemo(
+    () => ({
+      isRunning,
+      isSubmitting,
+      isSubmittingBlocked,
+      submittingBlockedReason,
+      isAttaching,
+      attachmentError,
+    }),
+    [
+      isRunning,
+      isSubmitting,
+      isSubmittingBlocked,
+      submittingBlockedReason,
+      isAttaching,
+      attachmentError,
+    ],
+  );
 }
 
 function composerAttachments(
@@ -408,11 +443,11 @@ function useComposerRendererHostApi({
     isSubmitting: submission?.isSubmitting ?? false,
   });
   const view = useOptionalPluginComposerStaticView() ?? localView;
-  const pluginScopeKind = suppress ? null : view.scope.kind;
-  const resolvedEditor = useResolvedComposerEditor(pluginScopeKind);
-  const popups = useResolvedComposerPopups(pluginScopeKind);
-  const plusMenuItems = useResolvedComposerPlusMenuItems(view.scope.kind);
-  const sendMenuItems = useResolvedComposerSendMenuItems(pluginScopeKind);
+  const mountsScopedContributions = !suppress;
+  const resolved = useResolvedComposerContributions(
+    view.scope.kind,
+    mountsScopedContributions,
+  );
   const draft = useSyncExternalStore(
     draftStore.subscribeDraft,
     draftStore.getCurrent,
@@ -431,8 +466,17 @@ function useComposerRendererHostApi({
     }
     previousAttachmentPathsRef.current = paths;
   }, [draftAttachments]);
+  const inputSubmission = composerSubmission(submission, onSubmit);
+  const hostState = useStableComposerHostState(
+    composerHostState({
+      submission: inputSubmission,
+      attachments: attachments ?? {},
+      voiceState: voice?.state ?? null,
+      hasInput: draft.text.trim().length > 0 || draft.attachments.length > 0,
+    }),
+  );
   const submitForPlugin =
-    (state: ComposerEditorState) =>
+    (state: ComposerHostState) =>
     async ({ mode, ...extras }: ComposerEditorSubmission) => {
       if (host?.sendsOnEnter !== true) {
         throw new Error("This composer cannot submit programmatically.");
@@ -451,15 +495,7 @@ function useComposerRendererHostApi({
           ? onModifierSubmit !== undefined
           : mode === "enter" && submission?.swapSubmitActions === true;
       const run = runsSteer ? onModifierSubmit : onSubmit;
-      const voiceActive =
-        voice?.state === "recording" || voice?.state === "transcribing";
-      if (
-        run === undefined ||
-        state.isAttaching ||
-        state.isSubmitting ||
-        submission?.disabled === true ||
-        voiceActive
-      ) {
+      if (run === undefined || state.isSubmittingBlocked) {
         throw new Error(
           state.submittingBlockedReason ??
             "This composer can't submit right now.",
@@ -489,6 +525,7 @@ function useComposerRendererHostApi({
   const queryClient = useContext(QueryClientContext);
   const reportTypeaheadLayout = useContext(QueuedEditorTypeaheadLayoutContext);
   const isFocusedPane = useOptionalPaneContext()?.isFocused ?? true;
+  const [mountedInFocusedPane] = useState(isFocusedPane);
   const availableMaxHeight = useContext(ComposerMaxHeightContext);
   const maxHeight = input.maxHeight ?? availableMaxHeight;
   const resolveMentionLink = useMemo(
@@ -508,8 +545,8 @@ function useComposerRendererHostApi({
   );
 
   const decorationSources = useMemo(
-    () => composerDecorationSources(resolvedEditor.effects, textEffects ?? []),
-    [resolvedEditor.effects, textEffects],
+    () => composerDecorationSources(resolved.effects, textEffects ?? []),
+    [resolved.effects, textEffects],
   );
   const [draftObserverRunner] = useState(createDraftObserverRunner);
   useEffect(() => {
@@ -517,7 +554,7 @@ function useComposerRendererHostApi({
       text: draft.text,
       mentions: draft.mentions,
       view: liveView,
-      observers: resolvedEditor.observers,
+      observers: resolved.observers,
     });
   });
   useEffect(() => () => draftObserverRunner.dispose(), [draftObserverRunner]);
@@ -535,13 +572,22 @@ function useComposerRendererHostApi({
         host: host ?? boxHost,
         pluginCustomizable,
         ...editor,
+        state: { ...hostState, layout: editor.state.layout },
         submit: (submission: ComposerEditorSubmission) =>
-          submitForPluginRef.current(editor.state)(submission),
+          submitForPluginRef.current(hostState)(submission),
       };
       publishComposerEditorBridge(key, bridge);
       return () => clearComposerEditorBridge(key, bridge);
     },
-    [boxHost, handleLayoutChange, host, key, layout, pluginCustomizable],
+    [
+      boxHost,
+      handleLayoutChange,
+      host,
+      hostState,
+      key,
+      layout,
+      pluginCustomizable,
+    ],
   );
   const getCachedThreadLink = (threadId: string) => {
     const thread =
@@ -558,46 +604,51 @@ function useComposerRendererHostApi({
 
   const mentionTriggers =
     typeahead.mention.triggers ?? DEFAULT_MENTION_TRIGGERS;
-  const api: ExperimentalComposerRendererApi & RetiredComposerRendererMembers = {
-    input: {
-      ...input,
-      ...(maxHeight === undefined ? {} : { maxHeight }),
-      submission: composerSubmission(submission, onSubmit),
-      voice: composerVoice(voice),
-      mentionTriggers,
-      commandTriggers: typeahead.command.source.skillsTriggers.filter(
-        (trigger) => !mentionTriggers.some((mention) => mention === trigger),
-      ),
-      resolveMentionLink,
-      attachments: composerAttachments(attachments, draftAttachments),
-      history: composerHistory(
-        history,
-        draft,
-        promptHistorySearchOpen,
-        setPromptHistorySearchOpen,
-      ),
-      internal_DO_NOT_USE_composerSizing: sizing,
-    },
-    view: liveView,
-    key,
-    inputLocked,
-    focusComposerShortcut,
-    decorationSources,
-    threadLinks: {
-      parse: (url) => parseThreadLink(url, window.location.origin),
-      cached: getCachedThreadLink,
-      resolve: (threadIds, signal, onBatch) =>
-        resolveThreadMentionsInBatches(
-          threadIds,
-          (batch, batchSignal) =>
-            sdk.threads.resolveMentions({
-              threadIds: batch,
-              signal: batchSignal,
-            }),
-          signal,
-          ({ threads }) => onBatch(threads),
+  const api: ExperimentalComposerRendererApi & RetiredComposerRendererMembers =
+    {
+      input: {
+        ...input,
+        ...(input.destination === undefined
+          ? {}
+          : { handoff: input.destination }),
+        ...(mountedInFocusedPane ? {} : { autoFocus: false }),
+        ...(maxHeight === undefined ? {} : { maxHeight }),
+        submission: inputSubmission,
+        voice: composerVoice(voice),
+        mentionTriggers,
+        commandTriggers: typeahead.command.source.skillsTriggers.filter(
+          (trigger) => !mentionTriggers.some((mention) => mention === trigger),
         ),
-    },
+        resolveMentionLink,
+        attachments: composerAttachments(attachments, draftAttachments),
+        history: composerHistory(
+          history,
+          draft,
+          promptHistorySearchOpen,
+          setPromptHistorySearchOpen,
+        ),
+        internal_DO_NOT_USE_composerSizing: sizing,
+      },
+      view: liveView,
+      key,
+      inputLocked,
+      focusComposerShortcut,
+      decorationSources,
+      threadLinks: {
+        parse: (url) => parseThreadLink(url, window.location.origin),
+        cached: getCachedThreadLink,
+        resolve: (threadIds, signal, onBatch) =>
+          resolveThreadMentionsInBatches(
+            threadIds,
+            (batch, batchSignal) =>
+              sdk.threads.resolveMentions({
+                threadIds: batch,
+                signal: batchSignal,
+              }),
+            signal,
+            ({ threads }) => onBatch(threads),
+          ),
+      },
     clipboard: {
       readMessage: readMessageClipboardHtml,
       readMessageImage: readMessageClipboardImage,
@@ -637,14 +688,16 @@ function useComposerRendererHostApi({
         ? undefined
         : () => setPromptHistorySearchOpen(true),
     reportMenuLayout: reportTypeaheadLayout,
-    runsPluginCommands: pluginCustomizable,
-    isFocusedPane,
+    runsPluginCommands: host !== null,
+    composerHost: host,
   };
   const contributions: ExperimentalComposerContributions = {
-    popups,
-    plusMenuItems,
-    sendMenuItems,
-    Actions: suppress ? NoComposerPluginActions : ComposerPluginActions,
+    popups: resolved.popups,
+    plusMenuItems: resolved.plusMenuItems,
+    sendMenuItems: resolved.sendMenuItems,
+    Actions: mountsScopedContributions
+      ? ComposerPluginActions
+      : NoComposerPluginActions,
     Popup: PluginComposerPopup,
     MenuEntry: ComposerMenuEntry,
   };
@@ -682,6 +735,7 @@ export function ComposerBox(props: ComposerBoxProps) {
   const [rendererFailed, setRendererFailed] = useState(false);
   const registration =
     replacement.kind === "plugin" ? replacement.registration : null;
+  const fallback = replacement.kind === "plugin" ? replacement.fallback : null;
   const pluginId = registration?.pluginId ?? null;
   const [startsProgressive] = useState(
     () =>
@@ -695,30 +749,36 @@ export function ComposerBox(props: ComposerBoxProps) {
   const handleCrash = useCallback(
     (crashedPluginId: string) => {
       setRendererFailed(true);
-      appToast.error("Composer plugin crashed", {
-        description: `${registration?.title ?? "Composer"} (${crashedPluginId}) stopped working.`,
+      appToast.error(`${registration?.title ?? "Composer"} crashed`, {
+        description:
+          fallback === null
+            ? `The ${crashedPluginId} plugin's composer stopped working.`
+            : `The ${crashedPluginId} plugin's composer stopped working; showing ${fallback.title} until you reload it.`,
+        action: { label: "Reload", onClick: handleReload },
+        duration: Number.POSITIVE_INFINITY,
       });
     },
-    [registration?.title],
+    [fallback, handleReload, registration?.title],
   );
 
   if (registration === null && !(startsProgressive && !bootSettled)) {
+    const loadingShape =
+      props.surface === "new-thread"
+        ? "new-thread"
+        : props.compact?.when === "always"
+          ? "thread-compact"
+          : "thread";
     return (
       <ComposerPlaceholder
         state={
-          !bootSettled
+          replacement.kind === "loading" || !bootSettled
             ? {
                 kind: "loading",
                 placeholder:
                   props.compact?.when === "always"
                     ? props.compact.placeholder
                     : props.placeholder,
-                shape:
-                  props.surface === "new-thread"
-                    ? "new-thread"
-                    : props.compact?.when === "always"
-                      ? "thread-compact"
-                      : "thread",
+                shape: loadingShape,
               }
             : loadFailed
               ? { kind: "failed", onRetry: schedulePluginFrontendReconcile }
@@ -728,6 +788,16 @@ export function ComposerBox(props: ComposerBoxProps) {
     );
   }
   const Composer = registration?.component;
+  const crashedPlaceholder = registration ? (
+    <ComposerPlaceholder
+      state={{
+        kind: "crashed",
+        pluginTitle: registration.title,
+        onReload: handleReload,
+      }}
+    />
+  ) : null;
+  const FallbackComposer = fallback?.component;
   const content =
     Composer && registration ? (
       <div data-composer-box="" className="w-full">
@@ -737,13 +807,19 @@ export function ComposerBox(props: ComposerBoxProps) {
           slotKind={COMPOSER_SLOT_KIND}
           slotId={registration.id}
           crashFallback={
-            <ComposerPlaceholder
-              state={{
-                kind: "crashed",
-                pluginTitle: registration.title,
-                onReload: handleReload,
-              }}
-            />
+            fallback === null || FallbackComposer === undefined ? (
+              crashedPlaceholder
+            ) : (
+              <PluginSlotMount
+                key={`${fallback.pluginId}/${fallback.id}/${fallback.generation}`}
+                pluginId={fallback.pluginId}
+                slotKind={COMPOSER_SLOT_KIND}
+                slotId={fallback.id}
+                crashFallback={crashedPlaceholder}
+              >
+                <FallbackComposer />
+              </PluginSlotMount>
+            )
           }
           onCrash={handleCrash}
         >

@@ -1,3 +1,4 @@
+import type { OperationResponse } from "@bb/server-contract";
 import {
   toThreadListSummary,
   type ThreadListSummary,
@@ -19,9 +20,10 @@ import {
 } from "@bb/domain";
 import {
   DEFAULT_TURN_RETRY_REASON,
-} from "@bb/server-contract/api/thread-client-constants";
-import { threadTabsResponseSchema } from "@bb/server-contract/api/thread-tabs";
-import type { ThreadExecutionProfileResponse } from "@bb/server-contract";
+  IDEMPOTENCY_KEY_HEADER,
+  threadImportResponseSchema,
+  threadTabsResponseSchema,
+} from "@bb/server-contract";
 import type {
   CreateQueuedMessageRequest,
   CreateThreadRequest,
@@ -34,13 +36,18 @@ import type {
   QueuedMessageEditHoldResponse,
   SendQueuedMessageResponse,
   ThreadArchiveAllResponse,
+  ThreadBackgroundTasksResponse,
   ThreadChildSummaryResponse,
+  ThreadEnvironmentLinksResponse,
+  ThreadExecutionProfileResponse,
+  ThreadImportResponse,
   ThreadSpendSummaryResponse,
   ThreadConversationOutlineResponse,
   ThreadCountGroupBy,
   ThreadCountQuery,
   ThreadCountResponse,
   ThreadListResponse,
+  SidebarThreadPageResponse,
   ThreadListWireResponse,
   ThreadMessageResponse,
   ThreadRunningResponse,
@@ -99,14 +106,33 @@ import type {
   UpdateQueuedMessageRequest,
 } from "@bb/server-contract";
 import {
+  booleanQueryValue,
+  decimalQueryValue,
   signalRequestArgs,
   threadOpenDeliveryScopeBody,
   type CreateSdkAreaArgs,
   type ThreadOpenDeliveryScope,
 } from "./common.js";
 
+function createIdempotencyKey(): string {
+  // getRandomValues, not randomUUID: the app is also served over plain HTTP
+  // on LAN addresses, where randomUUID does not exist.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
+
 export const DEFAULT_THREAD_WAIT_TIMEOUT_MS = 20 * 60 * 1000;
-export const DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS = 250;
+const THREAD_WAIT_REQUEST_MS = 30_000;
+
+export interface SidebarThreadPageArgs {
+  cursor?: string;
+  limit?: number;
+  sectionId?: string;
+  unsectioned?: boolean;
+  signal?: AbortSignal;
+}
 
 export interface ThreadListArgs {
   archived?: boolean;
@@ -116,7 +142,13 @@ export interface ThreadListArgs {
   sectionId?: string;
   hasParent?: boolean;
   includeHidden?: boolean;
+  /**
+   * Page size. When omitted, `threads.list` follows continuation cursors to
+   * return all matching rows; pass an explicit `limit` (with `offset` or
+   * `cursor`) to read a single page.
+   */
   limit?: number;
+  /** Rows to skip, in the list's own order; defaults to 0. */
   offset?: number;
   originKind?: ThreadListQuery["originKind"];
   originPluginId?: string;
@@ -133,13 +165,32 @@ export interface ThreadListArgs {
   unsectioned?: boolean;
 }
 
-export interface ThreadSearchArgs extends ThreadSearchQuery {
+export interface ThreadSearchArgs extends Omit<
+  ThreadSearchQuery,
+  "limitPerGroup"
+> {
+  limitPerGroup?: number | string;
   signal?: AbortSignal;
 }
 
+/**
+ * Counting is a server-side `SELECT count(*)`: a caller that only needs "how
+ * many threads are running on this host" must never page rows through
+ * `threads.list`, which would both cost memory and miscount past its limit.
+ *
+ * Every filter is genuinely absent by default. `parentThreadId` is
+ * three-valued: omitted does not filter on parentage at all, the
+ * `THREAD_COUNT_ROOT_PARENT` sentinel (`"none"`) counts root threads only, and
+ * any other value counts that parent's children. Archived threads are counted
+ * only with `includeArchived` and hidden threads only with `includeHidden`,
+ * each a boolean or the string `"true"` / `"false"`; deleted threads never
+ * are.
+ */
 export interface ThreadCountArgs {
   groupBy?: ThreadCountGroupBy;
   hostId?: string;
+  includeArchived?: boolean | "true" | "false";
+  includeHidden?: boolean | "true" | "false";
   parentThreadId?: string;
   projectId?: string;
   providerId?: string;
@@ -189,15 +240,16 @@ export type ThreadTimelineReadResult = ThreadTimelineReadResponse;
 export type ThreadArchiveResult = ThreadArchiveAllResponse;
 export type ThreadOpenResult = ThreadOpenResponse;
 export type ThreadPaneActionResult = ThreadPaneActionResponse;
-export type ThreadDeleteResult = { ok: true };
+export type ThreadDeleteResult = OperationResponse;
 export type ThreadSendResult = SendMessageResponse;
 export type ThreadRetryResult = RetryTurnResponse;
 export type ThreadEditMessageResult = EditMessageResponse;
-export type ThreadStopResult = { ok: true };
-export type ThreadCompactResult = { ok: true };
-export type ThreadBannerActionResult = { ok: true };
-export type ThreadUnarchiveResult = { ok: true };
+export type ThreadStopResult = OperationResponse & { status: ThreadStatus };
+export type ThreadCompactResult = OperationResponse;
+export type ThreadBannerActionResult = OperationResponse;
+export type ThreadUnarchiveResult = OperationResponse;
 export type ThreadArchiveAllResult = ThreadArchiveAllResponse;
+export type ThreadImportResult = ThreadImportResponse;
 export type ThreadReadStateResult = ThreadResponse;
 export type ThreadRestoreEnvironmentResult = ThreadResponse;
 export type ThreadPinOrderResult = ThreadListResponse;
@@ -206,22 +258,26 @@ export type ExperimentalPromptHistorySearchResult = PromptHistorySearchResponse;
 export type ThreadQueuedMessagesResult = ThreadQueuedMessageListResponse;
 export type ThreadQueuedMessageCreateResult = ThreadQueuedMessage;
 export type ThreadQueuedMessageUpdateResult = ThreadQueuedMessage;
-export type ThreadQueuedMessageDeleteResult = { ok: true };
+export type ThreadQueuedMessageDeleteResult = OperationResponse;
 export type ThreadQueuedMessageEditHoldResult = QueuedMessageEditHoldResponse;
-export type ThreadQueuedMessageEditHoldReleaseResult = { ok: true };
+export type ThreadQueuedMessageEditHoldReleaseResult = OperationResponse;
 export type ThreadQueuedMessageReorderResult = ThreadQueuedMessageListResponse;
 export type ThreadQueuedMessageSendResult = SendQueuedMessageResponse;
 export type ThreadQueuedMessageGroupBoundaryResult =
   ThreadQueuedMessageListResponse;
 export type ThreadQueueListResult = ThreadQueuedMessageListResponse;
 export type ThreadTabsResult = ThreadTabsResponse;
+export type ThreadBackgroundTaskListResult = ThreadBackgroundTasksResponse;
+export type ThreadBackgroundTaskStopResult = OperationResponse;
+export type ThreadEnvironmentLinksResult = ThreadEnvironmentLinksResponse;
 export type ThreadTabsUpdateResult = ThreadTabsResponse;
 export type ThreadStorageFilesResult = ThreadStorageFileListResponse;
 export type ThreadStorageLocationResult = ThreadStorageLocationResponse;
 export type ThreadStoragePathsResult = ThreadStoragePathListResponse;
 export type ThreadChildSummaryResult = ThreadChildSummaryResponse;
 export type ThreadSpendSummaryResult = ThreadSpendSummaryResponse;
-export type ThreadDefaultExecutionOptionsResult = ResolvedThreadExecutionOptions | null;
+export type ThreadDefaultExecutionOptionsResult =
+  ResolvedThreadExecutionOptions | null;
 export type ThreadExecutionProfileResult = ThreadExecutionProfileResponse;
 export type ThreadConversationOutlineResult = ThreadConversationOutlineResponse;
 export type ThreadTimelineTurnSummaryDetailsResult =
@@ -317,11 +373,20 @@ export interface ThreadActionArgs {
   threadId: string;
 }
 
+export interface ThreadImportArgs {
+  file: ArrayBuffer | Blob | Uint8Array;
+  signal?: AbortSignal;
+}
+
 export interface ThreadStatusArgs extends ThreadActionArgs {
   signal?: AbortSignal;
 }
 
-export interface ThreadPromptHistoryArgs extends PromptHistoryQuery {
+export interface ThreadPromptHistoryArgs extends Omit<
+  PromptHistoryQuery,
+  "limit"
+> {
+  limit?: number | string;
   signal?: AbortSignal;
   threadId: string;
 }
@@ -367,12 +432,22 @@ export interface ThreadQueueListArgs {
   threadId?: string;
 }
 
-export interface ThreadStorageFilesArgs extends ThreadStorageFilesQuery {
+export interface ThreadStorageFilesArgs extends Omit<
+  ThreadStorageFilesQuery,
+  "limit"
+> {
+  limit?: number | string;
   signal?: AbortSignal;
   threadId: string;
 }
 
-export interface ThreadStoragePathsArgs extends ThreadStoragePathsQuery {
+export interface ThreadStoragePathsArgs extends Omit<
+  ThreadStoragePathsQuery,
+  "includeDirectories" | "includeFiles" | "limit"
+> {
+  includeDirectories: boolean | "true" | "false";
+  includeFiles: boolean | "true" | "false";
+  limit?: number | string;
   signal?: AbortSignal;
   threadId: string;
 }
@@ -382,7 +457,13 @@ export interface ThreadConversationOutlineArgs extends ThreadConversationOutline
   threadId: string;
 }
 
-export interface ThreadTimelineTurnSummaryDetailsArgs extends TimelineTurnSummaryDetailsQuery {
+export interface ThreadTimelineTurnSummaryDetailsArgs extends Omit<
+  TimelineTurnSummaryDetailsQuery,
+  "deferContent" | "sourceSeqStart" | "sourceSeqEnd"
+> {
+  deferContent?: boolean | "true" | "false";
+  sourceSeqStart: number | string;
+  sourceSeqEnd: number | string;
   signal?: AbortSignal;
   threadId: string;
 }
@@ -403,9 +484,19 @@ export interface ThreadPaneActionArgs {
 }
 
 export interface ThreadEventsListArgs {
-  afterSeq?: string;
-  beforeSeq?: string;
-  limit?: string;
+  /**
+   * Only events after this `seq`: the number an event carries, or the same
+   * as a decimal string.
+   */
+  afterSeq?: number | string;
+  /** Only events before this `seq`, as a number or a decimal string. */
+  beforeSeq?: number | string;
+  /**
+   * Page size, 1 to 100, as a number or a decimal string (`50` or `"50"`);
+   * 100 when left out. A larger value is refused, not cut down: read further
+   * pages with `afterSeq` or `beforeSeq`.
+   */
+  limit?: number | string;
   order?: "asc" | "desc";
   signal?: AbortSignal;
   threadId: string;
@@ -413,14 +504,29 @@ export interface ThreadEventsListArgs {
 }
 
 export interface ThreadEventWaitArgs {
-  afterSeq?: string;
+  afterSeq?: number | string;
   signal?: AbortSignal;
   threadId: string;
   type: string;
-  waitMs: string;
+  waitMs: number | string;
 }
 
-export interface ThreadTimelineArgs extends ThreadTimelineQuery {
+export interface ThreadTimelineArgs extends Omit<
+  ThreadTimelineQuery,
+  "beforeAnchorSeq" | "deferContent" | "includeNestedRows" | "segmentLimit"
+> {
+  deferContent?: boolean | "true" | "false";
+  includeNestedRows?: boolean | "true" | "false";
+  /**
+   * With `beforeAnchorId`, the cursor of the page to read: the `anchorSeq`
+   * of the `timelinePage.olderCursor` a page read before returned, as the
+   * number it is or as a decimal string. The two are given together or not at
+   * all, and neither is an event sequence to choose.
+   */
+  beforeAnchorSeq?: number | string;
+  segmentLimit?: number | string;
+  /** The `anchorId` of that same `timelinePage.olderCursor`, unchanged. */
+  beforeAnchorId?: ThreadTimelineQuery["beforeAnchorId"];
   signal?: AbortSignal;
   threadId: string;
 }
@@ -440,6 +546,16 @@ export interface ThreadMessageArgs {
 
 export interface ThreadInteractionListArgs {
   signal?: AbortSignal;
+  threadId: string;
+}
+
+export interface ThreadBackgroundTaskTargetArgs {
+  itemId: string;
+  threadId: string;
+}
+
+export interface ThreadEnvironmentTargetArgs {
+  environmentId: string;
   threadId: string;
 }
 
@@ -466,7 +582,6 @@ export type ThreadWaitTarget =
 
 export interface ThreadWaitArgs {
   event?: string;
-  pollIntervalMs?: number;
   signal?: AbortSignal;
   status?: ThreadStatus;
   threadId: string;
@@ -539,6 +654,14 @@ export interface ThreadInteractionsArea {
 }
 
 export interface ThreadEventsArea {
+  /**
+   * A page of the thread's stored events, oldest first unless `order` is
+   * `"desc"`. A page holds at most 100 events: `limit` is a number or a
+   * decimal string from 1 to 100 (the default), and a larger value is refused.
+   * For more, call again with `afterSeq` set to the `seq` of the last event
+   * read, or `beforeSeq` when reading `"desc"`. `types` keeps only those event
+   * types.
+   */
   list(args: ThreadEventsListArgs): Promise<ThreadEventsListResult>;
   wait(args: ThreadEventWaitArgs): Promise<ThreadEventWaitResult>;
 }
@@ -571,6 +694,59 @@ export interface ThreadQueuedMessagesArea {
   ): Promise<ThreadQueuedMessageUpdateResult>;
 }
 
+/**
+ * The thread's running background tasks: the commands and agents its provider
+ * started in the background, which can outlive the turn that started them.
+ */
+export interface ThreadBackgroundTasksArea {
+  /** Running background tasks, with the timeline item id of each. */
+  list(args: ThreadStatusArgs): Promise<ThreadBackgroundTaskListResult>;
+  /**
+   * Stop one running background task without stopping the thread or its
+   * other tasks. Only tasks listed with `stoppable: true` can be stopped; the
+   * task settles as stopped once the provider reports it, which may follow
+   * an `in-progress` result.
+   */
+  stop(
+    args: ThreadBackgroundTaskTargetArgs,
+  ): Promise<ThreadBackgroundTaskStopResult>;
+}
+
+/**
+ * The environments a thread works in besides the one it runs in: the ones it
+ * made and the ones attached to it. Many threads can link one environment. A
+ * linked environment is listed in the thread's `workEnvironmentIds`, and
+ * automatic cleanup leaves it alone while any thread that links it is neither
+ * archived nor deleted.
+ */
+export interface ThreadEnvironmentsArea {
+  /**
+   * The thread's links, ready environments first and the newest first within
+   * each, with `origin` `"made"` or `"attached"`. Destroyed environments and
+   * the environment the thread runs in are left out.
+   */
+  list(args: ThreadStatusArgs): Promise<ThreadEnvironmentLinksResult>;
+  /**
+   * Link an environment the thread did not make, such as a worktree another
+   * thread runs in. Refused for a destroyed environment, one being removed
+   * or still being prepared, one a plugin holds, the one the thread runs in,
+   * and for an archived thread. Attaching twice changes nothing. Resolves to
+   * the thread's links.
+   */
+  attach(
+    args: ThreadEnvironmentTargetArgs,
+  ): Promise<ThreadEnvironmentLinksResult>;
+  /**
+   * Remove the thread's link and nothing else: the environment stays, and is
+   * cleaned up by the usual rules once nothing keeps it. Detaching an
+   * environment the thread does not link changes nothing. Resolves to the
+   * thread's links.
+   */
+  detach(
+    args: ThreadEnvironmentTargetArgs,
+  ): Promise<ThreadEnvironmentLinksResult>;
+}
+
 export interface ThreadTabsArea {
   get(args: ThreadStatusArgs): Promise<ThreadTabsResult>;
   update(args: ThreadTabsUpdateArgs): Promise<ThreadTabsUpdateResult>;
@@ -581,8 +757,13 @@ export interface ThreadQueueArea {
 }
 
 export interface ThreadsArea {
+  sidebarPage(args?: SidebarThreadPageArgs): Promise<SidebarThreadPageResponse>;
   archive(args: ThreadActionArgs): Promise<ThreadArchiveResult>;
   archiveAll(args: ThreadActionArgs): Promise<ThreadArchiveAllResult>;
+  /** Experimental: see docs/api_to_audit.md. */
+  experimental_backgroundTasks: ThreadBackgroundTasksArea;
+  /** Experimental: see docs/api_to_audit.md. */
+  experimental_environments: ThreadEnvironmentsArea;
   childSummary(args: ThreadStatusArgs): Promise<ThreadChildSummaryResult>;
   spendSummary(args: ThreadStatusArgs): Promise<ThreadSpendSummaryResult>;
   compact(args: ThreadActionArgs): Promise<ThreadCompactResult>;
@@ -592,6 +773,13 @@ export interface ThreadsArea {
   conversationOutline(
     args: ThreadConversationOutlineArgs,
   ): Promise<ThreadConversationOutlineResult>;
+  /**
+   * How many threads match every filter given, counted in the database
+   * without listing them; `groupBy` adds a count per host, provider or
+   * project. Archived threads are counted only with `includeArchived: true`
+   * and hidden threads only with `includeHidden: true`; deleted threads never
+   * are. `parentThreadId: "none"` counts threads with no parent.
+   */
   count(args?: ThreadCountArgs): Promise<ThreadCountResult>;
   defaultExecutionOptions(
     args: ThreadStatusArgs,
@@ -658,11 +846,32 @@ export interface ThreadsArea {
   experimental_regenerateTitle(
     args: ThreadActionArgs,
   ): Promise<ThreadMutationResult>;
+  /**
+   * Download the thread as a thread file: zstd-compressed JSONL with a header
+   * line, then the thread's rows, every event in sequence order and its
+   * attachments. A deleted thread can still be exported until its purge
+   * starts. Experimental: see docs/api_to_audit.md.
+   */
+  experimental_export(args: ThreadActionArgs): Promise<Uint8Array>;
+  /**
+   * Import a thread file: recreates a deleted thread in its project. A
+   * recreated archived thread counts as archived now. Rejects a thread that
+   * still exists or is still being deleted, and a file whose project is not on
+   * this server.
+   * Experimental: see docs/api_to_audit.md.
+   */
+  experimental_import(args: ThreadImportArgs): Promise<ThreadImportResult>;
   updatePluginMetadata(
     args: ThreadPluginMetadataUpdateArgs,
   ): Promise<ThreadPluginMetadataResult>;
   queue: ThreadQueueArea;
   interactions: ThreadInteractionsArea;
+  /**
+   * Threads that match every filter given. Pass `limit` for a single page, or
+   * omit it to follow continuation cursors across all pages. `threadIds` reads
+   * up to 200 threads by ID in one call, which is how to read the status of
+   * many threads at once.
+   */
   list(args?: ThreadListArgs): Promise<ThreadListResult>;
   experimental_listSummaries(
     args?: ThreadListArgs,
@@ -687,18 +896,31 @@ export interface ThreadsArea {
     args: ThreadResolveMentionsArgs,
   ): Promise<ThreadResolveMentionsResult>;
   /**
-   * Ask the environment provider to restore the destroyed workspace of a
+   * Ask the environment provider to restore the destroyed environment of a
    * thread and attach it; the provider decides what restoring means, such as
    * checking the recorded branch out again. Sends fail until this runs. Starts
-   * no turn: the thread settles back to `idle` once the workspace is ready.
+   * no turn: the thread settles back to `idle` once the environment is ready.
    * Refused unless the thread's `canRestoreEnvironment` is true.
    */
   restoreEnvironment(
     args: ThreadActionArgs,
   ): Promise<ThreadRestoreEnvironmentResult>;
+  /**
+   * Re-submit a failed turn. The retry is an ordinary dispatch attempt, so a
+   * `sendAt` in the future queues it on the clock and a `message.dispatch` hook
+   * can still hold it; the response says which of the two happened. Refused
+   * unless the thread's `failedTurn` is set and its `retryQueued` is false.
+   */
   retry(args: ThreadRetryArgs): Promise<ThreadRetryResult>;
   search(args: ThreadSearchArgs): Promise<ThreadSearchResult>;
   send(args: ThreadSendArgs): Promise<ThreadSendResult>;
+  /**
+   * Start a thread with its first message. `environment` says where it
+   * works. A provider that runs in the bb server (`placement: "server"`, such
+   * as bb harness) has no environment, so for it `environment` is not made or
+   * reused: anything but `project-default` is a hint the agent is told once,
+   * with the first message, and `project-default` leaves the agent to decide.
+   */
   spawn(args: ThreadSpawnArgs): Promise<ThreadSpawnResult>;
   /**
    * Stop the thread's work and release its loaded runtime. An explicit stop
@@ -726,6 +948,17 @@ export interface ThreadsArea {
   experimental_headState(
     args: ThreadStatusArgs,
   ): Promise<ThreadHeadStateResult>;
+  /**
+   * A page of the thread's timeline, the rows the app shows: the latest page
+   * unless a cursor is given. `beforeAnchorSeq` and `beforeAnchorId` are that
+   * cursor and go together: both come from `timelinePage.olderCursor` of the
+   * page read before, unchanged (`anchorSeq` may also be a decimal string),
+   * and there is no older page once `olderCursor` is null. They are not an
+   * event sequence to choose: for the messages around one sequence use
+   * `threads.message`, and for stored events `threads.events.list`. With
+   * `afterTag`, the `tag` of an earlier read, the result can be the `delta`
+   * since that read instead of a page.
+   */
   timeline(
     args: ThreadTimelineArgs & { afterTag?: undefined },
   ): Promise<ThreadTimelineResult>;
@@ -835,6 +1068,12 @@ function countQuery(args: ThreadCountArgs | undefined): ThreadCountQuery {
       ? {}
       : { parentThreadId: args.parentThreadId }),
     ...(args?.groupBy === undefined ? {} : { groupBy: args.groupBy }),
+    ...(args?.includeArchived === undefined
+      ? {}
+      : { includeArchived: booleanQueryValue(args.includeArchived) }),
+    ...(args?.includeHidden === undefined
+      ? {}
+      : { includeHidden: booleanQueryValue(args.includeHidden) }),
   };
 }
 
@@ -930,11 +1169,32 @@ function forkJson(args: ThreadForkArgs): ForkThreadRequest {
   };
 }
 
+function requireThreadIds(
+  method: string,
+  args: { threadIds: readonly string[] },
+): string[] {
+  const given: unknown = args.threadIds;
+  if (!Array.isArray(given)) {
+    const mistaken =
+      given === undefined && "threadId" in args ? ", not threadId" : "";
+    throw new TypeError(
+      `threads.${method} takes threadIds${mistaken}: an array of 1 to 200 thread IDs, [id] for one thread.`,
+    );
+  }
+  return [...args.threadIds];
+}
+
 function eventsListQuery(args: ThreadEventsListArgs): ThreadEventsQuery {
   return {
-    ...(args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}),
-    ...(args.beforeSeq !== undefined ? { beforeSeq: args.beforeSeq } : {}),
-    ...(args.limit !== undefined ? { limit: args.limit } : {}),
+    ...(args.afterSeq !== undefined
+      ? { afterSeq: decimalQueryValue(args.afterSeq) }
+      : {}),
+    ...(args.beforeSeq !== undefined
+      ? { beforeSeq: decimalQueryValue(args.beforeSeq) }
+      : {}),
+    ...(args.limit !== undefined
+      ? { limit: decimalQueryValue(args.limit) }
+      : {}),
     ...(args.order !== undefined ? { order: args.order } : {}),
     ...(args.types !== undefined ? { types: args.types.join(",") } : {}),
   };
@@ -942,15 +1202,17 @@ function eventsListQuery(args: ThreadEventsListArgs): ThreadEventsQuery {
 
 function eventWaitQuery(args: ThreadEventWaitArgs): ThreadEventWaitQuery {
   return {
-    ...(args.afterSeq !== undefined ? { afterSeq: args.afterSeq } : {}),
+    ...(args.afterSeq !== undefined
+      ? { afterSeq: decimalQueryValue(args.afterSeq) }
+      : {}),
     type: args.type,
-    waitMs: args.waitMs,
+    waitMs: decimalQueryValue(args.waitMs),
   };
 }
 
 function searchQuery(args: ThreadSearchArgs): ThreadSearchQuery {
   return {
-    limitPerGroup: args.limitPerGroup,
+    limitPerGroup: decimalQueryValue(args.limitPerGroup),
     query: args.query,
   };
 }
@@ -958,26 +1220,22 @@ function searchQuery(args: ThreadSearchArgs): ThreadSearchQuery {
 function timelineQuery(args: ThreadTimelineArgs): ThreadTimelineQuery {
   return {
     ...(args.deferContent !== undefined
-      ? { deferContent: args.deferContent }
+      ? { deferContent: booleanQueryValue(args.deferContent) }
       : {}),
     ...(args.includeNestedRows !== undefined
-      ? { includeNestedRows: args.includeNestedRows }
+      ? { includeNestedRows: booleanQueryValue(args.includeNestedRows) }
       : {}),
     ...(args.segmentLimit !== undefined
-      ? { segmentLimit: args.segmentLimit }
+      ? { segmentLimit: decimalQueryValue(args.segmentLimit) }
       : {}),
     ...(args.beforeAnchorSeq !== undefined
-      ? { beforeAnchorSeq: args.beforeAnchorSeq }
+      ? { beforeAnchorSeq: decimalQueryValue(args.beforeAnchorSeq) }
       : {}),
     ...(args.beforeAnchorId !== undefined
       ? { beforeAnchorId: args.beforeAnchorId }
       : {}),
     ...(args.afterTag !== undefined ? { afterTag: args.afterTag } : {}),
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function resolveThreadWaitTarget(args: ThreadWaitArgs): ThreadWaitTarget {
@@ -993,7 +1251,6 @@ function resolveThreadWaitTarget(args: ThreadWaitArgs): ThreadWaitTarget {
 }
 
 function validateThreadWaitArgs(args: ThreadWaitArgs): {
-  pollIntervalMs: number;
   target: ThreadWaitTarget;
   timeoutMs: number;
 } {
@@ -1003,15 +1260,7 @@ function validateThreadWaitArgs(args: ThreadWaitArgs): {
       "Timeout must be a non-negative number of milliseconds.",
     );
   }
-  const pollIntervalMs =
-    args.pollIntervalMs ?? DEFAULT_THREAD_WAIT_POLL_INTERVAL_MS;
-  if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1) {
-    throw new RangeError(
-      "Poll interval must be a positive integer number of milliseconds.",
-    );
-  }
   return {
-    pollIntervalMs,
     target: resolveThreadWaitTarget(args),
     timeoutMs,
   };
@@ -1074,6 +1323,28 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         ),
       )
       .then(withEffectiveDisplayStatus);
+  const waitForStatusChange = async (input: {
+    signal: AbortSignal | undefined;
+    thread: ThreadGetResult;
+    waitMs: number;
+  }): Promise<ThreadGetResult> => {
+    const response = await transport.resolve(
+      transport.api.v1.threads[":id"].status.wait.$get(
+        {
+          param: { id: input.thread.id },
+          query: {
+            notStatus: input.thread.status,
+            waitMs: String(input.waitMs),
+          },
+        },
+        ...signalRequestArgs(input.signal),
+      ),
+    );
+    const statusCode: number = response.status;
+    if (statusCode === 204) return input.thread;
+    const next = (await response.json()) as ThreadGetResult | null;
+    return next == null ? input.thread : withEffectiveDisplayStatus(next);
+  };
   function timeline(
     input: ThreadTimelineArgs & { afterTag?: undefined },
   ): Promise<ThreadTimelineResult>;
@@ -1198,7 +1469,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async delete(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"]["queued-messages"][
           ":queuedMessageId"
         ].$delete({
@@ -1208,7 +1479,6 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           },
         }),
       );
-      return { ok: true };
     },
     async experimental_holdForEdit(input) {
       return transport.readJson(
@@ -1223,7 +1493,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async experimental_releaseEditHold(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"]["queued-messages"][":queuedMessageId"][
           "edit-hold"
         ].$delete({
@@ -1233,7 +1503,6 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           },
         }),
       );
-      return { ok: true };
     },
     async list(input) {
       return transport.readJson(
@@ -1306,6 +1575,50 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           { query: queueListQuery(input) },
           ...signalRequestArgs(input?.signal),
         ),
+      );
+    },
+  };
+  const backgroundTasks: ThreadBackgroundTasksArea = {
+    async list(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["background-tasks"].$get(
+          { param: { id: input.threadId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async stop(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"]["background-tasks"][
+          ":itemId"
+        ].stop.$post({
+          param: { id: input.threadId, itemId: input.itemId },
+        }),
+      );
+    },
+  };
+  const environments: ThreadEnvironmentsArea = {
+    async list(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"].environments.$get(
+          { param: { id: input.threadId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
+    async attach(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"].environments.$post({
+          param: { id: input.threadId },
+          json: { environmentId: input.environmentId },
+        }),
+      );
+    },
+    async detach(input) {
+      return transport.readJson(
+        transport.api.v1.threads[":id"].environments[":environmentId"].$delete({
+          param: { id: input.threadId, environmentId: input.environmentId },
+        }),
       );
     },
   };
@@ -1414,7 +1727,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async delete(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].$delete({
           param: { id: input.threadId },
           json: {
@@ -1422,7 +1735,6 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
           },
         }),
       );
-      return { ok: true };
     },
     async editMessage(input) {
       const { threadId, ...json } = input;
@@ -1445,7 +1757,11 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
     async experimental_listAncestors(input) {
       return transport.readJson(
         transport.api.v1.threads.ancestors.$post(
-          { json: { threadIds: [...input.threadIds] } },
+          {
+            json: {
+              threadIds: requireThreadIds("experimental_listAncestors", input),
+            },
+          },
           ...signalRequestArgs(input.signal),
         ),
       );
@@ -1455,7 +1771,10 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         transport.api.v1.threads.descendants.$post(
           {
             json: {
-              threadIds: [...input.threadIds],
+              threadIds: requireThreadIds(
+                "experimental_listDescendants",
+                input,
+              ),
               ...(input.includeArchived === undefined
                 ? {}
                 : { includeArchived: input.includeArchived }),
@@ -1472,7 +1791,10 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       return transport.readJson(
         transport.api.v1.threads.cascade.$post(
           {
-            json: { threadIds: [...input.threadIds], action: input.action },
+            json: {
+              threadIds: requireThreadIds("experimental_listCascade", input),
+              action: input.action,
+            },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -1485,11 +1807,51 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         }),
       );
     },
+    async experimental_export(input) {
+      const response = await transport.resolve(
+        transport.api.v1.threads[":id"].export.$get(
+          { param: { id: input.threadId } },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    async experimental_import(input) {
+      const form = new FormData();
+      form.set(
+        "file",
+        input.file instanceof Blob
+          ? input.file
+          : new Blob([
+              Uint8Array.from(
+                input.file instanceof Uint8Array
+                  ? input.file
+                  : new Uint8Array(input.file),
+              ),
+            ]),
+        "thread.jsonl.zst",
+      );
+      const baseUrl = transport.baseUrl.replace(/\/$/u, "");
+      const response = await transport.resolve(
+        transport.fetch(`${baseUrl}/api/v1/threads/import`, {
+          body: form,
+          method: "POST",
+          signal: input.signal,
+        }),
+      );
+      return threadImportResponseSchema.parse(await response.json());
+    },
     async experimental_listPluginMetadata(input) {
       return transport.readJson(
         transport.api.v1.threads["plugin-metadata"].$post(
           {
-            json: { pluginId: input.pluginId, threadIds: [...input.threadIds] },
+            json: {
+              pluginId: input.pluginId,
+              threadIds: requireThreadIds(
+                "experimental_listPluginMetadata",
+                input,
+              ),
+            },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -1525,6 +1887,25 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
     },
     queue,
     interactions,
+    async sidebarPage(input = {}) {
+      return transport.readJson(
+        transport.api.v1.threads["sidebar-page"].$get(
+          {
+            query: {
+              ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+              ...(input.sectionId === undefined
+                ? {}
+                : { sectionId: input.sectionId }),
+              ...(input.unsectioned ? { unsectioned: "true" as const } : {}),
+              ...(input.limit === undefined
+                ? {}
+                : { limit: String(input.limit) }),
+            },
+          },
+          ...signalRequestArgs(input.signal),
+        ),
+      );
+    },
     list(input) {
       return readThreadListPages(args, input, undefined, fullThreadListRows);
     },
@@ -1617,7 +1998,7 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         transport.api.v1.threads[":id"]["prompt-history"].$get(
           {
             param: { id: input.threadId },
-            query: { limit: input.limit },
+            query: { limit: decimalQueryValue(input.limit) },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -1685,10 +2066,10 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
     },
     async send(input) {
       return transport.readJson(
-        transport.api.v1.threads[":id"].send.$post({
-          param: { id: input.threadId },
-          json: sendJson(input),
-        }),
+        transport.api.v1.threads[":id"].send.$post(
+          { param: { id: input.threadId }, json: sendJson(input) },
+          { headers: { [IDEMPOTENCY_KEY_HEADER]: createIdempotencyKey() } },
+        ),
       );
     },
     async restoreEnvironment(input) {
@@ -1714,46 +2095,43 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async stop(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].stop.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     async compact(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].compact.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     async clearContext(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].context.clear.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     async cancelPlan(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].plan.cancel.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     async clearGoal(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].goal.clear.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     tabs,
+    experimental_backgroundTasks: backgroundTasks,
+    experimental_environments: environments,
     async context(input) {
       return transport.readJson(
         transport.api.v1.threads[":id"].context.$get(
@@ -1778,14 +2156,14 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
             param: { id: input.threadId },
             query: {
               turnId: input.turnId,
-              sourceSeqStart: input.sourceSeqStart,
-              sourceSeqEnd: input.sourceSeqEnd,
+              sourceSeqStart: decimalQueryValue(input.sourceSeqStart),
+              sourceSeqEnd: decimalQueryValue(input.sourceSeqEnd),
               ...(input.beforeCursor === undefined
                 ? {}
                 : { beforeCursor: input.beforeCursor }),
               ...(input.deferContent === undefined
                 ? {}
-                : { deferContent: input.deferContent }),
+                : { deferContent: booleanQueryValue(input.deferContent) }),
               ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
             },
           },
@@ -1798,7 +2176,10 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         transport.api.v1.threads[":id"]["thread-storage"].files.$get(
           {
             param: { id: input.threadId },
-            query: { query: input.query, limit: input.limit },
+            query: {
+              query: input.query,
+              limit: decimalQueryValue(input.limit),
+            },
           },
           ...signalRequestArgs(input.signal),
         ),
@@ -1821,9 +2202,9 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
             param: { id: input.threadId },
             query: {
               query: input.query,
-              limit: input.limit,
-              includeFiles: input.includeFiles,
-              includeDirectories: input.includeDirectories,
+              limit: decimalQueryValue(input.limit),
+              includeFiles: booleanQueryValue(input.includeFiles),
+              includeDirectories: booleanQueryValue(input.includeDirectories),
             },
           },
           ...signalRequestArgs(input.signal),
@@ -1831,12 +2212,11 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
       );
     },
     async unarchive(input) {
-      await transport.readVoid(
+      return transport.readJson(
         transport.api.v1.threads[":id"].unarchive.$post({
           param: { id: input.threadId },
         }),
       );
-      return { ok: true };
     },
     async unpin(input) {
       return transport
@@ -1858,23 +2238,14 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
         .then(withEffectiveDisplayStatus);
     },
     async wait(input) {
-      const { pollIntervalMs, target, timeoutMs } =
-        validateThreadWaitArgs(input);
+      const { target, timeoutMs } = validateThreadWaitArgs(input);
       const deadline = Date.now() + timeoutMs;
-      while (true) {
-        if (target.kind === "status") {
-          const thread = await getThread({
-            signal: input.signal,
-            threadId: input.threadId,
-          });
-          if (thread.status === target.status) {
-            return {
-              matched: true,
-              target,
-              thread,
-              threadId: input.threadId,
-            };
-          }
+      if (target.kind === "status") {
+        let thread = await getThread({
+          signal: input.signal,
+          threadId: input.threadId,
+        });
+        while (thread.status !== target.status) {
           const unreachable = isThreadWaitTargetUnreachable(
             thread.status,
             target,
@@ -1894,19 +2265,32 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
               threadId: input.threadId,
             });
           }
-          if (Date.now() >= deadline) {
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
             throw new ThreadWaitTimeoutError({
               pendingRetry,
               target,
               threadId: input.threadId,
             });
           }
-          await sleep(pollIntervalMs);
-          continue;
+          thread = await waitForStatusChange({
+            signal: input.signal,
+            thread,
+            waitMs: Math.ceil(Math.min(remainingMs, THREAD_WAIT_REQUEST_MS)),
+          });
         }
-
+        return {
+          matched: true,
+          target,
+          thread,
+          threadId: input.threadId,
+        };
+      }
+      while (true) {
         const remainingMs = Math.max(0, deadline - Date.now());
-        const waitMs = Math.floor(Math.min(remainingMs, 30_000));
+        const waitMs = Math.floor(
+          Math.min(remainingMs, THREAD_WAIT_REQUEST_MS),
+        );
         const event = await events.wait({
           signal: input.signal,
           threadId: input.threadId,
@@ -1928,7 +2312,6 @@ export function createThreadsArea(args: CreateSdkAreaArgs): ThreadsArea {
             threadId: input.threadId,
           });
         }
-        await sleep(pollIntervalMs);
       }
     },
   };

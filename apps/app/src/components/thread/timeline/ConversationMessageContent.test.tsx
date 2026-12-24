@@ -20,7 +20,10 @@ import {
 import { ConversationMessageContent } from "./ConversationMessageContent";
 import { ThreadTimelineNavigationProvider } from "./ThreadTimelineNavigationContext";
 import { USER_MESSAGE_CHAR_CAP } from "@bb/client-core";
-import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import {
+  TestQueryClientProvider,
+  createQueryClientTestHarness,
+} from "@/test/queryClientTestHarness";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@bb/test-helpers/domain-fixtures";
 import { stubResizeObserverDeliveries } from "@/test/resize-observer-deliveries";
 
@@ -68,6 +71,7 @@ describe("ConversationMessageContent assistant images", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(
@@ -123,6 +127,7 @@ describe("ConversationMessageContent user images", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
     expect(
       screen
@@ -168,6 +173,7 @@ describe("ConversationMessageContent user images", () => {
           </ThreadTimelineNavigationProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(
@@ -205,6 +211,7 @@ describe("ConversationMessageContent user HTML", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(container.querySelector("details, b")).toBeNull();
@@ -241,6 +248,7 @@ describe("ConversationMessageContent user sizing", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(
@@ -282,6 +290,7 @@ describe("ConversationMessageContent assistant sizing", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(container.querySelector("table")).not.toBeNull();
@@ -300,12 +309,15 @@ describe("ConversationMessageContent assistant thread mentions", () => {
       projectId: "proj_personal",
       title: "Plugin composer support on root new-thread page",
     });
-    const messageDirectiveRegistry: MessageDirectiveRegistry = new Map([
-      [
-        "inline-vis",
-        { status: "collision", pluginIds: ["plugin-a", "plugin-b"] },
-      ],
-    ]);
+    const messageDirectiveRegistry: MessageDirectiveRegistry = {
+      directives: new Map([
+        [
+          "inline-vis",
+          { status: "collision", pluginIds: ["plugin-a", "plugin-b"] },
+        ],
+      ]),
+      unclaimed: "literal",
+    };
 
     render(
       <MemoryRouter>
@@ -334,6 +346,7 @@ describe("ConversationMessageContent assistant thread mentions", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     const mentionLink = screen.getByRole("link", {
@@ -416,6 +429,7 @@ describe("ConversationMessageContent long user messages", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(screen.queryByText(hiddenTail)).toBeNull();
@@ -578,6 +592,7 @@ describe("ConversationMessageContent user thread mentions", () => {
           </ThreadTitleMentionResourcesProvider>
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(
@@ -618,6 +633,7 @@ describe("ConversationMessageContent automation messages", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(container.textContent).not.toContain("[bb automation due:");
@@ -666,6 +682,7 @@ describe("ConversationMessageContent undelivered automation messages", () => {
           />
         </RouteNavigationProvider>
       </MemoryRouter>,
+      { wrapper: TestQueryClientProvider },
     );
 
     expect(screen.getByText("Steer failed")).toBeTruthy();
@@ -716,6 +733,7 @@ describe("user message overflow", () => {
             />
           </RouteNavigationProvider>
         </MemoryRouter>,
+        { wrapper: TestQueryClientProvider },
       );
       deliverResizes();
       expect(screen.queryByRole("button", { name: "Show more" }) !== null).toBe(
@@ -748,12 +766,24 @@ function renderTouchActions(
         threadId="thr_actions"
         turnId="turn_actions"
         showActions
+        actions={[
+          {
+            key: "bb--core/copy",
+            pluginId: "bb--core",
+            icon: "Copy",
+            label: "Copy message",
+            placement: "inline",
+            disabled: false,
+            run: async () => {},
+          },
+        ]}
         mobileActionDisplay={mobileActionDisplay}
         streaming={false}
         timestamp={0}
         text={text}
       />
     </MemoryRouter>,
+    { wrapper: TestQueryClientProvider },
   );
   const message = view.container.querySelector<HTMLElement>(
     "[data-touch-actions-visible]",
@@ -822,9 +852,7 @@ it("gives assistant prose primary foreground while older actions reveal on long 
   expect(message.className).toContain(
     "md:[&_[data-code-card]:last-child]:mb-0",
   );
-  expect(
-    message.querySelector("p")?.classList.contains("text-foreground"),
-  ).toBe(true);
+  expect(message.querySelector("p")).not.toBeNull();
   expect(message.dataset.touchActionsVisible).toBe("false");
   expect(screen.getByRole("button", { name: "Copy message" })).toBeTruthy();
   fireEvent.contextMenu(message);

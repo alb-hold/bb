@@ -15,6 +15,7 @@ import {
   CONNECT_SURFACE_LIMIT_MS,
   CONNECT_TIMEOUT_MS,
   createUpstreamTransport,
+  isHostUnreachableTransportError,
   transportErrorCode,
 } from "./upstream-transport.js";
 
@@ -430,3 +431,47 @@ it("connects through IPv4 without waiting a window when the IPv6 address is unus
   expect(result.text).toBe("OK");
   expect(result.elapsedMs).toBeLessThan(CONNECT_ATTEMPT_TIMEOUT_MS + 1_000);
 }, 20_000);
+
+it("classifies host-unreachable errors including AggregateError causes separately from per-connection failures", () => {
+  for (const code of [
+    "ETIMEDOUT",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+  ]) {
+    const error = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("boom"), { code }),
+    });
+    expect(transportErrorCode(error)).toBe(code);
+    expect(isHostUnreachableTransportError(error)).toBe(true);
+  }
+  const happyEyeballs = new TypeError("fetch failed", {
+    cause: new AggregateError(
+      [
+        Object.assign(new Error("ipv6"), { code: "ENETUNREACH" }),
+        Object.assign(new Error("ipv4"), { code: "ETIMEDOUT" }),
+      ],
+      "",
+    ),
+  });
+  expect(transportErrorCode(happyEyeballs)).toBe("ENETUNREACH");
+  expect(isHostUnreachableTransportError(happyEyeballs)).toBe(true);
+  for (const code of [
+    "ECONNRESET",
+    "UND_ERR_SOCKET",
+    "ERR_HTTP2_INVALID_SESSION",
+    "UND_ERR_HEADERS_TIMEOUT",
+  ]) {
+    const error = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("boom"), { code }),
+    });
+    expect(transportErrorCode(error)).toBe(code);
+    expect(isHostUnreachableTransportError(error)).toBe(false);
+  }
+  expect(isHostUnreachableTransportError(new TypeError("fetch failed"))).toBe(
+    false,
+  );
+});

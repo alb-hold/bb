@@ -1,15 +1,11 @@
 import { useAppCommandHandler } from "@/components/commands/AppCommandProvider";
-import { formatRelativeTime } from "@/lib/relative-time";
 import { defineSplit } from "@/lib/define-split";
 import {
   toggleNotificationCenter,
   useNotificationCenterState,
 } from "@/lib/notifications/notification-store";
 
-const NotificationCenterView = defineSplit<{
-  open: boolean;
-  formatTime: typeof formatRelativeTime;
-}>({
+const NotificationCenterPanel = defineSplit<{ open: boolean }>({
   id: "notification-center",
   load: () =>
     import("./NotificationCenterView").then(
@@ -23,9 +19,11 @@ const NotificationCenterView = defineSplit<{
 
 export function NotificationCenter() {
   const { open } = useNotificationCenterState();
+
   useAppCommandHandler("notifications.open", () => {
     toggleNotificationCenter();
     return true;
   });
-  return <NotificationCenterView open={open} formatTime={formatRelativeTime} />;
+
+  return <NotificationCenterPanel open={open} />;
 }

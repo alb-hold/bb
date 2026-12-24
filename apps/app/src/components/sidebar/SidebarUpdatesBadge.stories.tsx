@@ -7,7 +7,7 @@ import type {
 } from "@bb/host-daemon-contract";
 import type {
   HostProviderCliInstallJob,
-  InstalledPlugin,
+  PluginShellSummary,
   PluginUpdateJob,
   SystemAppUpdateStatus,
   SystemConfigResponse,
@@ -30,16 +30,17 @@ import { MachinesSettingsSection } from "@/components/settings/MachinesSettingsS
 import { UpdatesSettingsSection } from "@/components/settings/UpdatesSettingsSection";
 import { SettingsStoryChrome } from "../../../.ladle/story-settings-chrome";
 import { AppLayoutSidebar } from "@/components/layout/AppLayoutSidebar";
+import { resolveRouteSidebar } from "@/components/layout/routeSidebar";
 import {
   hostProviderCliStatusQueryKey,
-  pluginListQueryKey,
+  pluginShellSummaryQueryKey,
   pluginUpdateJobsQueryKey,
   systemAppUpdateQueryKey,
   systemConfigQueryKey,
   systemVersionQueryKey,
 } from "@/hooks/queries/query-keys";
 import { sdk } from "@/lib/sdk";
-import { makeInstalledPlugin } from "@/test/fixtures/plugins";
+import { makePluginShellSummary } from "@/test/fixtures/plugins";
 
 export default { title: "sidebar/Updates badge" };
 
@@ -93,9 +94,9 @@ const PLUGIN_UPDATES = [
   },
 ] as const;
 
-function installedPlugins(pending: ReadonlySet<string>): InstalledPlugin[] {
+function installedPlugins(pending: ReadonlySet<string>): PluginShellSummary[] {
   return PLUGIN_UPDATES.map((plugin) =>
-    makeInstalledPlugin({
+    makePluginShellSummary({
       id: plugin.id,
       name: plugin.name,
       icon: plugin.icon,
@@ -181,7 +182,7 @@ function seedScenario(queryClient: QueryClient, scenario: Scenario): void {
     providerStatus({}),
   );
   queryClient.setQueryData(
-    pluginListQueryKey(true),
+    pluginShellSummaryQueryKey(),
     installedPlugins(
       new Set(scenario.plugins ? PLUGIN_UPDATES.map(({ id }) => id) : []),
     ),
@@ -322,7 +323,7 @@ function useSimulatedUpdates(scenario: Scenario): void {
       }
       if (pendingPlugins.delete(pluginId)) {
         queryClient.setQueryData(
-          pluginListQueryKey(true),
+          pluginShellSummaryQueryKey(),
           installedPlugins(pendingPlugins),
         );
       }
@@ -417,21 +418,21 @@ function ScenarioStage({ scenario }: { scenario: Scenario }) {
       }
     >
       <SeededScenario scenario={scenario}>
-        {pathname === "/settings/updates" ? (
-          <SettingsStoryChrome activeSection="updates">
-            <UpdatesSettingsSection />
-          </SettingsStoryChrome>
-        ) : (
-          <SidebarProvider className="h-screen bg-background">
-            <AppLayoutSidebar
-              routeSidebar={null}
-              isSettingsActive={false}
-              isResizing={false}
-              onResizeMouseDown={() => {}}
-              settingsRoutePath="/settings/updates"
-              backToAppRoutePath={null}
-            />
-            <SidebarInset>
+        <SidebarProvider className="h-screen bg-background">
+          <AppLayoutSidebar
+            routeSidebar={resolveRouteSidebar(pathname, null)}
+            isSettingsActive={pathname === "/settings/updates"}
+            isResizing={false}
+            onResizeMouseDown={() => {}}
+            settingsRoutePath="/settings/updates"
+            backToAppRoutePath={null}
+          />
+          <SidebarInset>
+            {pathname === "/settings/updates" ? (
+              <main className="p-6">
+                <UpdatesSettingsSection />
+              </main>
+            ) : (
               <main className="space-y-3 p-6">
                 <SidebarTrigger />
                 <h1 className="text-lg font-semibold">{scenario.title}</h1>
@@ -439,9 +440,9 @@ function ScenarioStage({ scenario }: { scenario: Scenario }) {
                   {scenario.description}
                 </p>
               </main>
-            </SidebarInset>
-          </SidebarProvider>
-        )}
+            )}
+          </SidebarInset>
+        </SidebarProvider>
       </SeededScenario>
     </SettingsStoryFixtures>
   );

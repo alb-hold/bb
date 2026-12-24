@@ -32,6 +32,11 @@ export function threadCommandFailureCopyForInterruption(
         detail:
           "Provider stopped sending progress while the thread was running",
       };
+    case "server-restarted":
+      return {
+        message: `${THREAD_INTERRUPTION_TITLE_PREFIX}the bb server restarted`,
+        detail: THREAD_INTERRUPTION_RETRY_DETAIL,
+      };
     default:
       return assertNever(reason);
   }

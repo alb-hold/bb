@@ -32,11 +32,13 @@ export function isReadableProviderEnvironmentEntry(
 export function maskResolvedProviderEnvironmentEntries(
   entries: readonly ResolvedProviderEnvironmentEntry[],
 ): ResolvedProviderEnvironmentEntry[] {
-  return entries.map((entry) =>
-    isReadableProviderEnvironmentEntry(entry)
-      ? entry
-      : { ...entry, value: { masked: true } },
-  );
+  return entries.map((entry) => {
+    if (isReadableProviderEnvironmentEntry(entry)) {
+      return entry;
+    }
+    const { value: _value, ...rest } = entry;
+    return rest;
+  });
 }
 
 export function maskResolvedProviderEnvironment<TEvent extends ThreadEvent>(

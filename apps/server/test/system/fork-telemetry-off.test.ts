@@ -10,17 +10,23 @@ const BASE_ENV = {
 } as const;
 
 describe("fork: telemetry is off by default", () => {
-  it("resolves to no PostHog key and no opt-in, with nothing set", () => {
+  it("resolves to no telemetry URL and no opt-in, with nothing set", () => {
     const config = loadServerConfig({ env: { ...BASE_ENV } });
-    expect(config.BB_POSTHOG_API_KEY).toBe("");
+    expect(config.BB_TELEMETRY_URL).toBe("");
     expect(config.BB_TELEMETRY).toBe(false);
   });
 
   it("still lets someone opt in explicitly", () => {
     const config = loadServerConfig({
-      env: { ...BASE_ENV, BB_POSTHOG_API_KEY: "phc_example", BB_TELEMETRY: "true" },
+      env: {
+        ...BASE_ENV,
+        BB_TELEMETRY_URL: "https://example.test/api/telemetry/v1/batch",
+        BB_TELEMETRY: "true",
+      },
     });
-    expect(config.BB_POSTHOG_API_KEY).toBe("phc_example");
+    expect(config.BB_TELEMETRY_URL).toBe(
+      "https://example.test/api/telemetry/v1/batch",
+    );
     expect(config.BB_TELEMETRY).toBe(true);
   });
 
@@ -33,7 +39,7 @@ describe("fork: telemetry is off by default", () => {
     }) as typeof globalThis.fetch;
     try {
       const telemetry = await createTelemetryService({
-        apiKey: loadServerConfig({ env: { ...BASE_ENV } }).BB_POSTHOG_API_KEY,
+        url: loadServerConfig({ env: { ...BASE_ENV } }).BB_TELEMETRY_URL,
         appInstall: null,
         appSurface: "desktop",
         appVersion: "0.42.1",

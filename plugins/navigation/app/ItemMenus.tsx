@@ -214,7 +214,7 @@ export function SidebarNavigationMoreMenu({
         {hidden.map((item) => (
           <DropdownMenuItem
             key={item.id}
-            disabled={item.isDisabled || item.isLoading}
+            disabled={item.isDisabled}
             onSelect={() => {
               searchingThreadsRef.current =
                 item.action.kind === "search-threads";

@@ -1,3 +1,4 @@
+import { mapFilesConcurrently } from "@bb/file-transfer";
 import { execHostFile } from "@bb/process-utils";
 import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
@@ -564,93 +565,285 @@ async function execLsof(
   }
 }
 
-async function inspectLinuxWorkspaceProcesses(
-  workspacePath: string,
-): Promise<{
+interface WorkspaceProcessInspection {
   supported: boolean;
   pids: number[];
   unreadablePids: number[];
   unrelatedUnreadablePids?: number[];
   processCommands?: Record<string, string>;
-}> {
-  const workspace = await canonicalPath(path.resolve(workspacePath));
+}
+
+interface Mount {
+  id: string;
+  device: string;
+  root: string;
+  mountPoint: string;
+}
+
+interface FileLocation {
+  device: string;
+  path: string;
+}
+
+interface MountView {
+  namespace: string;
+  rootMountId: string | undefined;
+  workspace: FileLocation;
+}
+
+function unescapeMountField(value: string): string {
+  return value.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+    String.fromCharCode(Number.parseInt(octal, 8)),
+  );
+}
+
+export function parseMountInfo(text: string): Mount[] | null {
+  const mounts: Mount[] = [];
+  for (const line of text.split("\n")) {
+    if (line === "") continue;
+    const [id, , device, root, mountPoint] = line.split(" ");
+    if (
+      id === undefined ||
+      !/^\d+$/.test(id) ||
+      device === undefined ||
+      !/^\d+:\d+$/.test(device) ||
+      root === undefined ||
+      mountPoint === undefined
+    )
+      return null;
+    mounts.push({
+      id,
+      device,
+      root: unescapeMountField(root),
+      mountPoint: unescapeMountField(mountPoint),
+    });
+  }
+  return mounts.length === 0 ? null : mounts;
+}
+
+function within(child: string, parent: string): boolean {
+  return parent === "/"
+    ? child.startsWith("/")
+    : child === parent || child.startsWith(parent + "/");
+}
+
+export function locateInMounts(
+  value: string,
+  mounts: Mount[],
+): FileLocation | null {
+  let best: Mount | null = null;
+  for (const mount of mounts)
+    if (
+      within(value, mount.mountPoint) &&
+      (best === null || mount.mountPoint.length >= best.mountPoint.length)
+    )
+      best = mount;
+  if (best === null) return null;
+  const rest =
+    best.mountPoint === "/"
+      ? value === "/"
+        ? ""
+        : value
+      : value.slice(best.mountPoint.length);
+  const prefix = best.root === "/" ? "" : best.root;
+  return { device: best.device, path: prefix + rest || "/" };
+}
+
+function rootMountId(mounts: Mount[]): string | undefined {
+  return mounts.filter((mount) => mount.mountPoint === "/").at(-1)?.id;
+}
+
+export function mountsExposeWorkspace(
+  mounts: Mount[],
+  workspace: FileLocation,
+): boolean {
+  return mounts.some(
+    (mount) =>
+      mount.device === workspace.device &&
+      (within(workspace.path, mount.root) ||
+        within(mount.root, workspace.path)),
+  );
+}
+
+async function ownMountView(workspace: string): Promise<MountView | null> {
+  try {
+    const namespace = await readlink("/proc/self/ns/mnt");
+    if (!/^mnt:\[\d+\]$/.test(namespace)) return null;
+    const mounts = parseMountInfo(
+      await readFile("/proc/self/mountinfo", "utf8"),
+    );
+    if (mounts === null) return null;
+    const location = locateInMounts(workspace, mounts);
+    return location === null
+      ? null
+      : { namespace, rootMountId: rootMountId(mounts), workspace: location };
+  } catch {
+    return null;
+  }
+}
+
+async function readProcessMounts(directory: string): Promise<Mount[] | null> {
+  return parseMountInfo(await readFile(`${directory}/mountinfo`, "utf8"));
+}
+
+async function uninspectableAwayFromWorkspace(
+  directory: string,
+  view: MountView,
+): Promise<boolean> {
+  const mounts = await readProcessMounts(directory);
+  if (mounts === null) return false;
+  return (
+    (view.rootMountId !== undefined &&
+      rootMountId(mounts) === view.rootMountId) ||
+    !mountsExposeWorkspace(mounts, view.workspace)
+  );
+}
+
+async function usesWorkspaceFromOtherNamespace(
+  directory: string,
+  paths: string[],
+  view: MountView,
+): Promise<boolean | null> {
+  const mounts = await readProcessMounts(directory);
+  if (mounts === null) return null;
+  return paths.some((value) => {
+    const location = locateInMounts(value.replace(/ \(deleted\)$/, ""), mounts);
+    return (
+      location !== null &&
+      location.device === view.workspace.device &&
+      within(location.path, view.workspace.path)
+    );
+  });
+}
+
+async function inspectLinuxWorkspaceProcesses(
+  workspacePath: string,
+): Promise<WorkspaceProcessInspection> {
+  const workspaceArg = path.resolve(workspacePath);
+  const workspace = await canonicalPath(workspaceArg);
   const uid = process.getuid!();
+  const view = await ownMountView(workspace);
   const processCommands: Record<string, string> = {};
-  const pids: number[] = [];
-  const unreadablePids: number[] = [];
   const metadataTies = new Set<number>();
   const parents = new Map<number, number>();
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue;
-    const pid = Number(entry);
-    const directory = `/proc/${entry}`;
-    try {
-      const cmdline = await readFile(`${directory}/cmdline`, "utf8");
-      if (
-        referencesWorkspace(cmdline, workspace) ||
-        referencesWorkspace(cmdline, path.resolve(workspacePath))
-      )
-        metadataTies.add(pid);
-    } catch {
-      undefined;
-    }
-    try {
-      const status = await readFile(`${directory}/status`, "utf8");
-      const parent = status.match(/^PPid:\s+(\d+)$/m)?.[1];
-      if (parent !== undefined) parents.set(pid, Number(parent));
-      const command = status.match(/^Name:\s+(.+)$/m)?.[1];
-      if (command) processCommands[pid] = command;
-      const uids = status.match(/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m);
-      if (uids === null) {
-        unreadablePids.push(pid);
-        continue;
-      }
-      if (!uids.slice(1).some((value) => Number(value) === uid)) continue;
-      if (/^State:\s+[ZX]/m.test(status)) continue;
-      const links = ["cwd", "root", "exe"];
-      let unreadable = false;
+  const candidatePids = (await readdir("/proc"))
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number);
+
+  const outcomes = await mapFilesConcurrently(
+    candidatePids,
+    async (pid): Promise<"uses-workspace" | "unreadable" | null> => {
+      const directory = `/proc/${pid}`;
       try {
-        const descriptors = await readdir(`${directory}/fd`);
-        links.push(...descriptors.map((descriptor) => `fd/${descriptor}`));
-      } catch (error) {
-        if (!missing(error)) unreadable = true;
+        const cmdline = await readFile(`${directory}/cmdline`, "utf8");
+        if (
+          referencesWorkspace(cmdline, workspace) ||
+          referencesWorkspace(cmdline, workspaceArg)
+        )
+          metadataTies.add(pid);
+      } catch {
+        undefined;
       }
-      let matched = false;
-      for (const link of links) {
+      try {
+        const status = await readFile(`${directory}/status`, "utf8");
+        const parent = status.match(/^PPid:\s+(\d+)$/m)?.[1];
+        if (parent !== undefined) parents.set(pid, Number(parent));
+        const command = status.match(/^Name:\s+(.+)$/m)?.[1];
+        if (command) processCommands[pid] = command;
+        const uids = status.match(/^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)/m);
+        if (uids === null) return "unreadable";
+        if (!uids.slice(1).some((value) => Number(value) === uid)) return null;
+        if (/^State:\s+[ZX]/m.test(status)) return null;
+
+        const links = ["cwd", "root", "exe"];
+        let unreadable = false;
         try {
-          if (underWorkspace(await readlink(`${directory}/${link}`), workspace))
-            matched = true;
+          const descriptors = await readdir(`${directory}/fd`);
+          links.push(...descriptors.map((descriptor) => `fd/${descriptor}`));
         } catch (error) {
           if (!missing(error)) unreadable = true;
         }
-      }
-      if (matched) {
-        pids.push(pid);
-        continue;
-      }
-      const maps = await readFile(`${directory}/maps`, "utf8");
-      const mappedPaths = maps.split("\n").flatMap((line) => {
-        const match = line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/);
-        return match === null ? [] : [match[1]!];
-      });
-      if (
-        mappedPaths.some((value) =>
-          underWorkspace(value, workspace.replace(/\n/g, "\\012")),
-        )
-      )
-        pids.push(pid);
-      else if (unreadable) unreadablePids.push(pid);
-    } catch (error) {
-      if (missing(error)) {
-        try {
-          await stat(directory);
-        } catch (gone) {
-          if (missing(gone)) continue;
+        const resolvedLinks: string[] = [];
+        for (const link of links) {
+          try {
+            resolvedLinks.push(await readlink(`${directory}/${link}`));
+          } catch (error) {
+            if (!missing(error)) unreadable = true;
+          }
         }
+        let mappedPaths: string[] = [];
+        try {
+          const maps = await readFile(`${directory}/maps`, "utf8");
+          mappedPaths = maps.split("\n").flatMap((line) => {
+            const match = line.match(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\/.*)$/);
+            return match === null ? [] : [match[1]!];
+          });
+        } catch (error) {
+          if (missing(error)) throw error;
+          unreadable = true;
+        }
+
+        const namespace =
+          view === null
+            ? null
+            : await readlink(`${directory}/ns/mnt`).catch(() => null);
+        if (
+          view !== null &&
+          namespace !== null &&
+          namespace !== view.namespace
+        ) {
+          const uses = await usesWorkspaceFromOtherNamespace(
+            directory,
+            [
+              ...resolvedLinks,
+              ...mappedPaths.map((value) => value.replace(/\\012/g, "\n")),
+            ],
+            view,
+          );
+          if (uses === true) return "uses-workspace";
+          if (uses === null) unreadable = true;
+        } else if (
+          resolvedLinks.some((value) => underWorkspace(value, workspace)) ||
+          mappedPaths.some((value) =>
+            underWorkspace(value, workspace.replace(/\n/g, "\\012")),
+          )
+        ) {
+          return "uses-workspace";
+        }
+
+        if (unreadable) {
+          if (Number(uids[2]) !== uid) return null;
+          if (view !== null) {
+            try {
+              if (await uninspectableAwayFromWorkspace(directory, view))
+                return null;
+            } catch (mountError) {
+              if (missing(mountError)) throw mountError;
+            }
+            metadataTies.add(pid);
+          }
+          return "unreadable";
+        }
+        return null;
+      } catch (error) {
+        if (missing(error)) {
+          try {
+            await stat(directory);
+          } catch (gone) {
+            if (missing(gone)) return null;
+          }
+        }
+        return "unreadable";
       }
-      unreadablePids.push(pid);
-    }
-  }
+    },
+  );
+
+  const pids = candidatePids.filter(
+    (_, index) => outcomes[index] === "uses-workspace",
+  );
+  const unreadablePids = candidatePids.filter(
+    (_, index) => outcomes[index] === "unreadable",
+  );
   const separated = separateUnreadableProcesses(
     pids,
     unreadablePids,

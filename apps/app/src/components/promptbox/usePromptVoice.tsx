@@ -147,6 +147,7 @@ export function usePromptVoice(
     microphoneWarning: voice?.microphoneWarning ?? null,
     isSupported: voice?.isSupported ?? support.isSupported,
     stream: voice?.stream ?? null,
+    levels: voice?.levels ?? null,
     failedRecordings: voice?.failedRecordings ?? [],
     ...actions,
     runtime: !runtimeReady ? null : (

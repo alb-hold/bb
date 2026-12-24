@@ -3,15 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import type { Environment, JsonValue } from "@bb/domain";
-
+import { IDEMPOTENCY_KEY_HEADER } from "@bb/server-contract";
 import { createBbSdk } from "../src/core.js";
 
 import { createHttpTransport } from "../src/transport-http.js";
-
-import { ThreadWaitTimeoutError } from "../src/areas/threads.js";
-
+import {
+  ThreadWaitTimeoutError,
+  type ThreadListArgs,
+} from "../src/areas/threads.js";
+import type { EnvironmentListArgs } from "../src/areas/environments.js";
 import { TERMINAL_ATTENTION_CONTRACT_CASES } from "../../test-helpers/src/terminal-attention-contract.js";
-
 import type { FetchImplementation } from "../src/response.js";
 
 interface CapturedRequest {
@@ -40,6 +41,7 @@ function makeEnvironment(overrides: EnvironmentOverrides = {}): Environment {
     projectId: "proj_test",
     hostId: "host_test",
     path: "/workspace",
+    additionalPaths: [],
     isGitRepo: true,
     isWorktree: false,
     baseBranch: null,
@@ -47,12 +49,14 @@ function makeEnvironment(overrides: EnvironmentOverrides = {}): Environment {
     defaultBranch: null,
     mergeBaseBranch: null,
     status: "ready",
+    statusMessage: null,
     environmentProviderId: null,
     environmentProviderSelection: null,
     environmentProviderInstanceKey: null,
     lifecycle: { phase: "active", retireAt: null, teardown: null },
     hostLifecycle: "active",
     managed: false,
+    heldBy: null,
     workspaceProvisionType: null,
     createdAt: 1,
     updatedAt: 2,
@@ -504,7 +508,9 @@ describe("@bb/sdk", () => {
   });
 
   it("passes an optional native activity report credential as a header", async () => {
-    const queue = createFetchQueue([{ body: { ok: true } }]);
+    const queue = createFetchQueue([
+      { body: { ok: true, progress: "complete" } },
+    ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
         baseUrl: "http://bb.test",
@@ -519,7 +525,7 @@ describe("@bb/sdk", () => {
         state: "working",
         authorization: "Bearer synthetic-sdk-test-credential",
       }),
-    ).resolves.toEqual({ ok: true });
+    ).resolves.toEqual({ ok: true, progress: "complete" });
     expect(queue.requests).toEqual([
       {
         authorization: "Bearer synthetic-sdk-test-credential",
@@ -531,7 +537,9 @@ describe("@bb/sdk", () => {
   });
 
   it("sends the optional native assistant reply", async () => {
-    const queue = createFetchQueue([{ body: { ok: true } }]);
+    const queue = createFetchQueue([
+      { body: { ok: true, progress: "complete" } },
+    ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
         baseUrl: "http://bb.test",
@@ -552,9 +560,9 @@ describe("@bb/sdk", () => {
 
   it("sends confirms and closes only when the caller sets them, and keeps an empty list", async () => {
     const queue = createFetchQueue([
-      { body: { ok: true } },
-      { body: { ok: true } },
-      { body: { ok: true } },
+      { body: { ok: true, progress: "complete" } },
+      { body: { ok: true, progress: "complete" } },
+      { body: { ok: true, progress: "complete" } },
     ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
@@ -676,6 +684,7 @@ describe("@bb/sdk", () => {
       },
       maxPermissionMode: "full",
       lastSeenAt: 1,
+      route: null,
       lastRejectedProtocolVersion: null,
       createdAt: 1,
       updatedAt: 1,
@@ -889,7 +898,7 @@ describe("@bb/sdk", () => {
     });
 
     await expect(
-      sdk.threads.list({ signal: controller.signal }),
+      sdk.threads.list({ limit: 10, signal: controller.signal }),
     ).resolves.toEqual([]);
     expect(receivedSignal).toBe(controller.signal);
   });
@@ -1004,6 +1013,26 @@ describe("@bb/sdk", () => {
     expect(queue.requests[0]?.url).toBe(
       "http://bb.test/api/v1/projects?includePersonal=true",
     );
+  });
+
+  it("passes a custom sidebar page size to bootstrap and continuation requests", async () => {
+    const queue = createFetchQueue([
+      { body: {} },
+      { body: { threads: [], nextCursor: null } },
+    ]);
+    const sdk = createBbSdk({
+      transport: createHttpTransport({
+        baseUrl: "http://bb.test",
+        fetch: queue.fetch,
+        runtime: "node",
+      }),
+    });
+    await sdk.projects.sidebarBootstrap({ limit: 25 });
+    await sdk.threads.sidebarPage({ cursor: "next", limit: 25 });
+    expect(queue.requests.map(({ url }) => url)).toEqual([
+      "http://bb.test/api/v1/sidebar-bootstrap?view=compact&limit=25",
+      "http://bb.test/api/v1/threads/sidebar-page?cursor=next&limit=25",
+    ]);
   });
 
   it("sends a complete appearance selection through the theme transport", async () => {
@@ -1462,6 +1491,7 @@ describe("@bb/sdk", () => {
         hostId: "host_remote",
         projectId: "proj_remote",
         providerId: "acp-remote",
+        selectedModel: "model-remote",
       }),
     ).resolves.toMatchObject({ models: [], providers: [] });
 
@@ -1479,7 +1509,7 @@ describe("@bb/sdk", () => {
       {
         bodyText: undefined,
         method: "GET",
-        url: "http://bb.test/api/v1/system/execution-options?hostId=host_remote&projectId=proj_remote&providerId=acp-remote",
+        url: "http://bb.test/api/v1/system/execution-options?hostId=host_remote&projectId=proj_remote&providerId=acp-remote&selectedModel=model-remote",
       },
     ]);
   });
@@ -1488,7 +1518,7 @@ describe("@bb/sdk", () => {
     const usage = {
       codex: { status: "unauthenticated" as const },
       "claude-code": { status: "unauthenticated" as const },
-      "acp-cursor": { status: "unauthenticated" as const },
+      "acp-grok": { status: "unauthenticated" as const },
     };
     const queue = createFetchQueue([{ body: usage }]);
     const sdk = createBbSdk({
@@ -1593,15 +1623,40 @@ describe("@bb/sdk", () => {
     });
 
     await expect(
-      sdk.threads.list({ archived: true, projectId: "proj_123" }),
+      sdk.threads.list({ archived: true, limit: 50, projectId: "proj_123" }),
     ).resolves.toEqual([]);
 
     expect(queue.requests).toEqual([
       {
         bodyText: undefined,
         method: "GET",
-        url: "http://bb.test/api/v1/threads?projectId=proj_123&archived=true&limit=100",
+        url: "http://bb.test/api/v1/threads?projectId=proj_123&archived=true&limit=50",
       },
+    ]);
+  });
+
+  it("still lists when a plugin built before limit was required passes no arguments", async () => {
+    const queue = createFetchQueue([{ body: [] }, { body: [] }]);
+    const sdk = createBbSdk({
+      transport: createHttpTransport({
+        baseUrl: "http://bb.test",
+        fetch: queue.fetch,
+        runtime: "node",
+      }),
+    });
+    const listThreadsUntyped = sdk.threads.list as (
+      args?: ThreadListArgs,
+    ) => Promise<unknown>;
+    const listEnvironmentsUntyped = sdk.environments.list as (
+      args?: EnvironmentListArgs,
+    ) => Promise<unknown>;
+
+    await expect(listThreadsUntyped()).resolves.toEqual([]);
+    await expect(listEnvironmentsUntyped()).resolves.toEqual([]);
+
+    expect(queue.requests.map((request) => request.url)).toEqual([
+      "http://bb.test/api/v1/threads?limit=100",
+      "http://bb.test/api/v1/environments",
     ]);
   });
 
@@ -1615,12 +1670,12 @@ describe("@bb/sdk", () => {
       }),
     });
 
-    await sdk.threads.list({ threadIds: ["thr_a", "thr_b"] });
-    await sdk.threads.list({ threadIds: [] });
+    await sdk.threads.list({ limit: 200, threadIds: ["thr_a", "thr_b"] });
+    await sdk.threads.list({ limit: 200, threadIds: [] });
 
     expect(queue.requests.map((request) => request.url)).toEqual([
-      "http://bb.test/api/v1/threads?threadIds=thr_a%2Cthr_b",
-      "http://bb.test/api/v1/threads?threadIds=",
+      "http://bb.test/api/v1/threads?threadIds=thr_a%2Cthr_b&limit=200",
+      "http://bb.test/api/v1/threads?threadIds=&limit=200",
     ]);
   });
 
@@ -2188,14 +2243,14 @@ describe("@bb/sdk", () => {
       }),
     });
 
-    await sdk.threads.list({ includeHidden: true });
+    await sdk.threads.list({ includeHidden: true, limit: 10 });
     await sdk.threads.update({
       threadId: "thr_hidden",
       visibility: "hidden",
     });
 
     expect(queue.requests[0]?.url).toBe(
-      "http://bb.test/api/v1/threads?includeHidden=true&limit=100",
+      "http://bb.test/api/v1/threads?includeHidden=true&limit=10",
     );
     expect(JSON.parse(queue.requests[1]?.bodyText ?? "{}")).toEqual({
       visibility: "hidden",
@@ -2257,6 +2312,35 @@ describe("@bb/sdk", () => {
       }),
       expect.objectContaining({ permissionMode: "full" }),
     ]);
+  });
+
+  it("gives each send its own idempotency key", async () => {
+    const keys: (string | null)[] = [];
+    const sdk = createBbSdk({
+      transport: createHttpTransport({
+        baseUrl: "http://bb.test",
+        fetch: async (_input, init) => {
+          keys.push(new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER));
+          return jsonResponse({
+            body: { ok: true, delivery: "sent", messageSequence: 1 },
+          });
+        },
+        runtime: "node",
+      }),
+    });
+    const send = () =>
+      sdk.threads.send({
+        threadId: "thr_123",
+        input: [{ type: "text", text: "Run the tests", mentions: [] }],
+        mode: "queue-if-active",
+      });
+
+    await send();
+    await send();
+
+    expect(keys[0]).toMatch(/^[0-9a-f]{32}$/u);
+    expect(keys[1]).toMatch(/^[0-9a-f]{32}$/u);
+    expect(keys[1]).not.toBe(keys[0]);
   });
 
   it("submits an atomic message edit", async () => {
@@ -2424,7 +2508,7 @@ describe("@bb/sdk", () => {
     const queue = createFetchQueue([
       { body: [] },
       { body: { ok: true, delivery: "sent" } },
-      { body: null, status: 204 },
+      { body: { ok: true, progress: "complete" } },
     ]);
     const sdk = createBbSdk({
       transport: createHttpTransport({
@@ -2674,6 +2758,7 @@ describe("@bb/sdk", () => {
       provenance: "catalog" as const,
       isOrphanedBuiltin: false,
       catalogEntryId: "notes",
+      offeredBy: null,
       publisherLabel: "BB Community",
       sourceDisplay: "npm · @bb/notes · tracks compatible",
       sourceNotice: null,
@@ -2966,7 +3051,6 @@ describe("@bb/sdk", () => {
         threadId: "thr_wait",
         status: "idle",
         timeoutMs: 1_000,
-        pollIntervalMs: 1,
       }),
     ).resolves.toMatchObject({
       matched: true,
@@ -2974,9 +3058,11 @@ describe("@bb/sdk", () => {
       threadId: "thr_wait",
     });
 
-    expect(queue.requests.map((request) => request.url)).toEqual([
-      "http://bb.test/api/v1/threads/thr_wait",
-      "http://bb.test/api/v1/threads/thr_wait",
+    expect(
+      queue.requests.map((request) => new URL(request.url).pathname),
+    ).toEqual([
+      "/api/v1/threads/thr_wait",
+      "/api/v1/threads/thr_wait/status/wait",
     ]);
   });
 
@@ -2997,7 +3083,6 @@ describe("@bb/sdk", () => {
         threadId: "thr_wait",
         status: "idle",
         timeoutMs: 0,
-        pollIntervalMs: 1,
       }),
     ).rejects.toBeInstanceOf(ThreadWaitTimeoutError);
   });
@@ -3027,6 +3112,29 @@ describe("@bb/sdk", () => {
               scope: "bb-user",
               pluginId: null,
               filePath: "/skills/local-skill/SKILL.md",
+              manageable: true,
+              registrySkillId: null,
+            },
+            {
+              id: `skill_${"b".repeat(64)}`,
+              name: "released-codex-skill",
+              description: null,
+              provider: "codex",
+              scope: "codex-user",
+              pluginId: null,
+              filePath: "/home/u/.codex/skills/released-codex-skill/SKILL.md",
+              manageable: true,
+              registrySkillId: null,
+            },
+            {
+              id: `skill_${"c".repeat(64)}`,
+              name: "shared-skill",
+              description: null,
+              provider: null,
+              providers: ["claude-code", "codex"],
+              scope: "provider-user",
+              pluginId: null,
+              filePath: "/home/u/.agents/skills/shared-skill/SKILL.md",
               manageable: true,
               registrySkillId: null,
             },
@@ -3061,9 +3169,30 @@ describe("@bb/sdk", () => {
       }),
     });
 
-    await expect(
-      sdk.skills.list({ projectId: "proj_123", environmentId: null }),
-    ).resolves.toMatchObject({ skills: [{ name: "local-skill" }] });
+    const listed = await sdk.skills.list({
+      projectId: "proj_123",
+      environmentId: null,
+    });
+    expect(listed).toEqual({
+      skills: [
+        expect.objectContaining({
+          name: "local-skill",
+          provider: null,
+          providers: [],
+        }),
+        expect.objectContaining({
+          name: "released-codex-skill",
+          provider: "codex",
+          providers: ["codex"],
+          scope: "codex-user",
+        }),
+        expect.objectContaining({
+          name: "shared-skill",
+          provider: null,
+          providers: ["claude-code", "codex"],
+        }),
+      ],
+    });
     await expect(sdk.skills.registry.search()).resolves.toMatchObject({
       skills: [registrySkill],
     });

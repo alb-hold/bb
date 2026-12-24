@@ -1,3 +1,4 @@
+import { outputJson } from "../command-result.js";
 import { Command } from "commander";
 import { collectDeclaredSessionOptions, type AvailableModel } from "@bb/domain";
 import type {
@@ -8,7 +9,6 @@ import type {
 import { action } from "../action.js";
 import { createCliBbSdk } from "../client.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
-import { outputJson } from "./helpers.js";
 import { resolveMachineEnvironmentRouting } from "./machine.js";
 
 interface ProviderListCommandOptions {
@@ -65,7 +65,7 @@ function providerListRows(
   });
 }
 
-interface IncludeSelectedOnlyModelArgs {
+interface MergeAvailableModelsArgs {
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
   selectedModel?: string;
@@ -170,13 +170,10 @@ export function registerProviderCommands(
     .description("List available models for a provider")
     .option(
       "--project <id>",
-      "Project whose checkout on the machine the provider reads its models and options from",
+      "Project whose checkout the provider reads its models and options from; without --machine, uses the machine new threads in the project default to",
     )
     .option("--json", "Print machine-readable JSON output")
-    .option(
-      "--selected-model <model>",
-      "Discover reasoning for this model and include it if selected-only",
-    )
+    .option("--selected-model <model>", "Discover reasoning for this model")
     .action(
       action(
         async (
@@ -185,7 +182,7 @@ export function registerProviderCommands(
         ) => {
           if (opts.project !== undefined && opts.environment !== undefined) {
             throw new Error(
-              "Cannot combine --project with --environment; the environment already selects its workspace.",
+              "Cannot combine --project with --environment; the environment already selects its folder.",
             );
           }
           const serverUrl = getUrl();
@@ -205,7 +202,7 @@ export function registerProviderCommands(
               : {}),
           });
           printModelLoadError(executionOptions.modelLoadError);
-          const models = includeSelectedOnlyModel({
+          const models = mergeAvailableModels({
             models: executionOptions.models,
             selectedOnlyModels: executionOptions.selectedOnlyModels,
             selectedModel: opts.selectedModel,
@@ -221,19 +218,16 @@ export function registerProviderCommands(
     );
 }
 
-function includeSelectedOnlyModel(
-  args: IncludeSelectedOnlyModelArgs,
+function mergeAvailableModels(
+  args: MergeAvailableModelsArgs,
 ): AvailableModel[] {
-  if (!args.selectedModel) {
-    return args.models;
-  }
-  if (args.models.some((model) => model.model === args.selectedModel)) {
-    return args.models;
-  }
-  const selectedOnlyModel = args.selectedOnlyModels.find(
+  const promoted = args.selectedOnlyModels.filter(
     (model) => model.model === args.selectedModel,
   );
-  return selectedOnlyModel ? [selectedOnlyModel, ...args.models] : args.models;
+  const remaining = args.selectedOnlyModels.filter(
+    (model) => model.model !== args.selectedModel,
+  );
+  return [...promoted, ...args.models, ...remaining];
 }
 
 function printProviderTable(providerRows: ProviderListRow[]): void {

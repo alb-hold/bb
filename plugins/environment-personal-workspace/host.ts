@@ -9,6 +9,23 @@ import {
   resolveWorkspacePath,
 } from "./host/paths.js";
 import { removeDirectoryTree } from "./host/remove-directory-tree.js";
+import { removeTree } from "./host/remove-tree.js";
+
+const RETRYABLE_REMOVAL_CODES = new Set([
+  "EBUSY",
+  "EMFILE",
+  "ENFILE",
+  "ENOTEMPTY",
+]);
+
+function isRetryableRemovalError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    RETRYABLE_REMOVAL_CODES.has(error.code)
+  );
+}
 
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -49,7 +66,12 @@ export function createPersonalWorkspaceHostEntry() {
             directories: [target],
           });
         }
-        await removeDirectoryTree(target);
+        try {
+          await removeTree(target);
+        } catch (error) {
+          if (!isRetryableRemovalError(error)) throw error;
+          await removeDirectoryTree(target);
+        }
         return { removed: existed };
       },
     },

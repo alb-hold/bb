@@ -1,15 +1,21 @@
 import { Buffer } from "node:buffer";
 import { captureFirstPartyProviderDeclarations } from "@bb/agent-runtime/test";
+import type { PluginProviderDeclaration } from "@get-bb/plugin-sdk";
 import { describe, expect, it } from "vitest";
 import {
   appendStoredThreadEvent,
+  awaitNativeTerminalSessionStart,
   createNativeTerminalThread,
+  createTerminalSession,
+  getNativeTerminalThread,
   noopNotifier,
+  setNativeTerminalThreadTerminal,
   type DbConnection,
 } from "@bb/db";
 import { turnScope } from "@bb/domain";
 import { createMigratedConnection } from "@bb/db/testing";
 import { withTestHarness } from "../../helpers/test-app.js";
+import { configuredAcpProvider } from "../../helpers/provider-registry.js";
 import {
   seedEnvironment,
   seedHostSession,
@@ -58,12 +64,16 @@ async function assignedTranscriptProvider() {
 
 async function readStatus(args: {
   providerId: string;
-  initialStatus: "active" | "idle";
-  expectedStatus: "active" | "idle";
+  initialStatus: "active" | "idle" | "error";
+  expectedStatus: "active" | "idle" | "error";
   priorTurn?: boolean;
   transcript?: string;
-  extraProvider?: Awaited<ReturnType<typeof assignedTranscriptProvider>>;
+  extraProvider?: {
+    declaration: PluginProviderDeclaration;
+    pluginId: string;
+  };
   expectedTranscriptPattern?: string;
+  awaitSessionStart?: boolean;
 }): Promise<void> {
   const db: DbConnection = createMigratedConnection();
   try {
@@ -75,7 +85,9 @@ async function readStatus(args: {
           : { extraProviders: [args.extraProvider] }),
       },
       async (harness) => {
-        const { host } = seedHostSession(harness.deps, { id: "status-host" });
+        const { host, session } = seedHostSession(harness.deps, {
+          id: "status-host",
+        });
         const { project } = seedProjectWithSource(harness.deps, {
           hostId: host.id,
         });
@@ -115,6 +127,29 @@ async function readStatus(args: {
           initialImages: [],
           model: null,
         });
+        if (args.awaitSessionStart || args.initialStatus === "error") {
+          const terminal = createTerminalSession(harness.db, {
+            cols: 80,
+            daemonSessionId: session.id,
+            environmentId: environment.id,
+            hostId: host.id,
+            initialCwd: "/tmp/native-status-worktree",
+            rows: 24,
+            status: "running",
+            threadId: thread.id,
+            title: "Native terminal",
+          });
+          setNativeTerminalThreadTerminal(harness.db, {
+            threadId: thread.id,
+            terminalSessionId: terminal.id,
+          });
+          if (args.awaitSessionStart) {
+            awaitNativeTerminalSessionStart(harness.db, {
+              threadId: thread.id,
+              terminalSessionId: terminal.id,
+            });
+          }
+        }
         const responsePromise = harness.app.request(
           `/api/v1/threads/${thread.id}`,
         );
@@ -124,6 +159,7 @@ async function readStatus(args: {
             harness,
             ({ command }) =>
               command.type === "native_terminal.read_transcript_tail",
+            1_000,
           );
           if (queued.command.type === "native_terminal.read_transcript_tail") {
             capturedCommand = true;
@@ -150,6 +186,12 @@ async function readStatus(args: {
             confirmation: "confirmed",
             evidenceKind: "transcript",
           });
+        }
+        if (args.awaitSessionStart) {
+          expect(
+            getNativeTerminalThread(harness.db, thread.id)
+              ?.awaitingSessionStart,
+          ).toBe(false);
         }
       },
     );
@@ -330,6 +372,77 @@ describe("native thread status truth", () => {
           type: "assistant",
           isSidechain: false,
           message: { content: [{ type: "text", text: "Twisting..." }] },
+        }) +
+        "\n",
+    });
+  });
+
+  it("confirms Working and settles session start for an Antigravity session running a command", async () => {
+    const agy = await configuredAcpProvider({
+      id: "antigravity-acp",
+      displayName: "Google Antigravity",
+      command: "agy",
+      args: ["acp"],
+    });
+    const postLaunchTimestamp = new Date(Date.now() + 5_000).toISOString();
+    await readStatus({
+      providerId: "acp-antigravity-acp",
+      initialStatus: "idle",
+      expectedStatus: "active",
+      extraProvider: agy,
+      awaitSessionStart: true,
+      transcript:
+        JSON.stringify({
+          step_index: 4,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: postLaunchTimestamp,
+          content: "Waiting for background command",
+        }) +
+        "\n" +
+        JSON.stringify({
+          step_index: 5,
+          source: "MODEL",
+          type: "RUN_COMMAND",
+          status: "RUNNING",
+          created_at: postLaunchTimestamp,
+          content: "Running command...",
+        }) +
+        "\n",
+    });
+  });
+
+  it("recovers a live-terminal Antigravity session from error when woken by a system message", async () => {
+    const agy = await configuredAcpProvider({
+      id: "antigravity-acp",
+      displayName: "Google Antigravity",
+      command: "agy",
+      args: ["acp"],
+    });
+    const postLaunchTimestamp = new Date(Date.now() + 5_000).toISOString();
+    await readStatus({
+      providerId: "acp-antigravity-acp",
+      initialStatus: "error",
+      expectedStatus: "active",
+      extraProvider: agy,
+      transcript:
+        JSON.stringify({
+          step_index: 6,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: postLaunchTimestamp,
+          content: "Done for now",
+        }) +
+        "\n" +
+        JSON.stringify({
+          step_index: 7,
+          source: "SYSTEM",
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          created_at: postLaunchTimestamp,
+          content: "Background task completed",
         }) +
         "\n",
     });

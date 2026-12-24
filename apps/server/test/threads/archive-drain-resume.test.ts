@@ -387,6 +387,7 @@ async function archiveDrainUnarchiveAndSendToChatThread(args: ChatResumeArgs) {
   if (!thread) throw new Error("Thread vanished");
   await sendThreadMessage(harness.deps, {
     originPluginId: null,
+    senderUserId: null,
     environment: fixture.environment,
     payload: {
       input: textInput("continue after the archive"),

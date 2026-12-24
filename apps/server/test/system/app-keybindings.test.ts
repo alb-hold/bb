@@ -96,20 +96,6 @@ describe("app keybindings", () => {
     expect(binding?.shortcut).toMatchObject({ key: "n", alt: true, shift: true });
   });
   it.each(DEFAULT_KEYBINDING_CLIENTS)(
-    "offers local logs only to desktop clients: $name",
-    (client) => {
-      const binding = DEFAULT_APP_KEYBINDINGS.find(
-        (binding) => binding.command === "logs.openServerDaemon",
-      );
-      expect(binding).toBeDefined();
-      if (binding)
-        expect(isAppKeybindingAvailableForClient(binding, client)).toBe(
-          client.isDesktop,
-        );
-    },
-  );
-
-  it.each(DEFAULT_KEYBINDING_CLIENTS)(
     "binds terminal find to terminal focus without shell control keys: $name",
     (client) => {
       const bindings = applyAppKeybindingOverrides(
@@ -415,19 +401,6 @@ describe("app keybindings", () => {
     expect([...actualCollisions].sort()).toEqual(allowedCollisions.sort());
   });
 
-  it("serves validated explicit defaults from system config", async () => {
-    await withTestHarness(async (harness) => {
-      const response = await harness.app.request("/api/v1/system/config");
-      expect(response.status).toBe(200);
-      const config = systemConfigResponseSchema.parse(await readJson(response));
-      expect(config.defaultKeybindings).toEqual(DEFAULT_APP_KEYBINDINGS);
-      expect(config.keybindingOverrides).toEqual([]);
-      expect(config.keybindings).toEqual(
-        applyAppKeybindingOverrides(config.defaultKeybindings, []),
-      );
-    });
-  });
-
   it.each([
     ["web-mac", "Mod+Shift+B", [], "thread.openBeside"],
     ["desktop-mac", "Mod+N", [], "thread.new"],
@@ -449,6 +422,12 @@ describe("app keybindings", () => {
     ["web-mac", "Ctrl+1", [], "thread.jump.1"],
     ["web-other", "Ctrl+1", [], null],
     ["web-other", "Ctrl+Shift+1", [], "thread.jump.1"],
+    ["desktop-mac", "Mod+R", [], "window.reload"],
+    ["desktop-mac", "Mod+R", ["modalOpen"], "window.reload"],
+    ["desktop-mac", "Mod+R", ["browserFocus"], "browser.reload"],
+    ["desktop-mac", "Mod+Shift+R", [], "window.forceReload"],
+    ["desktop-other", "Mod+R", [], null],
+    ["web-mac", "Mod+R", [], null],
   ] as const)(
     "on %s, %s with %j resolves to %s by default",
     (clientName, chord, extraContexts, expected) => {

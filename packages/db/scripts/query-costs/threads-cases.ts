@@ -29,7 +29,11 @@ import {
   pickThreadPruningThread,
 } from "../../src/data/thread-pruning.js";
 import {
+  cancelThreadPurge,
   deleteThreadPurgeBatch,
+  getThreadPurge,
+  isThreadPurgeRequested,
+  markThreadPurgeStarted,
   nextThreadPurge,
   requestThreadPurge,
 } from "../../src/data/thread-purges.js";
@@ -54,17 +58,21 @@ import {
   getThreadExecutionOverride,
   getThreadStartupContext,
   hasActiveThreadAttention,
+  getSidebarAttentionSummary,
+  listSidebarAttentionThreadIds,
+  listPinnedSidebarThreads,
+  listSidebarThreadPage,
   listActiveHostThreads,
   listActiveVisiblePinnedThreadRoots,
   listActiveVisiblePinnedThreadRootsWithPendingInteractionState,
   listArchivedThreadsPendingTeardown,
   listExistingThreadIds,
-  listHostThreadIds,
   listLifecycleThreadDependents,
   listLiveThreadsInEnvironment,
   listNonDeletedChildThreads,
   listNonDeletedHiddenSourceThreads,
   listRunningThreads,
+  listRuntimeHostThreadIds,
   listThreadAncestors,
   listThreadDeletionTree,
   listThreadDescendants,
@@ -87,7 +95,32 @@ import {
   upsertThreadSearchSegmentBatch,
   upsertThreadSearchSegments,
   type ReorderPinnedThreadArgs,
+  clearThreadForkHistoryCopyMark,
+  getThreadFailureKind,
+  getThreadStatus,
+  hasLiveChildThread,
+  hasProjectThreads,
+  isThreadCopyingForkHistory,
+  listActiveThreadIdsOnHost,
+  listDeletedThreadsAwaitingPurge,
+  listDeletedThreadsAwaitingPurgeOnHost,
+  listLiveThreadStatusesOnHost,
+  listNonDeletedThreadIdsForProviderInStatuses,
+  listNonDeletedThreadStatusesOnHost,
+  listProjectDeletionThreads,
+  listStartingThreadIds,
+  listThreadIdsCopyingForkHistory,
+  markThreadProvisioningStartupContextDispatched,
+  setProvisioningThreadStartupContext,
 } from "../../src/data/threads.js";
+import { listDeletedProjectIds } from "../../src/data/projects.js";
+import { listProvisioningEnvironmentIds } from "../../src/data/environments.js";
+import {
+  deleteLegacyDeferredThreadMessage,
+  dropLegacyDeferredThreadMessagesTable,
+  legacyDeferredThreadMessagesTableExists,
+  listLegacyDeferredThreadMessages,
+} from "../../src/data/legacy-deferred-thread-messages.js";
 import type { HistoryFixture, HistoryTurn } from "../../src/history-fixture.js";
 import { noopNotifier } from "../../src/notifier.js";
 import { registerCostGroup, type QueryCostCase } from "./case.js";
@@ -106,6 +139,7 @@ import {
   writeThreadLifecycleStateInTransaction,
 } from "../../src/data/thread-run-state.js";
 
+import { getOwnerUserId } from "../../src/data/users.js";
 const THREADS = "packages/db/src/data/threads.ts";
 const SECTIONS = "packages/db/src/data/thread-sections.ts";
 const RUN_STATE = "packages/db/src/data/thread-run-state.ts";
@@ -116,6 +150,10 @@ const PRUNING = "packages/db/src/data/thread-pruning.ts";
 const PRUNING_WORK = "packages/db/src/data/thread-pruning-work.ts";
 const PURGES = "packages/db/src/data/thread-purges.ts";
 const PROMPT_HISTORY = "packages/db/src/data/prompt-history.ts";
+const PROJECTS = "packages/db/src/data/projects.ts";
+const ENVIRONMENTS = "packages/db/src/data/environments.ts";
+const LEGACY_DEFERRED =
+  "packages/db/src/data/legacy-deferred-thread-messages.ts";
 const PROMPT_HISTORY_ENTRY_LIMIT = 50;
 const PROMPT_HISTORY_PAGE_MAX_LIMIT = 1_000;
 const PURGE_EVENT_ROWS = 64;
@@ -200,6 +238,7 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
     name: `${THREADS}#createThread`,
     run: (db, fixture, seed) =>
       createThread(db, noopNotifier, {
+        createdByUserId: getOwnerUserId(db),
         projectId: fixture.projectId,
         environmentId: fixture.environmentId,
         providerId: "provider-a",
@@ -232,6 +271,10 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#countThreads`,
+    growsWith: {
+      history:
+        "Counts every thread grouped by host, and the seed grows the thread count",
+    },
     run: (db) =>
       countThreads(db, {
         groupBy: "host",
@@ -248,11 +291,46 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
     run: (db) => listArchivedThreadsPendingTeardown(db),
   },
   {
+    name: `${THREADS}#listSidebarAttentionThreadIds`,
+    growsWith: {
+      history:
+        "Lists IDs for native desktop attention badges across all projects",
+    },
+    run: (db) => listSidebarAttentionThreadIds(db),
+  },
+  {
+    name: `${THREADS}#getSidebarAttentionSummary`,
+    growsWith: {
+      history:
+        "Counts visible threads with pending interactions across all projects",
+    },
+    run: (db) => getSidebarAttentionSummary(db),
+  },
+  {
+    name: `${THREADS}#listPinnedSidebarThreads`,
+    growsWith: {
+      history: "Fetches all visible pinned roots and their descendants",
+    },
+    run: (db) => listPinnedSidebarThreads(db),
+  },
+  {
+    name: `${THREADS}#listSidebarThreadPage`,
+    growsWith: {
+      history:
+        "Selects the next 50 roots in activity order, then reads only those trees",
+    },
+    run: (db) => listSidebarThreadPage(db, { cursor: null, limit: 50 }),
+  },
+  {
     name: `${THREADS}#hasActiveThreadAttention`,
     run: (db) => hasActiveThreadAttention(db),
   },
   {
     name: `${THREADS}#listLiveThreadsInEnvironment`,
+    growsWith: {
+      history:
+        "Lists every live thread in the busiest environment, and the seed grows its thread count",
+    },
     run: (db, _fixture, seed) =>
       listLiveThreadsInEnvironment(db, {
         environmentId: seed.busiestEnvironmentId,
@@ -272,9 +350,13 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
       listExistingThreadIds(db, seed.existingLookupIds),
   },
   {
-    name: `${THREADS}#listHostThreadIds`,
+    name: `${THREADS}#listRuntimeHostThreadIds`,
+    growsWith: {
+      history:
+        "Returns every live or running thread on the host, and the seed grows live threads with the thread count",
+    },
     run: (db, _fixture, seed) =>
-      listHostThreadIds(db, { hostId: seed.busiestHostId }),
+      listRuntimeHostThreadIds(db, { hostId: seed.busiestHostId }),
   },
   {
     name: `${THREADS}#listActiveHostThreads`,
@@ -362,6 +444,10 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#listThreadDescendants`,
+    growsWith: {
+      history:
+        "Returns the orchestrator's whole subtree, and the seed grows its child threads",
+    },
     run: (db, _fixture, seed) =>
       listThreadDescendants(db, seed.descendantRootIds, {
         includeArchived: false,
@@ -375,11 +461,19 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#listThreadDeletionTree`,
+    growsWith: {
+      history:
+        "Returns the orchestrator's whole thread tree, and the seed grows its child threads",
+    },
     run: (db, _fixture, seed) =>
       listThreadDeletionTree(db, seed.orchestratorId),
   },
   {
     name: `${THREADS}#markThreadDeleted`,
+    growsWith: {
+      history:
+        "Marks the orchestrator's whole thread tree deleted, and the seed grows its child threads",
+    },
     run: (db, _fixture, seed) =>
       markThreadDeleted(db, noopNotifier, { threadId: seed.orchestratorId }),
   },
@@ -419,6 +513,10 @@ const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#searchThreadsWithPendingInteractionState`,
+    growsWith: {
+      history:
+        "Collects every matching segment's FTS key once, and the seed grows the matches; the thread walk stops at the page and 101 counted matches",
+    },
     run: (db) =>
       searchThreadsWithPendingInteractionState(db, {
         query: "tests",
@@ -431,6 +529,10 @@ const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#listThreadsWithPendingInteractionStateForProjects`,
+    growsWith: {
+      history:
+        "Lists every live visible thread in ten projects, and the seed grows the thread count",
+    },
     run: (db, _fixture, seed) =>
       listThreadsWithPendingInteractionStateForProjects(db, {
         projectIds: seed.projectIds,
@@ -439,6 +541,10 @@ const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#listThreadsWithPendingInteractionState`,
+    growsWith: {
+      history:
+        "Lists every live visible thread on the busiest host, and the seed grows the thread count",
+    },
     run: (db, _fixture, seed) =>
       listThreadsWithPendingInteractionState(db, {
         hostId: seed.busiestHostId,
@@ -467,6 +573,10 @@ const THREAD_LISTING_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${THREADS}#listNonDeletedChildThreads`,
+    growsWith: {
+      history:
+        "Returns every child of the orchestrator, and the seed grows its children",
+    },
     run: (db, _fixture, seed) =>
       listNonDeletedChildThreads(db, { parentThreadId: seed.orchestratorId }),
   },
@@ -487,9 +597,11 @@ const RUN_STATE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   {
     name: `${RUN_STATE}#writeThreadLifecycleStateInTransaction`,
     run: (db, _fixture, seed) =>
-      db.transaction((tx) =>
-        writeThreadLifecycleStateInTransaction(tx, {
-          expectedStatus: "idle",
+      db.transaction((tx) => {
+        const thread = getThread(tx, seed.idleThreadId);
+        if (thread === null) throw new Error("Seeded idle thread is missing");
+        return writeThreadLifecycleStateInTransaction(tx, {
+          failureKind: null,
           next: {
             heldCompletion: null,
             requests: [],
@@ -502,9 +614,9 @@ const RUN_STATE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
             },
           },
           previous: { heldCompletion: null, requests: [], stop: null },
-          threadId: seed.idleThreadId,
-        }),
-      ),
+          thread,
+        });
+      }),
   },
   {
     name: `${RUN_STATE}#hasThreadStartTurnRequest`,
@@ -552,6 +664,10 @@ const SECTION_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
   {
     name: `${SECTIONS}#deleteThreadSection`,
+    growsWith: {
+      history:
+        "Clears the section from every thread in it, and the seed grows the section's threads",
+    },
     run: (db, _fixture, seed) =>
       deleteThreadSection(db, noopNotifier, { id: seed.biggestSectionId }),
   },
@@ -635,11 +751,19 @@ const PLUGIN_METADATA_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
 const OUTLINE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   {
     name: `${OUTLINES}#getThreadConversationOutlineRecord`,
+    growsWith: {
+      history:
+        "Reads the thread's stored outline JSON, one item per turn, so the row grows with the thread",
+    },
     run: (db, fixture) =>
       getThreadConversationOutlineRecord(db, fixture.threadId),
   },
   {
     name: `${OUTLINES}#upsertThreadConversationOutlineRecord`,
+    growsWith: {
+      history:
+        "Writes the thread's stored outline JSON, one item per turn, so the row grows with the thread",
+    },
     prepare: (_db, fixture) => {
       nextOutlineItemsJson = outlineItemsJson(fixture.turns.length + 1);
     },
@@ -721,6 +845,28 @@ const PURGE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
     run: (db) => nextThreadPurge(db, { excludedThreadIds: new Set() }),
   },
   {
+    name: `${PURGES}#isThreadPurgeRequested`,
+    run: (db, _fixture, seed) =>
+      isThreadPurgeRequested(db, seed.deletedPurgeThreadId),
+  },
+  {
+    name: `${PURGES}#getThreadPurge`,
+    run: (db, _fixture, seed) => getThreadPurge(db, seed.deletedPurgeThreadId),
+  },
+  {
+    name: `${PURGES}#markThreadPurgeStarted`,
+    run: (db, _fixture, seed) =>
+      markThreadPurgeStarted(db, {
+        now: Date.now(),
+        threadId: seed.deletedPurgeThreadId,
+      }),
+  },
+  {
+    name: `${PURGES}#cancelThreadPurge`,
+    run: (db, _fixture, seed) =>
+      cancelThreadPurge(db, seed.deletedPurgeThreadId),
+  },
+  {
     name: `${PURGES}#deleteThreadPurgeBatch`,
     run: (db, fixture) =>
       db.transaction((tx) =>
@@ -772,6 +918,146 @@ const PROMPT_HISTORY_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   },
 ];
 
+const THREAD_LIFECYCLE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
+  {
+    name: `${THREADS}#getThreadFailureKind`,
+    run: (db, fixture) => getThreadFailureKind(db, fixture.threadId),
+  },
+  {
+    name: `${THREADS}#getThreadStatus`,
+    run: (db, fixture) => getThreadStatus(db, fixture.threadId),
+  },
+  {
+    name: `${THREADS}#setProvisioningThreadStartupContext`,
+    run: (db, fixture) =>
+      setProvisioningThreadStartupContext(db, {
+        provisioningId: "provisioning-in-flight",
+        replace: false,
+        startupContext: JSON.stringify({ kind: "provisioning" }),
+        threadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${THREADS}#markThreadProvisioningStartupContextDispatched`,
+    run: (db, fixture) =>
+      markThreadProvisioningStartupContextDispatched(db, {
+        provisioningId: "provisioning-in-flight",
+        threadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${THREADS}#clearThreadForkHistoryCopyMark`,
+    run: (db, fixture) => clearThreadForkHistoryCopyMark(db, fixture.threadId),
+  },
+  {
+    name: `${THREADS}#listThreadIdsCopyingForkHistory`,
+    run: (db) => listThreadIdsCopyingForkHistory(db),
+  },
+  {
+    name: `${THREADS}#isThreadCopyingForkHistory`,
+    run: (db, fixture) => isThreadCopyingForkHistory(db, fixture.threadId),
+  },
+  {
+    name: `${THREADS}#hasLiveChildThread`,
+    run: (db, _fixture, seed) => hasLiveChildThread(db, seed.managerRootId),
+  },
+  {
+    name: `${THREADS}#listStartingThreadIds`,
+    run: (db) => listStartingThreadIds(db),
+  },
+  {
+    name: `${THREADS}#listActiveThreadIdsOnHost`,
+    run: (db, _fixture, seed) =>
+      listActiveThreadIdsOnHost(db, {
+        hostId: seed.busiestHostId,
+        includeStopping: true,
+      }),
+  },
+  {
+    name: `${THREADS}#listNonDeletedThreadStatusesOnHost`,
+    growsWith: {
+      history:
+        "Returns every non-deleted active, starting, stopping, idle or errored thread on the host for daemon reconciliation, and the seed grows the host's thread count",
+    },
+    run: (db, _fixture, seed) =>
+      listNonDeletedThreadStatusesOnHost(db, {
+        hostId: seed.busiestHostId,
+        statuses: ["active", "starting", "stopping", "idle", "error"],
+      }),
+  },
+  {
+    name: `${THREADS}#listLiveThreadStatusesOnHost`,
+    growsWith: {
+      history:
+        "Returns every live active or idle thread on the host for restart resume, and the seed grows the host's thread count",
+    },
+    run: (db, _fixture, seed) =>
+      listLiveThreadStatusesOnHost(db, {
+        hostId: seed.busiestHostId,
+        statuses: ["active", "idle"],
+      }),
+  },
+  {
+    name: `${THREADS}#listNonDeletedThreadIdsForProviderInStatuses`,
+    growsWith: {
+      history:
+        "Returns every working thread of one provider for recovery after a restart, and the seed grows the thread count",
+    },
+    run: (db) =>
+      listNonDeletedThreadIdsForProviderInStatuses(db, {
+        providerId: "provider-a",
+        statuses: ["active", "idle"],
+      }),
+  },
+  {
+    name: `${THREADS}#listDeletedThreadsAwaitingPurge`,
+    run: (db) => listDeletedThreadsAwaitingPurge(db),
+  },
+  {
+    name: `${THREADS}#listDeletedThreadsAwaitingPurgeOnHost`,
+    run: (db, _fixture, seed) =>
+      listDeletedThreadsAwaitingPurgeOnHost(db, { hostId: seed.busiestHostId }),
+  },
+  {
+    name: `${THREADS}#listProjectDeletionThreads`,
+    growsWith: {
+      history:
+        "Returns every thread of the project being deleted, and the seed grows the project's thread count",
+    },
+    run: (db, _fixture, seed) =>
+      listProjectDeletionThreads(db, { projectId: seed.busiestProjectId }),
+  },
+  {
+    name: `${THREADS}#hasProjectThreads`,
+    run: (db, _fixture, seed) => hasProjectThreads(db, seed.busiestProjectId),
+  },
+  {
+    name: `${PROJECTS}#listDeletedProjectIds`,
+    run: (db) => listDeletedProjectIds(db),
+  },
+  {
+    name: `${ENVIRONMENTS}#listProvisioningEnvironmentIds`,
+    run: (db) => listProvisioningEnvironmentIds(db),
+  },
+  {
+    name: `${LEGACY_DEFERRED}#legacyDeferredThreadMessagesTableExists`,
+    run: (db) => legacyDeferredThreadMessagesTableExists(db),
+  },
+  {
+    name: `${LEGACY_DEFERRED}#listLegacyDeferredThreadMessages`,
+    run: (db) => listLegacyDeferredThreadMessages(db),
+  },
+  {
+    name: `${LEGACY_DEFERRED}#deleteLegacyDeferredThreadMessage`,
+    run: (db, fixture) =>
+      deleteLegacyDeferredThreadMessage(db, fixture.queuedMessageId),
+  },
+  {
+    name: `${LEGACY_DEFERRED}#dropLegacyDeferredThreadMessagesTable`,
+    run: (db) => dropLegacyDeferredThreadMessagesTable(db),
+  },
+];
+
 export const THREADS_COST_GROUP = registerCostGroup<ThreadsSeed>({
   name: "threads",
   seed: seedThreads,
@@ -786,5 +1072,6 @@ export const THREADS_COST_GROUP = registerCostGroup<ThreadsSeed>({
     ...PRUNING_CASES,
     ...PURGE_CASES,
     ...PROMPT_HISTORY_CASES,
+    ...THREAD_LIFECYCLE_CASES,
   ],
 });

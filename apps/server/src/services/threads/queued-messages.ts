@@ -77,7 +77,7 @@ import {
 } from "./queue-waits.js";
 import { recordQueuedMessageDrainFailure } from "./queue-drain-failure.js";
 import {
-  captureUserMessageSentTelemetry,
+  countMessageSent,
   ensureThreadQueueIsWritable,
   resolveMessageSenderThreadId,
 } from "./thread-send.js";
@@ -192,6 +192,7 @@ export function createAutomaticQueuedMessageGroupEligibility(
 
 export interface CreateQueuedMessageForThreadArgs {
   payload: CreateQueuedMessageRequest;
+  senderUserId: string | null;
   thread: Thread;
 }
 
@@ -319,6 +320,7 @@ export async function createQueuedMessageForThread(
           threadId: thread.id,
           content: input,
           senderThreadId,
+          senderUserId: args.senderUserId,
           model: execution.model,
           reasoningLevel: execution.reasoningLevel,
           permissionMode: execution.permissionMode,
@@ -339,7 +341,7 @@ export async function createQueuedMessageForThread(
     );
   deps.hub.notifyThread(thread.id, ["queue-changed"]);
   if (senderThreadId === null && payload.input.length > 0) {
-    captureUserMessageSentTelemetry(deps, {
+    countMessageSent(deps, {
       isChildThread: thread.parentThreadId !== null,
       messageSource: "queued_message",
       providerId: thread.providerId,
@@ -450,8 +452,11 @@ function respectsManualStopPause(
 function sendModeForDeliveryMode(
   group: readonly { deliveryMode: QueuedMessageDeliveryMode }[],
 ): SendMessageRequest["mode"] {
-  return group.some((row) => row.deliveryMode === "queue")
-    ? "queue-if-active"
+  if (group.some((row) => row.deliveryMode === "queue")) {
+    return "queue-if-active";
+  }
+  return group.every((row) => row.deliveryMode === "steer-if-supported")
+    ? "steer-if-supported"
     : "auto";
 }
 
@@ -622,9 +627,9 @@ async function dispatchClaimedQueuedMessages(
 ): Promise<ThreadQueuedMessage> {
   const queuedMessages = args.queuedMessages.map(toThreadQueuedMessage);
   const queuedMessage = queuedMessages[0]!;
-  const inputGroups = queuedMessages.map(
-    (queuedMessage) => queuedMessage.content,
-  );
+  const inputGroups = queuedMessages
+    .map((queuedMessage) => queuedMessage.content)
+    .filter((group) => group.length > 0);
   const input = flattenPromptInputGroups(inputGroups);
   const lead = args.queuedMessages[0]!;
   const mode =
@@ -634,6 +639,9 @@ async function dispatchClaimedQueuedMessages(
   const systemNotice = parseStoredQueuedThreadMessageSystemNotice(lead);
   const hasRetry = args.queuedMessages.some(
     (row) => row.resendOfClientRequestId !== null,
+  );
+  const sendAts = queuedMessages.flatMap((row) =>
+    row.sendAt === null || row.waitingOn?.kind === "time" ? [] : [row.sendAt],
   );
   const outcome = await attemptDispatch(deps, {
     thread: args.thread,
@@ -646,6 +654,10 @@ async function dispatchClaimedQueuedMessages(
           )
         : { input, mode }),
       ...(inputGroups.length > 1 ? { inputGroups } : {}),
+      ...(sendAts.length === 0 ? {} : { sendAt: Math.max(...sendAts) }),
+      ...(args.queuedMessages.some((row) => row.compactFirst)
+        ? { compactFirst: true }
+        : {}),
     },
     source: {
       kind: "drain",
@@ -678,6 +690,7 @@ async function dispatchClaimedQueuedMessages(
       : {}),
     origin: lead.origin,
     originPluginId: lead.originPluginId,
+    senderUserId: lead.senderUserId,
     startedOnBehalfOf: storedQueuedThreadMessageRequestedBy(lead),
     onTurnRequestCreated: args.onTurnRequestCreated,
     trigger: "auto-dispatch",
@@ -708,7 +721,7 @@ function assertSendNowDispatched(
 function describeCoreWait(waitingOn: QueuedMessageWaitingOn | null): string {
   switch (waitingOn?.kind) {
     case "provisioning":
-      return "the thread's workspace is still being prepared";
+      return "the thread's environment is still being prepared";
     case "host-offline":
       return `the "${waitingOn.hostName}" host is not ready`;
     case "interaction":
