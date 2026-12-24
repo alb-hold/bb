@@ -11,8 +11,14 @@ import {
   recordNativeParentNoticeDelivery,
   type NativeParentNoticeRow,
 } from "@bb/db";
-import type { PromptInput } from "@bb/domain";
+import {
+  promptInputSchema,
+  systemMessageKindSchema,
+  systemMessageSubjectSchema,
+  type PromptInput,
+} from "@bb/domain";
 import { QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS } from "@bb/domain/queued-message-inbox";
+import { z } from "zod";
 import { ApiError } from "../../errors.js";
 import type {
   AppDeps,
@@ -30,6 +36,10 @@ import {
   admitNativeTerminalDispatch,
   NATIVE_TERMINAL_PARENT_NOTICE,
 } from "./native-terminal-admission.js";
+import {
+  queueParentSystemMessage,
+  type ParentSystemMessageTaxonomy,
+} from "./parent-system-messages.js";
 
 export const NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS = 60_000;
 const NATIVE_PARENT_NOTICE_RETRY_MS = 3_000;
@@ -40,6 +50,12 @@ const NATIVE_PARENT_NOTICE_HEADER =
 const SYSTEM_MESSAGE_PREFIX = /^\[bb system\]\s*/u;
 
 type NativeParentNoticeDeps = LoggedPendingInteractionWorkSessionDeps;
+
+const chatMessageSchema = z.object({
+  input: z.array(promptInputSchema),
+  systemMessageKind: systemMessageKindSchema,
+  systemMessageSubject: systemMessageSubjectSchema.nullable(),
+});
 
 type ChatParentNoticeSender = (
   deps: NativeParentNoticeDeps,
@@ -187,6 +203,19 @@ function nextWakeMs(
   );
 }
 
+function chatMessageFor(
+  entry: NativeParentNoticeRow,
+): z.infer<typeof chatMessageSchema> {
+  if (entry.chatMessage !== null) {
+    return chatMessageSchema.parse(JSON.parse(entry.chatMessage));
+  }
+  return {
+    input: [{ type: "text", text: `[bb system] ${entry.text}`, mentions: [] }],
+    systemMessageKind: "child-outcome-batch",
+    systemMessageSubject: null,
+  };
+}
+
 async function deliverToChatParent(
   mailbox: NativeParentMailbox,
   parentThreadId: string,
@@ -194,10 +223,15 @@ async function deliverToChatParent(
   const { deps } = mailbox;
   const now = Date.now();
   const rows = listNativeParentNotices(deps.db, parentThreadId);
-  dropNotices(
-    deps,
-    rows.filter((entry) => entry.interactionId === null),
-  );
+  for (const entry of rows.filter((row) => row.interactionId === null)) {
+    const queued = await queueParentSystemMessage(deps, {
+      ...chatMessageFor(entry),
+      holdWhileIdle: isHeld(entry, now),
+      parentThreadId,
+    });
+    if (!queued) return;
+    dropNotices(deps, [entry]);
+  }
   const delayed = rows.filter((entry) => entry.interactionId !== null);
   for (const entry of delayed.filter((row) => isDue(row, now))) {
     const [childThreadId] = entry.childThreadIds;
@@ -252,7 +286,19 @@ async function attempt(
       ),
     );
     if (!isNativeTerminalThread(deps.db, parentThreadId)) {
-      await deliverToChatParent(mailbox, parentThreadId);
+      await deliverToChatParent(mailbox, parentThreadId).catch(
+        (error: unknown) => {
+          deps.logger.warn(
+            { err: error, parentThreadId },
+            "Child notices could not reach the chat parent yet",
+          );
+          schedule(
+            mailbox,
+            parentThreadId,
+            NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS,
+          );
+        },
+      );
       return;
     }
     const now = Date.now();
@@ -365,11 +411,24 @@ async function attempt(
         schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
         return;
       }
+      if (code === "native_terminal_not_running") {
+        const failed = snapshot.filter((entry) => !isHeld(entry, now));
+        if (failed.length > 0) {
+          deps.logger.warn(
+            { err: error, parentThreadId, dropped: failed.length },
+            "Dropped child notices: the native parent is not running",
+          );
+          dropNotices(deps, failed);
+        }
+        const kept = listNativeParentNotices(deps.db, parentThreadId);
+        if (kept.length > 0) {
+          schedule(mailbox, parentThreadId, nextWakeMs(kept, Date.now()));
+        }
+        return;
+      }
       deps.logger.warn(
         { err: error, parentThreadId, dropped: snapshot.length },
-        code === "native_terminal_not_running"
-          ? "Dropped child notices: the native parent is not running"
-          : "Dropped child notices: delivery to the native parent failed",
+        "Dropped child notices: delivery to the native parent failed",
       );
       dropNotices(deps, snapshot);
     }
@@ -399,6 +458,7 @@ export function enqueueNativeParentNotice(
     holdWhileIdle: boolean;
     interaction?: { deliverAfter: number | null; id: string };
     input: readonly PromptInput[];
+    message: ParentSystemMessageTaxonomy;
     parentThreadId: string;
   },
 ): void {
@@ -406,6 +466,7 @@ export function enqueueNativeParentNotice(
   if (text.length === 0) return;
   const now = Date.now();
   insertNativeParentNotice(deps.db, {
+    chatMessage: JSON.stringify({ input: args.input, ...args.message }),
     childThreadIds: noticeChildThreadIds(args.input),
     deliverAfter: args.interaction?.deliverAfter ?? null,
     interactionId: args.interaction?.id ?? null,

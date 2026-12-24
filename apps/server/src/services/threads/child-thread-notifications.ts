@@ -614,6 +614,7 @@ async function flushChildThreadTurnNotificationBatch(
       enqueueNativeParentNotice(deps, {
         holdWhileIdle,
         input,
+        message: childThreadTurnStatusBatchTaxonomy(batch.items),
         parentThreadId,
         ...(detail === undefined ? {} : { detail }),
       });
@@ -809,6 +810,12 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
       childThread: args.childThread,
     });
     const deliverAfter = args.interaction?.deliverAfter ?? null;
+    const message = {
+      systemMessageKind: systemMessageKindForTemplate(
+        "systemMessageChildThreadNeedsAttention",
+      ),
+      systemMessageSubject: childThreadSubject(args.childThread),
+    };
     if (
       isNativeTerminalThread(deps.db, args.parentThreadId) ||
       (deliverAfter !== null && deliverAfter > Date.now())
@@ -816,6 +823,7 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
       enqueueNativeParentNotice(deps, {
         holdWhileIdle: false,
         input,
+        message,
         ...(args.interaction === undefined
           ? {}
           : { interaction: args.interaction }),
@@ -826,10 +834,7 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
     await queueParentSystemMessage(deps, {
       input,
       parentThreadId: args.parentThreadId,
-      systemMessageKind: systemMessageKindForTemplate(
-        "systemMessageChildThreadNeedsAttention",
-      ),
-      systemMessageSubject: childThreadSubject(args.childThread),
+      ...message,
     });
   } catch (error) {
     deps.logger.error(

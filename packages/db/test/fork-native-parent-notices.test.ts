@@ -58,6 +58,7 @@ describe("native parent notice table", () => {
         holdUntil: null,
         deliverAfter: null,
         interactionId: null,
+        chatMessage: null,
       },
     ]);
     expect(listNativeParentNotices(db, parent.id)).toEqual(upgraded);

@@ -1,6 +1,7 @@
 import {
   createNativeTerminalThread,
   createTerminalSession,
+  deleteNativeTerminalThread,
   setNativeTerminalThreadTerminal,
   getNativeParentNoticeDeliveredAt,
   getNativeTerminalThread,
@@ -11,6 +12,7 @@ import {
   threads,
 } from "@bb/db";
 import { eq } from "drizzle-orm";
+import { QUEUED_MESSAGE_INBOX_WAITING_ON } from "@bb/domain/queued-message-inbox";
 import {
   encodeClientTurnRequestIdNumber,
   threadScope,
@@ -1238,6 +1240,85 @@ describe("child notices for a native terminal parent", () => {
     ).toEqual([]);
   }, 30_000);
 
+  it("gives a held notice to the chat parent once when the parent leaves native mode", async () => {
+    const fixture = await createFixture();
+    const { thread } = await openRunningClaudeParent(fixture);
+    const seeded = await holdInboxNotice(fixture, thread.id);
+    await sleep(500);
+    expectHeldRows(fixture, thread.id, seeded.child.id);
+
+    seedThreadRuntimeState(fixture.harness.deps, {
+      environmentId: fixture.environmentId,
+      inputText: "Coordinate",
+      providerThreadId: "parent-chat-session",
+      threadId: thread.id,
+    });
+    deleteNativeTerminalThread(fixture.harness.db, thread.id);
+    sweepNativeParentNotices(fixture.harness.deps);
+    await waitFor(
+      () => listNativeParentNotices(fixture.harness.db, thread.id).length === 0,
+      5_000,
+    );
+    sweepNativeParentNotices(fixture.harness.deps);
+    await sleep(1_000);
+
+    const queued = listQueuedThreadMessages(fixture.harness.db, thread.id);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.content).toContain(`@thread:${seeded.child.id}`);
+    expect(queued[0]?.content).toContain('"kind":"thread"');
+    expect(JSON.parse(queued[0]?.systemNotice ?? "null")).toMatchObject({
+      kind: "child-completed",
+    });
+    expect(queued[0]?.waitingOn).toBe(
+      JSON.stringify(QUEUED_MESSAGE_INBOX_WAITING_ON),
+    );
+    expect(queued[0]?.sendAt ?? 0).toBeGreaterThan(Date.now());
+  }, 30_000);
+
+  it("keeps a held notice when a failure cannot reach a CLI that is not running", async () => {
+    const fixture = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(fixture);
+    const setTerminalStatus = (status: "exited" | "running") => {
+      fixture.harness.db.$client
+        .prepare("UPDATE terminal_sessions SET status = ? WHERE id = ?")
+        .run(status, open.terminalId);
+    };
+    const held = await holdInboxNotice(fixture, thread.id);
+    await sleep(500);
+    setTerminalStatus("exited");
+    const warn = vi.spyOn(fixture.harness.deps.logger, "warn");
+    const notRunningWarnings = () =>
+      warn.mock.calls.filter((call) =>
+        String(call[1]).includes("native parent is not running"),
+      ).length;
+    const failed = seedChild(fixture, thread.id, 2);
+    await failChild(fixture, failed);
+    await waitFor(() => notRunningWarnings() > 0, 10_000);
+    await sleep(7_000);
+    expect(notRunningWarnings()).toBe(1);
+    expectHeldRows(fixture, thread.id, held.child.id);
+
+    setTerminalStatus("running");
+    const tui = startFakeClaudeTui(
+      fixture,
+      open.terminalId,
+      EMPTY_PROMPT_SCREEN,
+    );
+    try {
+      setParentTurn(fixture, thread.id, "working");
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain(`@thread:${held.child.id} completed`);
+      expect(tui.pastes()[0]).not.toContain(`@thread:${failed.child.id}`);
+      expect(listNativeParentNotices(fixture.harness.db, thread.id)).toEqual(
+        [],
+      );
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
   it("holds a notice while the parent has a question open, even when the parent reads idle, and delivers it once after the question closes", async () => {
     const fixture = await createFixture();
     const { open, thread } = await openRunningClaudeParent(fixture);
@@ -1261,6 +1342,10 @@ describe("child notices for a native terminal parent", () => {
       enqueueNativeParentNotice(fixture.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId: thread.id,
       });
       await sleep(5_500);
@@ -1313,6 +1398,10 @@ describe("child notices for a native terminal parent", () => {
       enqueueNativeParentNotice(fixture.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId: thread.id,
       });
       await sleep(5_500);
@@ -1353,6 +1442,10 @@ describe("child notices for a native terminal parent", () => {
       enqueueNativeParentNotice(fixture.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text: "Child 1 finished", mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId: thread.id,
       });
       await waitFor(
@@ -1411,6 +1504,10 @@ describe("child notices for a native terminal parent", () => {
       enqueueNativeParentNotice(fixture.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text: "Child 2 finished", mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId: thread.id,
       });
       await sleep(1_000);
@@ -1439,6 +1536,10 @@ describe("child notices survive a server restart", () => {
       enqueueNativeParentNotice(fixture.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text, mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId,
       });
     } finally {
@@ -1525,6 +1626,10 @@ describe("child notices survive a server restart", () => {
       enqueueNativeParentNotice(before.harness.deps, {
         holdWhileIdle: false,
         input: [{ type: "text", text: "Child 3 finished", mentions: [] }],
+        message: {
+          systemMessageKind: "child-completed",
+          systemMessageSubject: null,
+        },
         parentThreadId: thread.id,
       });
       await waitFor(
