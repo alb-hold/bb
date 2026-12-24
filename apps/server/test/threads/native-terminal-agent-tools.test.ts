@@ -872,7 +872,10 @@ describe("native terminal agent tools", () => {
       const fixture = await createFixture();
       const threadId = await createNativeThread(fixture);
       const own = authHeaders(fixture, threadId).authorization ?? "";
-      const status = async (authorization: string, caller: string) =>
+      const other = await createNativeThread(fixture);
+      const foreign = authHeaders(fixture, other).authorization ?? "";
+      expect(foreign).not.toBe(own);
+      const status = async (authorization: string | null, caller: string) =>
         (
           await fixture.harness.app.request(
             `/api/v1/threads/${threadId}/native-terminal/${path}`,
@@ -880,7 +883,7 @@ describe("native terminal agent tools", () => {
               method: body === null ? "GET" : "POST",
               headers: {
                 "content-type": "application/json",
-                authorization,
+                ...(authorization === null ? {} : { authorization }),
                 "x-bb-caller-authorization": caller,
               },
               ...(body === null ? {} : { body: JSON.stringify(body) }),
@@ -889,6 +892,10 @@ describe("native terminal agent tools", () => {
         ).status;
       expect(await status("Bearer machine-key", own)).toBe(200);
       expect(await status(own, "Bearer not-the-credential")).toBe(401);
+      for (const forged of [foreign, "Bearer machine-key", "Bearer ", ""]) {
+        expect(await status("Bearer machine-key", forged)).toBe(401);
+        expect(await status(null, forged)).toBe(401);
+      }
     },
   );
 
