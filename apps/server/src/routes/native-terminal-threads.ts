@@ -3,7 +3,8 @@ import {
   typedRoutes,
   type PublicApiSchema,
 } from "@bb/server-contract";
-import type { Hono } from "hono";
+import { CALLER_AUTHORIZATION_HEADER_NAME } from "@bb/config/app-surface";
+import type { Context, Hono } from "hono";
 import { ApiError } from "../errors.js";
 import { operationComplete } from "../services/lib/operation-response.js";
 import { runAgentToolCall } from "../internal/tool-calls.js";
@@ -22,6 +23,15 @@ import {
 } from "../services/threads/native-terminal-activity.js";
 import { switchNativeTerminalMode } from "../services/threads/native-terminal-mode.js";
 import type { AppDeps } from "../types.js";
+
+function nativeTerminalAuthorization(
+  context: Pick<Context, "req">,
+): string | undefined {
+  return (
+    context.req.header(CALLER_AUTHORIZATION_HEADER_NAME) ??
+    context.req.header("authorization")
+  );
+}
 
 export function registerNativeTerminalThreadRoutes(
   app: Hono,
@@ -58,7 +68,7 @@ export function registerNativeTerminalThreadRoutes(
   get(routes.agentTools, async (context) =>
     context.json(
       await listNativeTerminalAgentTools(deps, {
-        authorization: context.req.header("authorization"),
+        authorization: nativeTerminalAuthorization(context),
         threadId: context.req.param("id"),
       }),
     ),
@@ -67,7 +77,7 @@ export function registerNativeTerminalThreadRoutes(
   post(routes.callAgentTool, async (context, payload) => {
     const { environment, terminalSessionId, thread } =
       await requireNativeTerminalAgentToolCall(deps, {
-        authorization: context.req.header("authorization"),
+        authorization: nativeTerminalAuthorization(context),
         threadId: context.req.param("id"),
         tool: context.req.param("tool"),
       });
@@ -97,7 +107,7 @@ export function registerNativeTerminalThreadRoutes(
 
   post(routes.reportActivity, (context, payload) => {
     recordNativeTerminalActivity(deps, {
-      authorization: context.req.header("authorization"),
+      authorization: nativeTerminalAuthorization(context),
       threadId: context.req.param("id"),
       ...payload,
       confirms: payload.confirms ?? true,
@@ -108,7 +118,7 @@ export function registerNativeTerminalThreadRoutes(
   post(routes.updateIdleReap, (context, payload) =>
     context.json({
       approved: updateNativeTerminalIdleReap(deps, {
-        authorization: context.req.header("authorization"),
+        authorization: nativeTerminalAuthorization(context),
         threadId: context.req.param("id"),
         ...payload,
       }),
@@ -118,7 +128,7 @@ export function registerNativeTerminalThreadRoutes(
   post(routes.recordSession, (context, payload) =>
     context.json(
       recordNativeTerminalSession(deps, {
-        authorization: context.req.header("authorization"),
+        authorization: nativeTerminalAuthorization(context),
         threadId: context.req.param("id"),
         nativeSessionId: payload.nativeSessionId,
         ...(payload.replacesNativeSessionId === undefined

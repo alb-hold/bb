@@ -859,6 +859,39 @@ describe("native terminal agent tools", () => {
     ).toBe(200);
   });
 
+  it.each([
+    { path: "agent-tools", body: null },
+    {
+      path: "agent-tools/echo_context/call",
+      body: { callId: "c", arguments: {} },
+    },
+    { path: "activity", body: { state: "idle" } },
+  ])(
+    "reads the terminal's credential from beside a machine's signature on $path",
+    async ({ path, body }) => {
+      const fixture = await createFixture();
+      const threadId = await createNativeThread(fixture);
+      const own = authHeaders(fixture, threadId).authorization ?? "";
+      const status = async (authorization: string, caller: string) =>
+        (
+          await fixture.harness.app.request(
+            `/api/v1/threads/${threadId}/native-terminal/${path}`,
+            {
+              method: body === null ? "GET" : "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization,
+                "x-bb-caller-authorization": caller,
+              },
+              ...(body === null ? {} : { body: JSON.stringify(body) }),
+            },
+          )
+        ).status;
+      expect(await status("Bearer machine-key", own)).toBe(200);
+      expect(await status(own, "Bearer not-the-credential")).toBe(401);
+    },
+  );
+
   it("answers every unauthenticated caller with the same 401 whatever the thread's state", async () => {
     const fixture = await createFixture();
     const live = await createNativeThread(fixture);

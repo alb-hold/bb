@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { CALLER_AUTHORIZATION_HEADER_NAME } from "@bb/config/app-surface";
 import { isLoopbackHostname } from "@bb/config/loopback";
 import { superviseTcpServerSockets } from "@bb/process-utils";
 import { runtimeErrorLogFields } from "./error-utils.js";
@@ -74,7 +75,10 @@ export function signedMachineProxyTarget(args: {
   }
   return {
     url: args.target.url,
-    headers: { authorization: `Bearer ${args.hostKey}`, ...args.target.headers },
+    headers: {
+      authorization: `Bearer ${args.hostKey}`,
+      ...args.target.headers,
+    },
   };
 }
 
@@ -164,6 +168,17 @@ function rejectedProxyStatus(
   return null;
 }
 
+function displacedCallerAuthorization(
+  request: IncomingMessage,
+  target: ResolvedProxyTarget,
+): Record<string, string> {
+  const authorization = request.headers.authorization;
+  return authorization === undefined ||
+    target.headers.authorization === undefined
+    ? {}
+    : { [CALLER_AUTHORIZATION_HEADER_NAME]: authorization };
+}
+
 function openUpstreamRequest(
   request: IncomingMessage,
   target: ResolvedProxyTarget,
@@ -179,6 +194,7 @@ function openUpstreamRequest(
     headers: {
       ...request.headers,
       host: target.url.host,
+      ...displacedCallerAuthorization(request, target),
       ...target.headers,
     },
   });
