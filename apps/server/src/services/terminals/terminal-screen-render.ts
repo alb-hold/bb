@@ -3,11 +3,15 @@ import type { TerminalScreenResponse } from "@bb/server-contract";
 
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/headless";
+import { visibleSolidRows } from "./terminal-screen-solid-rows.js";
 
 export const TERMINAL_SCREEN_MAX_LINES = 500;
 export const TERMINAL_SCREEN_REPLAY_BYTES = 64 * 1024;
 
 type HeadlessTerminal = InstanceType<typeof Terminal>;
+export type RenderedTerminalScreen = TerminalScreenResponse & {
+  solidRows: string[];
+};
 
 function safeTailStart(data: Buffer) {
   const first = data[0];
@@ -238,7 +242,7 @@ export async function renderTerminalScreenInline(args: {
   lines: number | undefined;
   output: { data: ArrayBuffer; truncated: boolean };
   rows: number;
-}): Promise<TerminalScreenResponse> {
+}): Promise<RenderedTerminalScreen> {
   const terminal = createTerminal(args.cols, args.rows);
   let sawFullReset = false;
   const fullResetHandler = args.output.truncated
@@ -285,6 +289,7 @@ export async function renderTerminalScreenInline(args: {
       gridRows: args.rows,
       truncated: args.output.truncated,
       complete,
+      solidRows: visibleSolidRows(terminal),
     };
   } finally {
     fullResetHandler?.dispose();

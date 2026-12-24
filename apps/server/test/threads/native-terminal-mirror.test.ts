@@ -25,6 +25,7 @@ import {
   seedHostSession,
   seedProjectWithSource,
 } from "../helpers/seed.js";
+import { answerTerminalReads } from "../helpers/terminal-replay.js";
 import {
   createTestAppHarness,
   type TestAppHarness,
@@ -218,6 +219,12 @@ describe("native terminal thread mirror state", () => {
     expect(await sameTickHasOutput).toBe(true);
     threadIdForListener = null;
 
+    answerTerminalReads(harness, {
+      hostId: seeded.host.id,
+      nextSeq: () => 1,
+      sessionId: seeded.session.id,
+      terminalId: open.terminalId,
+    });
     await harness.deps.terminalSessions.readTerminalScreen({
       terminalId: open.terminalId,
       query: {},

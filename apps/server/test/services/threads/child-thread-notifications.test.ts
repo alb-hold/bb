@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createNativeTerminalThread, createTerminalSession, setNativeTerminalThreadTerminal, listNativeParentNotices, getThread, getNativeTerminalThread } from "@bb/db";
 import { seedEvent, seedThread, seedThreadFixture } from "../../helpers/seed.js";
 import { turnScope } from "@bb/domain";
+import { answerTerminalReads } from "../../helpers/terminal-replay.js";
 import { withTestHarness, type TestAppHarness } from "../../helpers/test-app.js";
 import { recordNativeTerminalActivity } from "../../../src/services/threads/native-terminal-activity.js";
 import { applyLoggedThreadLifecycleEvent } from "../../../src/services/threads/lifecycle-outcome.js";
 
 async function nativeChildFixture(harness: TestAppHarness, policy: "auto" | "off" | "stuck", oldOutput?: string) {
   const { thread: parent, host, session, project, environment } = seedThreadFixture(harness, { thread: { status: "active" } });
+  let nextSeq = 1;
   const child = seedThread(harness.deps, { projectId: project.id, environmentId: environment.id, parentThreadId: parent.id, parentNotifications: policy, title: "Native worker" });
   if (oldOutput !== undefined) seedEvent(harness.deps, {
     threadId: child.id,
@@ -27,9 +29,10 @@ async function nativeChildFixture(harness: TestAppHarness, policy: "auto" | "off
     const terminal = createTerminalSession(harness.db, { cols: 80, rows: 24, environmentId: environment.id, hostId: host.id, daemonSessionId: session.id, initialCwd: "/tmp", status: "running", threadId: thread.id, title: "Native" });
     setNativeTerminalThreadTerminal(harness.db, { threadId: thread.id, terminalSessionId: terminal.id });
     harness.deps.terminalSessions.handleDaemonTerminalMessage({ hostId: host.id, sessionId: session.id, message: { type: "terminal.output", terminalId: terminal.id, chunk: { seq: 0, dataBase64: Buffer.from("\u001b[2J").toString("base64") } } });
+    answerTerminalReads(harness, { hostId: host.id, nextSeq: () => nextSeq, sessionId: session.id, terminalId: terminal.id });
     await harness.deps.terminalSessions.readTerminalScreen({ terminalId: terminal.id, query: {} });
   }
-  return { parent, child, host, session };
+  return { parent, child, host, session, setNextSeq: (value: number) => { nextSeq = value; } };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -80,11 +83,12 @@ describe("native child turn notifications", () => {
 
   it("includes the last six nonempty visible screen lines", async () => {
     await withTestHarness(async (harness) => {
-      const { parent, child, host, session } = await nativeChildFixture(harness, "auto");
+      const { parent, child, host, session, setNextSeq } = await nativeChildFixture(harness, "auto");
       const terminalId = getNativeTerminalThread(harness.db, child.id)?.terminalSessionId;
       if (!terminalId) throw new Error("Missing child terminal");
       recordNativeTerminalActivity(harness.deps, { threadId: child.id, confirms: true, state: "working" });
       harness.deps.terminalSessions.handleDaemonTerminalMessage({ hostId: host.id, sessionId: session.id, message: { type: "terminal.output", terminalId, chunk: { seq: 1, dataBase64: Buffer.from("Old output\r\n1\r\n2\r\n3\r\n4\r\n5\r\nNeed target selection\r\n").toString("base64") } } });
+      setNextSeq(2);
       await harness.deps.terminalSessions.readTerminalScreen({ terminalId, query: {} });
       vi.useFakeTimers();
       recordNativeTerminalActivity(harness.deps, { threadId: child.id, confirms: true, state: "idle" });

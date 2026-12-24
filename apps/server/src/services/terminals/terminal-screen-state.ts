@@ -6,8 +6,11 @@ import {
   createTerminalReplayParserState,
   isTerminalReplaySafeBoundary,
 } from "@bb/domain";
-import type { TerminalScreenResponse } from "@bb/server-contract";
-import { SOLID_WHITESPACE_CELL } from "../threads/native-terminal-echo.js";
+import type {
+  TerminalOutputChunk,
+  TerminalScreenResponse,
+} from "@bb/server-contract";
+import { visibleSolidRows } from "./terminal-screen-solid-rows.js";
 
 export const TERMINAL_SCREEN_STATE_CACHE_LIMIT = 32;
 const TERMINAL_SCREEN_STATE_SCROLLBACK = 2_000;
@@ -304,29 +307,6 @@ function encodeUtf8(value: string): Buffer {
   return buffer;
 }
 
-function visibleSolidRows(terminal: HeadlessTerminal): string[] {
-  const buffer = terminal.buffer.active;
-  const rows: string[] = [];
-  for (let row = 0; row < terminal.rows; row += 1) {
-    const line = buffer.getLine(buffer.baseY + row);
-    let text = "";
-    for (let col = 0; col < terminal.cols; col += 1) {
-      const cell = line?.getCell(col);
-      if (cell === undefined || cell.getWidth() === 0) continue;
-      const chars = cell.getChars();
-      if (chars === "" || cell.isDim()) {
-        text += " ".repeat(Array.from(chars || " ").length);
-      } else if (chars.trim() === "") {
-        text += SOLID_WHITESPACE_CELL.repeat(Array.from(chars).length);
-      } else {
-        text += chars;
-      }
-    }
-    rows.push(text.trimEnd());
-  }
-  return rows;
-}
-
 function visibleBlankRendition(cell: HeadlessCell): string | undefined {
   if (
     !cell.isInvisible() &&
@@ -572,6 +552,32 @@ export class TerminalScreenState {
     }
     this.nextSeq += 1;
     this.enqueue({ kind: "base64", data, rendered });
+  }
+
+  catchUp(args: {
+    chunks: readonly TerminalOutputChunk[];
+    nextSeq: number;
+    rendered: (seq: number) => (() => void) | undefined;
+    truncated: boolean;
+  }): boolean {
+    if (this.disposed || !this.valid) return false;
+    if (this.nextSeq >= args.nextSeq) return true;
+    const first = args.chunks[0]?.seq;
+    if (
+      first === undefined ||
+      first > this.nextSeq ||
+      (first === this.nextSeq && (first !== 0 || args.truncated))
+    )
+      return false;
+    const missing = args.chunks.filter((chunk) => chunk.seq >= this.nextSeq);
+    if (
+      missing.length !== args.nextSeq - this.nextSeq ||
+      missing.some((chunk, index) => chunk.seq !== this.nextSeq + index)
+    )
+      return false;
+    for (const chunk of missing)
+      this.pushBase64(chunk.seq, chunk.dataBase64, args.rendered(chunk.seq));
+    return true;
   }
 
   private trackPartialSequence(data: Uint8Array): void {
@@ -1045,6 +1051,13 @@ export class TerminalScreenStateCache {
 
   resize(terminalId: string, cols: number, rows: number): void {
     this.touch(terminalId)?.resize(cols, rows);
+  }
+
+  catchUp(
+    terminalId: string,
+    args: Parameters<TerminalScreenState["catchUp"]>[0],
+  ): boolean {
+    return this.touch(terminalId)?.catchUp(args) ?? false;
   }
 
   promptScreen(terminalId: string) {

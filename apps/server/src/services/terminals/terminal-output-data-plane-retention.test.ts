@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { answerTerminalReads } from "../../../test/helpers/terminal-replay.js";
 import {
   appendRetainedTerminalOutputChunks,
   createTerminalSession,
@@ -255,6 +256,22 @@ async function setup(
       }
     },
   };
+}
+
+function answerReplays(
+  fixture: Awaited<ReturnType<typeof setup>>,
+  terminalId: string,
+  nextSeq: number,
+) {
+  answerTerminalReads(
+    { hub: fixture.hub, deps: { terminalSessions: fixture.terminalSessions } },
+    {
+      hostId: fixture.host.id,
+      nextSeq: () => nextSeq,
+      sessionId: fixture.session.id,
+      terminalId,
+    },
+  );
 }
 
 function seedMaintainedScreen(fixture: Awaited<ReturnType<typeof setup>>) {
@@ -628,37 +645,14 @@ describe("terminal output retained from the data plane", () => {
           ],
         });
       }
-      const hot = await fixture.terminalSessions.readTerminalPromptScreen(
-        terminalIds[32]!,
+      const screens = Reflect.get(
+        fixture.terminalSessions,
+        "terminalScreenStates",
       );
+      const hot = await screens.promptScreen(terminalIds[32]!);
       expect(hot?.rows.join("\n")).toContain("retained screen 32");
-      expect(
-        await fixture.terminalSessions.readTerminalPromptScreen(
-          fixture.terminal.id,
-        ),
-      ).toBeNull();
-      fixture.hub.registerDaemon(fixture.session.id, fixture.host.id, {
-        close() {},
-        send(data: string) {
-          const request = JSON.parse(data) as {
-            type: string;
-            requestId: string;
-          };
-          if (request.type !== "terminal.attach") return;
-          void fixture.terminalSessions.handleDaemonTerminalMessage({
-            hostId: fixture.host.id,
-            sessionId: fixture.session.id,
-            message: {
-              type: "terminal.replay",
-              requestId: request.requestId,
-              terminalId: fixture.terminal.id,
-              replayStartSeq: 1,
-              nextSeq: 1,
-              chunks: [],
-            },
-          });
-        },
-      });
+      expect(await screens.promptScreen(fixture.terminal.id)).toBeNull();
+      answerReplays(fixture, fixture.terminal.id, 1);
       const recovered = await fixture.terminalSessions.readTerminalScreen({
         query: {},
         terminalId: fixture.terminal.id,
@@ -2373,6 +2367,7 @@ describe("terminal output retained from the data plane", () => {
       );
 
       expect(screenStates.has(fixture.terminal.id)).toBe(true);
+      answerReplays(fixture, fixture.terminal.id, replayChunks.length + 1);
       const maintained = await fixture.terminalSessions.readTerminalScreen({
         terminalId: fixture.terminal.id,
         query: {},
@@ -2699,6 +2694,7 @@ describe("terminal output retained from the data plane", () => {
 
       expect(screenStates.has(fixture.terminal.id)).toBe(true);
       expect(install).toHaveBeenCalledTimes(1);
+      answerReplays(fixture, fixture.terminal.id, replayChunks.length);
       const screen = await fixture.terminalSessions.readTerminalScreen({
         terminalId: fixture.terminal.id,
         query: {},
@@ -2771,6 +2767,7 @@ describe("terminal output retained from the data plane", () => {
       );
 
       expect(screenStates.has(fixture.terminal.id)).toBe(true);
+      answerReplays(fixture, fixture.terminal.id, replayChunks.length + 1);
       const screen = await fixture.terminalSessions.readTerminalScreen({
         terminalId: fixture.terminal.id,
         query: {},

@@ -681,6 +681,12 @@ function initialTitleForTerminal(
   return `Terminal ${existingSessionCount + 1}`;
 }
 
+interface TerminalPromptScreen {
+  cursor: TerminalScreenResponse["cursor"];
+  rows: string[];
+  solidRows: string[];
+}
+
 interface BoundedTerminalOutput {
   chunks: TerminalOutputChunk[];
   truncated: boolean;
@@ -2312,8 +2318,52 @@ export class TerminalSessionLifecycle {
     });
   }
 
-  readTerminalPromptScreen(terminalId: string) {
-    return this.terminalScreenStates.promptScreen(terminalId);
+  async readTerminalPromptScreen(
+    terminalId: string,
+  ): Promise<TerminalPromptScreen | null> {
+    const session = getTerminalById(this.options.db, terminalId);
+    if (!session || !isRunningBrowserTerminalSession(session)) return null;
+    const { kept, output } = await this.catchUpTerminalScreen(session);
+    if (output.status !== "running") return null;
+    if (kept) {
+      const screen = await this.terminalScreenStates.promptScreen(terminalId);
+      if (screen !== null) return screen;
+    }
+    return this.renderTerminalOutput(session, output, undefined);
+  }
+
+  private async catchUpTerminalScreen(session: TerminalSessionRow): Promise<{
+    kept: boolean;
+    output: TerminalOutputResponse;
+  }> {
+    const output = await this.readTerminalOutput({
+      terminalId: session.id,
+      query: { tailBytes: TERMINAL_SCREEN_REPLAY_BYTES },
+    });
+    const kept = this.terminalScreenStates.catchUp(session.id, {
+      chunks: output.chunks,
+      nextSeq: output.nextSeq,
+      rendered: (seq) =>
+        this.frameObservers.has(session.id)
+          ? this.frameCallback(session, seq)
+          : undefined,
+      truncated: output.truncated,
+    });
+    return { kept, output };
+  }
+
+  private renderTerminalOutput(
+    session: TerminalSessionRow,
+    output: TerminalOutputResponse,
+    lines: number | undefined,
+  ) {
+    return renderTerminalScreen({
+      cols: session.cols,
+      lines,
+      output,
+      rows: session.rows,
+      logger: this.options.logger,
+    });
   }
 
   async readTerminalScreen(args: {
@@ -2348,23 +2398,16 @@ export class TerminalSessionLifecycle {
         `lines must be at most ${TERMINAL_SCREEN_MAX_LINES}`,
       );
     }
-    if (args.query.lines === undefined) {
+    const { kept, output } = await this.catchUpTerminalScreen(session);
+    if (kept && args.query.lines === undefined) {
       const maintained = await this.terminalScreenStates.snapshot(
         args.terminalId,
       );
       if (maintained !== null) return maintained;
     }
-    const output = await this.readTerminalOutput({
-      terminalId: args.terminalId,
-      query: { tailBytes: TERMINAL_SCREEN_REPLAY_BYTES },
-    });
-    return renderTerminalScreen({
-      cols: session.cols,
-      lines: args.query.lines,
-      output,
-      rows: session.rows,
-      logger: this.options.logger,
-    });
+    const { solidRows: _solidRows, ...screen } =
+      await this.renderTerminalOutput(session, output, args.query.lines);
+    return screen;
   }
 
   private async getRetainedOutput(

@@ -1548,11 +1548,8 @@ async function deliverNativeTerminalMessage(
   const provider = requireNativeTerminalProvider(deps, view.providerId);
   if (args.requireEmptyInputBox === true) {
     const screen =
-      (await deps.terminalSessions.readTerminalPromptScreen(terminalId)) ??
-      (await deps.terminalSessions.readTerminalScreen({
-        terminalId,
-        query: {},
-      }));
+      await deps.terminalSessions.readTerminalPromptScreen(terminalId);
+    if (screen === null) throw nativeTerminalNotRunning();
     if (!terminalScreenInputBoxIsEmpty(screen)) {
       throw nativeTerminalInputOccupied(provider);
     }

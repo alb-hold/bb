@@ -572,6 +572,7 @@
       "inputs": [
         "src/services/terminals/terminal-screen-worker.ts",
         "src/services/terminals/terminal-screen-render.ts",
+        "src/services/terminals/terminal-screen-solid-rows.ts",
         "scripts/generate-terminal-screen-worker.mjs",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml"
