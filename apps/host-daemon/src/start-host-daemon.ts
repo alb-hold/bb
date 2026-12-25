@@ -31,7 +31,7 @@ import {
 import type { HostDaemonLogger } from "./logger.js";
 import {
   signedMachineProxyTarget,
-  startMachineAuthProxy,
+  startPersistentMachineAuthProxy,
   type MachineAuthProxy,
 } from "./machine-auth-proxy.js";
 import {
@@ -159,7 +159,8 @@ export async function startHostDaemon(
       routes.candidates().length > 1 ||
       Object.keys(proxyTarget().headers).length > 0
     ) {
-      machineAuthProxy = await startMachineAuthProxy({
+      machineAuthProxy = await startPersistentMachineAuthProxy({
+        dataDir,
         logger,
         target: proxyTarget,
       });
@@ -189,6 +190,7 @@ export async function startHostDaemon(
         powershellExecutionPolicy:
           await resolvePowerShellExecutionPolicyDefault(),
         serverUrl: machineAuthProxy?.serverUrl ?? serverUrl,
+        terminalScopeUrl: serverUrl,
       });
     };
     const runtimeShellEnv = await resolveRuntimeShellEnv();

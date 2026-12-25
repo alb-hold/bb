@@ -17,6 +17,7 @@ interface PrepareRuntimeShellEnvOptions {
   bbExecutablePath?: string;
   hostDaemonPort?: number;
   serverUrl: string;
+  terminalScopeUrl: string;
   inheritedPath?: string;
   powershellExecutionPolicy?: string | null;
 }
@@ -401,6 +402,7 @@ export function prepareRuntimeShellEnv(
     BB_CLI: bbExecutablePath,
     BB_DATA_DIR: options.dataDir,
     BB_SERVER_URL: options.serverUrl,
+    BB_NATIVE_TERMINAL_SCOPE_URL: options.terminalScopeUrl,
   };
   if (process.platform !== "win32") {
     shellEnv.BROWSER = resolve(options.bbExecutableDirectory, "bb-browser");

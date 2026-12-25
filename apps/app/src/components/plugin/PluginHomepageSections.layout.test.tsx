@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../../../../../plugins/thread-list/vitest.chromium.js";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -27,7 +27,7 @@ function resolveAssetUrls(css: string): string {
 }
 
 async function runChromiumMeasure<T>(html: string, prefix: string): Promise<T> {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
+  const { dir, env } = await makeChromiumTempDir(prefix);
   try {
     const file = join(dir, "index.html");
     await writeFile(file, html);
@@ -48,7 +48,7 @@ async function runChromiumMeasure<T>(html: string, prefix: string): Promise<T> {
         "--dump-dom",
         pathToFileURL(file).href,
       ],
-      { timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+      { env, timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
     );
     const raw = /<pre id="result">([^<]+)<\/pre>/.exec(stdout)?.[1];
     expect(

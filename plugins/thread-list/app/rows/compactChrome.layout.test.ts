@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../../vitest.chromium.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -61,7 +62,7 @@ it.each(
   "preserves host typography, overlapping phone targets and desktop summary geometry for $count rows at $width px with a $gap px gap",
   async ({ width, gap, count }) => {
     expect(chromiumPath).not.toBeNull();
-    const dir = await mkdtemp(join(tmpdir(), "bb-compact-chrome-"));
+    const { dir, env } = await makeChromiumTempDir("bb-compact-chrome-");
     try {
       const file = join(dir, "index.html");
       await writeFile(
@@ -116,7 +117,7 @@ document.querySelector('#result').textContent = JSON.stringify({panelPadding,sma
           "--dump-dom",
           `file://${file}`,
         ],
-        { timeout: 30_000 },
+        { timeout: 30_000, env },
       );
       const raw = /<pre id="result">([^<]+)<\/pre>/.exec(stdout)?.[1];
       expect(raw).toBeDefined();

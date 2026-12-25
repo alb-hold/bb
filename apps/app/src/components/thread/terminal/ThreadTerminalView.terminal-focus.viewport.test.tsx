@@ -29,8 +29,8 @@ import {
   terminalViewportStorageKey,
 } from "./terminal-viewport";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../../../../../../plugins/thread-list/vitest.chromium.js";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -1962,7 +1962,7 @@ describe.skipIf(chromiumPath === null && !process.env.CI)(
           (_match, _quote: string, asset: string) =>
             `url("${pathToFileURL(asset.startsWith("/@fs/") ? asset.slice(4) : resolve(process.cwd(), `.${asset}`))}")`,
         );
-        const dir = await mkdtemp(join(tmpdir(), "bb-jump-layout-"));
+        const { dir, env } = await makeChromiumTempDir("bb-jump-layout-");
         try {
           const file = join(dir, "index.html");
           const frame =
@@ -2018,7 +2018,7 @@ const frame=document.querySelector('iframe');
               "--dump-dom",
               pathToFileURL(file).href,
             ],
-            { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
+            { env, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
           );
           const raw = /<pre id="result">([^<]+)<\/pre>/.exec(stdout)?.[1];
           expect(
