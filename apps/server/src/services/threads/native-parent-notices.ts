@@ -466,9 +466,7 @@ async function attempt(
       ) {
         const blockedAt = Date.now();
         markNativeParentNoticesBlocked(deps.db, {
-          ids: snapshot
-            .filter((entry) => !isHeld(entry, now))
-            .map((entry) => entry.id),
+          ids: snapshot.map((entry) => entry.id),
           now: blockedAt,
         });
         const due = listNativeParentNotices(deps.db, parentThreadId).filter(

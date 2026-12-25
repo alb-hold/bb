@@ -1139,7 +1139,14 @@ describe("child notices for a native terminal parent", () => {
       const seeded = await holdInboxNotice(fixture, thread.id);
       await sleep(4_500);
       expect(tui.inputs()).toEqual([]);
-      expectHeldRows(fixture, thread.id, seeded.child.id);
+      const [row, ...others] = listNativeParentNotices(
+        fixture.harness.db,
+        thread.id,
+      );
+      expect(others).toEqual([]);
+      expect(row?.childThreadIds).toEqual([seeded.child.id]);
+      expect(row?.blockedSince).toEqual(expect.any(Number));
+      expect(row?.holdUntil ?? 0).toBeGreaterThan(Date.now());
       tui.draw("\u001b[3;1H\u001b[2K\u276f ");
       await waitFor(() => tui.pastes().length > 0, 10_000);
       expect(tui.pastes()).toHaveLength(1);
@@ -1782,6 +1789,54 @@ describe("child notices survive a server restart", () => {
     }
   }, 60_000);
 
+  it("delivers the held row of a failed batch exactly once after a restart", async () => {
+    const before = await createFixture();
+    const { open, thread } = await openRunningClaudeParent(before);
+    const failing = vi
+      .spyOn(nativeTerminalThreads, "sendNativeTerminalMessage")
+      .mockRejectedValue(new Error("The paste failed"));
+    try {
+      for (const text of ["Held one", "Urgent two"]) {
+        enqueueNativeParentNotice(before.harness.deps, {
+          holdWhileIdle: text === "Held one",
+          input: [{ type: "text", text, mentions: [] }],
+          message: {
+            systemMessageKind: "child-completed",
+            systemMessageSubject: null,
+          },
+          parentThreadId: thread.id,
+        });
+      }
+      await waitFor(
+        () =>
+          listNativeParentNotices(before.harness.db, thread.id).length === 1,
+        10_000,
+      );
+    } finally {
+      failing.mockRestore();
+    }
+
+    const after = await restartServer(before);
+    const tui = startFakeClaudeTui(after, open.terminalId, EMPTY_PROMPT_SCREEN);
+    try {
+      expect(
+        listNativeParentNotices(after.harness.db, thread.id).map(
+          (row) => row.text,
+        ),
+      ).toEqual(["Held one"]);
+      setParentTurn(after, thread.id, "working");
+      await runSweeps(after);
+      await waitForNoNoticeRows(after, thread.id);
+      await runSweeps(after);
+      await sleep(1_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain("Held one");
+      expect(tui.pastes()[0]).not.toContain("Urgent two");
+    } finally {
+      tui.stop();
+    }
+  }, 60_000);
+
   it("never re-sends a held notice that a crashed server pasted before deleting its row", async () => {
     const before = await createFixture();
     const { open, thread } = await openRunningClaudeParent(before);
@@ -2178,6 +2233,41 @@ describe("inbox notices when delivery to the native parent fails", () => {
     30_000,
   );
 
+  it("slows the retries of a held row when an active parent's input box stays occupied", async () => {
+    const parent = await failingParent();
+    const { attempts, fixture, rows, thread, tui } = parent;
+    try {
+      setParentTurn(fixture, thread.id, "working");
+      tui.draw("\u001b[3;1H\u001b[2K❯ some text");
+      notify(fixture, thread.id, "Held one", true);
+      await waitFor(() => attempts.mock.calls.length > 0, 10_000);
+      const first = Date.now();
+      await waitFor(() => attempts.mock.calls.length > 1, 10_000);
+      expect(Date.now() - first).toBeGreaterThan(2_500);
+      expect(Date.now() - first).toBeLessThan(10_000);
+      const early = attempts.mock.calls.length;
+      passTime(fixture, 11 * 60_000);
+      await waitFor(() => attempts.mock.calls.length > early, 10_000);
+      await sleep(500);
+      const settled = attempts.mock.calls.length;
+      await sleep(3_500);
+      passTime(fixture, 30_000);
+      await sleep(500);
+      passTime(fixture, 20_000);
+      await sleep(500);
+      expect(attempts).toHaveBeenCalledTimes(settled);
+      expect(rows()).toHaveLength(1);
+      expect(parent.dropWarnings()).toEqual([]);
+      tui.draw("\u001b[3;1H\u001b[2K\u276f ");
+      passTime(fixture, 10_000);
+      await waitFor(() => rows().length === 0, 10_000);
+      expect(tui.pastes()).toHaveLength(1);
+      expect(tui.pastes()[0]).toContain("Held one");
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
   it("does not make a notice that arrives during a failing delivery wait 60 seconds", async () => {
     const parent = await failingParent();
     const { failWith, fixture, rows, thread, tui } = parent;
@@ -2187,10 +2277,12 @@ describe("inbox notices when delivery to the native parent fails", () => {
         if (!arrived) {
           arrived = true;
           notify(fixture, thread.id, "Later two", false);
+          setParentTurn(fixture, thread.id, "idle");
           failWith(null);
         }
         return new Error("The paste failed");
       });
+      setParentTurn(fixture, thread.id, "working");
       notify(fixture, thread.id, "Held one", true);
       await waitFor(() => rows().length === 0, 10_000);
       expect(tui.pastes()).toHaveLength(1);
