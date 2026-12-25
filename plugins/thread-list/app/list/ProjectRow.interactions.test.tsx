@@ -13,9 +13,9 @@ import {
 
 import { execFile } from "node:child_process";
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../../vitest.chromium.js";
 
-import { tmpdir } from "node:os";
 
 import { join } from "node:path";
 
@@ -1460,7 +1460,7 @@ document.getElementById("layout").textContent = JSON.stringify(results);
 async function measureNestedPins(
   snapshots: readonly NestedPinSnapshot[],
 ): Promise<NestedPinMeasurement[]> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-nested-dynamic-"));
+  const { dir, env } = await makeChromiumTempDir("bb-nested-dynamic-");
   try {
     const page = join(dir, "nested.html");
     const themeCss = await readFile(
@@ -1509,7 +1509,7 @@ ${sections}
         "--dump-dom",
         `file://${page}`,
       ],
-      { timeout: CHROMIUM_LAUNCH_TIMEOUT_MS },
+      { timeout: CHROMIUM_LAUNCH_TIMEOUT_MS, env },
     );
     const match = /<pre id="layout">([^<]*)<\/pre>/.exec(stdout);
     if (match?.[1] === undefined) throw new Error(stdout.slice(0, 500));

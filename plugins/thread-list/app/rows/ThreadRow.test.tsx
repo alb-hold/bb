@@ -12,7 +12,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../../vitest.chromium.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -3452,7 +3453,7 @@ async function measureRowLayout(
   viewportWidth: number,
   sidebarWidth = viewportWidth,
 ): Promise<RowLayout> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-row-layout-"));
+  const { dir, env } = await makeChromiumTempDir("bb-row-layout-");
   try {
     const page = join(dir, "row.html");
     const themeCss = await readFile(
@@ -3484,7 +3485,7 @@ ${themeCss}
       "--virtual-time-budget=2000",
       "--dump-dom",
       `file://${page}`,
-    ]);
+    ], { env });
     const match = /<pre id="layout">([^<]*)<\/pre>/.exec(stdout);
     if (match?.[1] === undefined) throw new Error(stdout.slice(0, 500));
     return JSON.parse(match[1].replaceAll("&quot;", '"')) as RowLayout;
@@ -3523,7 +3524,7 @@ async function measureStickyParentLayout(
   rowHtml: string,
   viewportWidth: number,
 ): Promise<StickyParentLayout> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-sticky-layout-"));
+  const { dir, env } = await makeChromiumTempDir("bb-sticky-layout-");
   try {
     const page = join(dir, "sticky.html");
     const themeCss = await readFile(
@@ -3559,7 +3560,7 @@ ${themeCss}
       "--virtual-time-budget=2000",
       "--dump-dom",
       `file://${page}`,
-    ]);
+    ], { env });
     const match = /<pre id="layout">([^<]*)<\/pre>/.exec(stdout);
     if (match?.[1] === undefined) throw new Error(stdout.slice(0, 500));
     return JSON.parse(match[1].replaceAll("&quot;", '"')) as StickyParentLayout;
@@ -3603,7 +3604,7 @@ async function measureNestedPinLayout(
   rowHtml: string,
   viewportWidth: number,
 ): Promise<NestedPinLayout> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-nested-pin-"));
+  const { dir, env } = await makeChromiumTempDir("bb-nested-pin-");
   try {
     const page = join(dir, "nested.html");
     const themeCss = await readFile(
@@ -3646,7 +3647,7 @@ ${themeCss}
       "--virtual-time-budget=2000",
       "--dump-dom",
       `file://${page}`,
-    ]);
+    ], { env });
     const match = /<pre id="layout">([^<]*)<\/pre>/.exec(stdout);
     if (match?.[1] === undefined) throw new Error(stdout.slice(0, 500));
     return JSON.parse(match[1].replaceAll("&quot;", '"')) as NestedPinLayout;

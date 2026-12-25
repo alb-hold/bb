@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import http, {
   type IncomingHttpHeaders,
   type IncomingMessage,
@@ -5,10 +6,15 @@ import http, {
 } from "node:http";
 import https from "node:https";
 import type { AddressInfo, Socket } from "node:net";
+import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { isLoopbackHostname } from "@bb/config/loopback";
 import { superviseTcpServerSockets } from "@bb/process-utils";
+import { runtimeErrorLogFields } from "./error-utils.js";
 import type { HostDaemonLogger } from "./logger.js";
+import { writeFileAtomically } from "./server-move/fs.js";
 
 const LOOPBACK_HOST = "127.0.0.1";
 
@@ -389,4 +395,100 @@ export async function startMachineAuthProxy(
       });
     },
   };
+}
+
+const MACHINE_AUTH_PROXY_PORT_FILE = "machine-auth-proxy-port";
+const SAVED_PORT_BUSY_WAIT_MS = 5_000;
+const SAVED_PORT_BUSY_RETRY_MS = 250;
+const savedPortSchema = z.coerce.number().int().min(1).max(65_535);
+
+interface StartPersistentMachineAuthProxyOptions extends Omit<
+  StartMachineAuthProxyOptions,
+  "port"
+> {
+  dataDir: string;
+  busyWaitMs?: number;
+}
+
+export async function startPersistentMachineAuthProxy(
+  options: StartPersistentMachineAuthProxyOptions,
+): Promise<MachineAuthProxy> {
+  const portFile = join(options.dataDir, MACHINE_AUTH_PROXY_PORT_FILE);
+  const savedPort = await readSavedPort(portFile, options.logger);
+  const proxy =
+    (savedPort === null
+      ? null
+      : await startOnSavedPort({ ...options, port: savedPort })) ??
+    (await startMachineAuthProxy({
+      logger: options.logger,
+      target: options.target,
+    }));
+  const port = Number(new URL(proxy.serverUrl).port);
+  if (port !== savedPort) {
+    try {
+      await writeFileAtomically({
+        path: portFile,
+        content: `${port}\n`,
+        mode: 0o600,
+      });
+    } catch (error) {
+      options.logger.warn(
+        { ...runtimeErrorLogFields(error) },
+        "Could not save the machine auth proxy port; terminals will lose bb when the daemon restarts",
+      );
+    }
+  }
+  return proxy;
+}
+
+async function readSavedPort(
+  portFile: string,
+  logger: StartMachineAuthProxyOptions["logger"],
+): Promise<number | null> {
+  let raw: string;
+  try {
+    raw = await readFile(portFile, "utf8");
+  } catch (error) {
+    if (!hasErrorCode(error, "ENOENT")) {
+      logger.warn(
+        { ...runtimeErrorLogFields(error) },
+        "Could not read the saved machine auth proxy port",
+      );
+    }
+    return null;
+  }
+  const parsed = savedPortSchema.safeParse(raw.trim());
+  if (parsed.success) return parsed.data;
+  logger.warn({}, "Ignoring an invalid saved machine auth proxy port");
+  return null;
+}
+
+async function startOnSavedPort(
+  options: StartPersistentMachineAuthProxyOptions & { port: number },
+): Promise<MachineAuthProxy | null> {
+  const deadline = Date.now() + (options.busyWaitMs ?? SAVED_PORT_BUSY_WAIT_MS);
+  for (;;) {
+    try {
+      return await startMachineAuthProxy({
+        logger: options.logger,
+        port: options.port,
+        target: options.target,
+      });
+    } catch (error) {
+      const busy = hasErrorCode(error, "EADDRINUSE");
+      if (!busy && !hasErrorCode(error, "EACCES")) throw error;
+      if (!busy || Date.now() >= deadline) {
+        options.logger.warn(
+          { ...runtimeErrorLogFields(error), port: options.port },
+          "Saved machine auth proxy port is unavailable; terminals from before this restart cannot reach bb",
+        );
+        return null;
+      }
+      await delay(SAVED_PORT_BUSY_RETRY_MS);
+    }
+  }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code;
 }
