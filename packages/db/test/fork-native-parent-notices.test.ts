@@ -71,7 +71,7 @@ describe("native parent notice table", () => {
     ).toEqual(schema);
   });
 
-  it("survives another process adding the columns at the same moment", () => {
+  it("survives another connection adding the columns at the same moment", () => {
     const directory = mkdtempSync(join(tmpdir(), "bb-notice-columns-"));
     const path = join(directory, "bb.db");
     const db = createConnection(path);
