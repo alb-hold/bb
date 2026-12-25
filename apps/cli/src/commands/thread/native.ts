@@ -47,7 +47,7 @@ import {
   snapshotNativeWorkspaceSessions,
 } from "../../native-harness.js";
 import {
-  defaultNativeHolderSocketPath,
+  resolveNativeHolderSocketPath,
   formatNativeHolderBootProgress,
   nativeHolderProcessIsAlive,
   writeNativeHolderPidMarker,
@@ -256,7 +256,11 @@ async function runNativeHarness(
   threadId: string,
   reattachOnly: boolean,
 ): Promise<number> {
-  const socketPath = defaultNativeHolderSocketPath(baseUrl, threadId);
+  const socketPath = resolveNativeHolderSocketPath({
+    baseUrl,
+    env: process.env,
+    threadId,
+  });
   const credential = takeNativeToolCredentialFromEnv(process.env);
   let appEnvironmentFile: string | null = null;
   const progress = nativeBootProgressWriter(process.stdout);

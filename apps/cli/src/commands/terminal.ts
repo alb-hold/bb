@@ -22,7 +22,7 @@ import {
 import { action, CliExitError, CliUsageError } from "../action.js";
 import { createCliBbSdk } from "../client.js";
 import {
-  defaultNativeHolderSocketPath,
+  resolveNativeHolderSocketPath,
   ignoreNativeHolderSignals,
   nativeTerminalCheck,
   openNativeHolderConnection,
@@ -264,7 +264,11 @@ export function registerTerminalCommands(
       action(
         async (terminalId: string, shell: string, shellArgsBase64: string) => {
           const baseUrl = getUrl();
-          const socketPath = defaultNativeHolderSocketPath(baseUrl, terminalId);
+          const socketPath = resolveNativeHolderSocketPath({
+            baseUrl,
+            env: process.env,
+            threadId: terminalId,
+          });
           const script = process.argv[1];
           if (script === undefined)
             throw new CliExitError("Cannot locate the bb CLI", 1);
@@ -292,6 +296,8 @@ export function registerTerminalCommands(
                   String(markerGeneration),
                   "--marker-token",
                   markerToken,
+                  "--holder-socket",
+                  socketPath,
                 ],
                 {
                   cwd: process.cwd(),
@@ -329,13 +335,21 @@ export function registerTerminalCommands(
       "--marker-token <token>",
       "Token of the native holder pid marker claimed for this launch",
     )
+    .requiredOption(
+      "--holder-socket <path>",
+      "Socket the launching client will connect to",
+    )
     .action(
       action(
         async (
           terminalId: string,
           shell: string,
           shellArgsBase64: string,
-          opts: { markerGeneration: string; markerToken: string },
+          opts: {
+            holderSocket: string;
+            markerGeneration: string;
+            markerToken: string;
+          },
         ) => {
           if (
             !/^[1-9]\d*$/u.test(opts.markerGeneration) ||
@@ -349,10 +363,7 @@ export function registerTerminalCommands(
             passThroughExitCode(1);
             return;
           }
-          const socketPath = defaultNativeHolderSocketPath(
-            getUrl(),
-            terminalId,
-          );
+          const socketPath = opts.holderSocket;
           const holderMarkerGeneration = writeNativeHolderPidMarker(
             socketPath,
             process.pid,

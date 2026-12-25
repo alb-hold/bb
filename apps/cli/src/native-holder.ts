@@ -187,16 +187,29 @@ export function nativeHolderSocketPath(args: {
   return path.join(args.tmpDir, "bb-native-terminals", name);
 }
 
-export function defaultNativeHolderSocketPath(
-  baseUrl: string,
-  threadId: string,
-): string {
-  return nativeHolderSocketPath({
-    baseUrl,
-    home: os.homedir(),
-    threadId,
-    tmpDir: os.tmpdir(),
-  });
+export function resolveNativeHolderSocketPath(args: {
+  baseUrl: string;
+  env: NodeJS.ProcessEnv;
+  home?: string;
+  threadId: string;
+  tmpDir?: string;
+}): string {
+  const pathFor = (baseUrl: string): string =>
+    nativeHolderSocketPath({
+      baseUrl,
+      home: args.home ?? os.homedir(),
+      threadId: args.threadId,
+      tmpDir: args.tmpDir ?? os.tmpdir(),
+    });
+  const scoped = pathFor(
+    args.env.BB_NATIVE_TERMINAL_SCOPE_URL?.trim() || args.baseUrl,
+  );
+  const unscoped = pathFor(args.baseUrl);
+  return scoped !== unscoped &&
+    !nativeHolderProcessIsAlive(scoped) &&
+    nativeHolderProcessIsAlive(unscoped)
+    ? unscoped
+    : scoped;
 }
 
 export function nativeHolderStatusSocketPath(socketPath: string): string {
@@ -491,6 +504,13 @@ export async function runNativeHolder(
     credentialServer.close();
     rmSync(credentialDir, { recursive: true, force: true });
     resolveExit(code);
+  };
+
+  const hangUp = (reason: string): void => {
+    if (finishReason === "child exited" || finishReason === "process exit") {
+      finishReason = reason;
+    }
+    pty?.kill("SIGHUP");
   };
 
   const applySize = (next: TerminalSize): void => {
@@ -806,8 +826,7 @@ export async function runNativeHolder(
           return;
         }
         if (Date.now() - detachedSince >= reapAfterMs) {
-          finishReason = "reap after detach";
-          pty.kill("SIGHUP");
+          hangUp("reap after detach");
         }
       },
       Math.min(NATIVE_HOLDER_REAP_CHECK_MS, reapAfterMs),
@@ -832,8 +851,7 @@ export async function runNativeHolder(
             if (client !== null) return;
             unreachableSince = null;
             if (state === "closed-for-good") {
-              finishReason = "explicit close";
-              pty?.kill("SIGHUP");
+              hangUp("explicit close");
             } else if (state === "awaiting-daemon") {
               pauseReap("bb awaits the host daemon");
             } else {
@@ -846,8 +864,7 @@ export async function runNativeHolder(
             unreachableSince ??= now;
             if (now - unreachableSince >= unreachableReapAfterMs) {
               pausedFor = null;
-              finishReason = "reap after unreachable";
-              pty?.kill("SIGHUP");
+              hangUp("reap after unreachable");
               return;
             }
             pauseReap("bb unreachable");

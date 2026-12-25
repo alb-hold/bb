@@ -212,9 +212,11 @@ describe("prepareRuntimeShellEnv", () => {
       dataDir: "/tmp/bb-data",
       inheritedPath: "/usr/bin",
       serverUrl: "http://127.0.0.1:43123",
+      terminalScopeUrl: "https://bb.example.test",
     });
 
     expect(env.BB_SERVER_URL).toBe("http://127.0.0.1:43123");
+    expect(env.BB_NATIVE_TERMINAL_SCOPE_URL).toBe("https://bb.example.test");
     expect(env).not.toHaveProperty("BB_CONNECT_MACHINE_CREDENTIAL");
   });
 
@@ -226,6 +228,7 @@ describe("prepareRuntimeShellEnv", () => {
         hostDaemonPort: 3002,
         inheritedPath: "/usr/bin",
         serverUrl: "http://127.0.0.1:3334",
+        terminalScopeUrl: "http://127.0.0.1:3334",
       }),
     ).toEqual({
       PATH: `/tmp/bb-bin${delimiter}/usr/bin`,
@@ -235,6 +238,7 @@ describe("prepareRuntimeShellEnv", () => {
         : { BROWSER: path.resolve("/tmp/bb-bin", "bb-browser") }),
       BB_DATA_DIR: "/tmp/bb-data",
       BB_SERVER_URL: "http://127.0.0.1:3334",
+      BB_NATIVE_TERMINAL_SCOPE_URL: "http://127.0.0.1:3334",
       BB_HOST_DAEMON_PORT: "3002",
     });
   });

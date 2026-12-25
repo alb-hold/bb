@@ -1,7 +1,7 @@
 import { experimental_spawnHostProcess as spawn } from "@get-bb/plugin-sdk/process";
 import { Readable, Writable } from "node:stream";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../vitest.chromium.js";
 import { join } from "node:path";
 
 export interface ChromiumTouchPage {
@@ -46,7 +46,7 @@ export async function withChromiumTouchPage<T>(
   },
   run: (page: ChromiumTouchPage) => Promise<T>,
 ): Promise<T> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-touch-"));
+  const { dir, env } = await makeChromiumTempDir("bb-touch-");
   const pagePath = join(dir, "page.html");
   await writeFile(pagePath, options.html);
   const child = spawn(
@@ -66,7 +66,7 @@ export async function withChromiumTouchPage<T>(
       "--remote-debugging-pipe",
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
+    { env, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
   const commands = child.stdio[3];
   const events = child.stdio[4];

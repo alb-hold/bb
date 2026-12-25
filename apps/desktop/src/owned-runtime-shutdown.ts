@@ -24,8 +24,16 @@ export async function stopOwnedRuntimeProcess(
       timeoutMs: DESKTOP_OWNED_RUNTIME_SHUTDOWN_GRACE_MS,
     });
   } finally {
-    if (runtime.userDataPath !== null) {
+    if (runtime.userDataPath !== null && hasStopped(runtime.bbProcess)) {
       await clearOwnedRuntimePidFile({ userDataPath: runtime.userDataPath });
     }
   }
+}
+
+function hasStopped(bbProcess: BbAppProcess | null): boolean {
+  return (
+    bbProcess === null ||
+    bbProcess.childProcess.exitCode !== null ||
+    bbProcess.childProcess.signalCode !== null
+  );
 }
