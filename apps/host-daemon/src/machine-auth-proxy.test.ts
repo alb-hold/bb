@@ -1,13 +1,17 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
 import net, { type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import tls from "node:tls";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
   signedMachineProxyTarget,
   startMachineAuthProxy as startMachineAuthProxyImpl,
+  startPersistentMachineAuthProxy,
   type MachineAuthProxy,
 } from "./machine-auth-proxy.js";
 
@@ -132,6 +136,113 @@ afterEach(async () => {
   await Promise.all(proxies.splice(0).map((proxy) => proxy.close()));
   await Promise.all(servers.splice(0).map(closeServer));
   vi.clearAllMocks();
+});
+
+describe("startPersistentMachineAuthProxy", () => {
+  const dataDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(
+      dataDirs
+        .splice(0)
+        .map((dir) => rm(dir, { recursive: true, force: true })),
+    );
+  });
+
+  async function makeDataDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "bb-proxy-port-"));
+    dataDirs.push(dir);
+    return dir;
+  }
+
+  async function startUpstream(): Promise<string> {
+    const upstream = http.createServer((request, response) => {
+      request.resume();
+      response.end("answered");
+    });
+    return `http://127.0.0.1:${await listen(upstream)}`;
+  }
+
+  async function start(
+    dataDir: string,
+    url: string,
+    busyWaitMs?: number,
+  ): Promise<MachineAuthProxy> {
+    const proxy = await startPersistentMachineAuthProxy({
+      dataDir,
+      logger,
+      target: () => ({ url, headers: {} }),
+      ...(busyWaitMs === undefined ? {} : { busyWaitMs }),
+    });
+    proxies.push(proxy);
+    return proxy;
+  }
+
+  async function stop(proxy: MachineAuthProxy): Promise<void> {
+    proxies.splice(proxies.indexOf(proxy), 1);
+    await proxy.close();
+  }
+
+  it("keeps answering the URL a terminal was started with after a restart", async () => {
+    const dataDir = await makeDataDir();
+    const url = await startUpstream();
+    const first = await start(dataDir, url);
+    await stop(first);
+
+    const second = await start(dataDir, url);
+
+    expect(second.serverUrl).toBe(first.serverUrl);
+    await expect(postThroughProxy(first, "hello")).resolves.toEqual({
+      status: 200,
+      text: "answered",
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("waits for a saved port that is still being released", async () => {
+    const dataDir = await makeDataDir();
+    const url = await startUpstream();
+    const first = await start(dataDir, url);
+
+    const restarting = start(dataDir, url, 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await stop(first);
+
+    expect((await restarting).serverUrl).toBe(first.serverUrl);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("moves to another port, warns and saves it when the saved one stays taken", async () => {
+    const dataDir = await makeDataDir();
+    const url = await startUpstream();
+    const holder = http.createServer();
+    const takenPort = await listen(holder);
+    const portFile = join(dataDir, "machine-auth-proxy-port");
+    await writeFile(portFile, `${takenPort}\n`);
+
+    const proxy = await start(dataDir, url, 0);
+
+    const port = new URL(proxy.serverUrl).port;
+    expect(port).not.toBe(String(takenPort));
+    expect((await readFile(portFile, "utf8")).trim()).toBe(port);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    await expect(postThroughProxy(proxy, "hello")).resolves.toMatchObject({
+      status: 200,
+    });
+  });
+
+  it("replaces a saved port that is not a port", async () => {
+    const dataDir = await makeDataDir();
+    const portFile = join(dataDir, "machine-auth-proxy-port");
+    await writeFile(portFile, "not a port\n");
+
+    const proxy = await start(dataDir, await startUpstream());
+
+    expect((await readFile(portFile, "utf8")).trim()).toBe(
+      new URL(proxy.serverUrl).port,
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("startMachineAuthProxy", () => {

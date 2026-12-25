@@ -799,18 +799,24 @@ it("rescans only the machine that reconnected when development cleanup is on", a
 
 it("deletes only large files from archived threads on scanned online machines, keeping small files, pinned and live threads", async () => {
   const root = await directory();
-  const large = 11 * 1024 * 1024;
+  const largeSize = 11 * 1024 * 1024;
   for (const [name, file, size] of [
-    ["thr_live", "dump.db", large],
+    ["thr_live", "dump.db", largeSize],
     ["thr_small", "report.md", 16384],
-    ["thr_old", "dump.db", large],
+    ["thr_old", "dump.db", largeSize],
     ["thr_old", "report.md", 16384],
-    ["thr_pinned", "dump.db", large],
-    ["thr_running", "dump.db", large],
+    ["thr_pinned", "dump.db", largeSize],
+    ["thr_running", "dump.db", largeSize],
   ] as const) {
     await fs.mkdir(path.join(root, name), { recursive: true });
-    await fs.writeFile(path.join(root, name, file), Buffer.alloc(size, 1));
+    await fs.writeFile(path.join(root, name, file), Buffer.alloc(size, 1), {
+      flush: true,
+    });
   }
+  const largeStats = await fs.stat(path.join(root, "thr_old", "dump.db"));
+  const large =
+    process.platform === "win32" ? largeStats.size : largeStats.blocks * 512;
+  expect(large).toBeGreaterThanOrEqual(largeSize);
   let pendingCleanup: {
     resolve: () => void;
     reject: (error: Error) => void;
@@ -960,7 +966,7 @@ it("deletes only large files from archived threads on scanned online machines, k
       .toBeNull();
     for (const name of ["thr_live", "thr_pinned", "thr_running"]) {
       expect((await fs.stat(path.join(root, name, "dump.db"))).size).toBe(
-        large,
+        largeSize,
       );
     }
     expect(

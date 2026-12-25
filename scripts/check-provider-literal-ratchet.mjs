@@ -41,6 +41,7 @@
  * entry to still match the live count (stale entries are removed, not kept).
  */
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -263,16 +264,20 @@ function scanGitTree(root, ref) {
       }).trim() === candidate,
   );
   if (roots.length === 0) return { files: {} };
-  const archive = execFileSync("git", ["archive", ref, "--", ...roots], {
-    cwd: root,
-    maxBuffer: 128 * 1024 * 1024,
-  });
-  const extracted = mkdtempSync(join(tmpdir(), "bb-provider-ratchet-"));
+  const work = mkdtempSync(join(tmpdir(), "bb-provider-ratchet-"));
   try {
-    execFileSync("tar", ["-x", "-C", extracted], { input: archive });
+    // A file, not a pipe: the archive grows with the repo, and a pipe through
+    // execFileSync fails once it passes maxBuffer.
+    const archive = join(work, "base.tar");
+    const extracted = join(work, "tree");
+    mkdirSync(extracted);
+    execFileSync("git", ["archive", "-o", archive, ref, "--", ...roots], {
+      cwd: root,
+    });
+    execFileSync("tar", ["-x", "-f", archive, "-C", extracted]);
     return scanTree(extracted, SCAN_ROOTS, null);
   } finally {
-    rmSync(extracted, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
   }
 }
 

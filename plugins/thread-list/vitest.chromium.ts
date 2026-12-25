@@ -37,11 +37,24 @@ export function findChromium(): string | null {
   return listChromiumCandidates()[0] ?? null;
 }
 
+const CHROMIUM_SOCKET = "org.chromium.Chromium.XXXXXX/SingletonSocket";
+const MAX_SOCKET_PATH_BYTES = 103;
+
+export async function makeChromiumTempDir(
+  prefix: string,
+): Promise<{ dir: string; env: NodeJS.ProcessEnv }> {
+  const longestSocketPath = join(tmpdir(), `${prefix}XXXXXX`, CHROMIUM_SOCKET);
+  const fits = Buffer.byteLength(longestSocketPath) <= MAX_SOCKET_PATH_BYTES;
+  const root = fits || !existsSync("/tmp") ? tmpdir() : "/tmp";
+  const dir = await mkdtemp(join(root, prefix));
+  return { dir, env: { ...process.env, TMPDIR: dir } };
+}
+
 export async function warmUpChromium(
   chromiumPath: string,
   timeoutMs = 120_000,
 ): Promise<boolean> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-chromium-warmup-"));
+  const { dir, env } = await makeChromiumTempDir("bb-chromium-warmup-");
   try {
     const { stdout } = await execFileAsync(
       chromiumPath,
@@ -57,7 +70,7 @@ export async function warmUpChromium(
         "--dump-dom",
         "about:blank",
       ],
-      { timeout: timeoutMs },
+      { timeout: timeoutMs, env },
     );
     return /<html[\s>]/i.test(stdout);
   } catch {

@@ -79,7 +79,10 @@ describe("Plugin Guide on the web", () => {
 
   it("links every Used by name to exactly one plugin", () => {
     const names = readdirSync(pluginsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
+      .filter(
+        (entry) =>
+          entry.isDirectory() && !entry.name.startsWith(".bundled-stage-"),
+      )
       .map((entry) => new URL(`${entry.name}/package.json`, pluginsDir))
       .filter((manifestUrl) => existsSync(manifestUrl))
       .flatMap((manifestUrl) => {

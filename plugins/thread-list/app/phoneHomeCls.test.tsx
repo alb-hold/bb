@@ -2,8 +2,8 @@
 
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { makeChromiumTempDir } from "../vitest.chromium.js";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
@@ -781,7 +781,7 @@ async function measurePhoneSidebarSnapshots(
   pointerMode: TestPointerMode = "coarse",
   viewportWidth = 390,
 ): Promise<Record<string, PhoneSidebarSnapshot>> {
-  const dir = await mkdtemp(join(tmpdir(), "bb-phone-cls-"));
+  const { dir, env } = await makeChromiumTempDir("bb-phone-cls-");
   try {
     const page = join(dir, "phone-home.html");
     const themeCss = await readFile(
@@ -827,6 +827,7 @@ ${sections}
       `file://${page}`,
     ];
     const { stdout } = await execFileAsync(chromiumPath ?? "", args, {
+      env,
       timeout: 30_000,
     });
     const match = /<pre id="layout">([^<]*)<\/pre>/.exec(stdout);
