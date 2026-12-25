@@ -24,6 +24,7 @@ import {
   sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveBuildCommit } from "../../../scripts/build-utils.mjs";
 import { omitNpmScriptPolicyEnv } from "../../process-utils/src/environment.ts";
 import { createManagedProcessStop } from "./managed-process.mjs";
 
@@ -397,6 +398,24 @@ async function acceptServerHealthResponse(response, expectedLaunchId) {
     body.ok === true &&
     (expectedLaunchId === undefined || body.launchId === expectedLaunchId)
   );
+}
+
+async function assertServerReportsBuildCommit(serverUrl) {
+  const expected = resolveBuildCommit({ cwd: packageRoot });
+  const response = await fetch(`${serverUrl}/health`);
+  const body = await response.json();
+  if (!response.ok || !isRecord(body) || body.ok !== true) {
+    throw new Error(
+      `Packed server is not healthy: HTTP ${response.status} ${JSON.stringify(body)}`,
+    );
+  }
+  const reported = body.commit;
+  if (reported !== expected) {
+    throw new Error(
+      `Packed server reports build commit ${String(reported)}, but the checkout is at ${expected}`,
+    );
+  }
+  process.stdout.write(`packed server build commit: ${reported}\n`);
 }
 
 async function acceptHostDaemonStatusResponse(response, expectedServerUrl) {
@@ -1194,6 +1213,7 @@ async function smokeFullStackAttempt(binDir, sdkDir, attempt) {
       processRef: stack,
       url: `${serverUrl}/health`,
     });
+    await assertServerReportsBuildCommit(serverUrl);
     await waitForHttp({
       label: stack.label,
       portCollisionLogPaths: [

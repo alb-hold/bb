@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,8 +8,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { pruneUnreferencedChunks } from "../../../scripts/build-utils.mjs";
+import {
+  buildNodeEsmEntry,
+  pruneUnreferencedChunks,
+} from "../../../scripts/build-utils.mjs";
 
 describe("pruneUnreferencedChunks", () => {
   const tempDirs = [];
@@ -88,5 +93,95 @@ describe("pruneUnreferencedChunks", () => {
       /references no chunk/,
     );
     expect(readdirSync(chunkDir)).toEqual(["chunk-A.mjs"]);
+  });
+});
+
+describe("buildNodeEsmEntry build commit injection", () => {
+  const tempDirs = [];
+  const originalBuildCommit = process.env.BB_BUILD_COMMIT;
+
+  afterEach(() => {
+    if (originalBuildCommit === undefined) {
+      delete process.env.BB_BUILD_COMMIT;
+    } else {
+      process.env.BB_BUILD_COMMIT = originalBuildCommit;
+    }
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function initGitCheckout(root) {
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["config", "user.name", "Test"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    execFileSync(
+      "git",
+      ["commit", "--allow-empty", "--no-gpg-sign", "-m", "init"],
+      {
+        cwd: root,
+        stdio: "ignore",
+      },
+    );
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  }
+
+  async function buildProbe(packageRoot, outName) {
+    const entryPoint = join(packageRoot, "entry.mjs");
+    const outfile = join(packageRoot, outName);
+    writeFileSync(
+      entryPoint,
+      'export const commit = typeof __BB_BUILD_COMMIT__ === "string" ? __BB_BUILD_COMMIT__ : "missing";\n',
+    );
+    await buildNodeEsmEntry({
+      cleanDist: false,
+      entryPoint,
+      outfile,
+      packageRoot,
+      sourcemap: false,
+    });
+    const loaded = await import(
+      `${pathToFileURL(outfile).href}?t=${Date.now()}-${Math.random()}`
+    );
+    return loaded.commit;
+  }
+
+  it("injects git rev-parse HEAD via esbuild define when BB_BUILD_COMMIT is unset", async () => {
+    delete process.env.BB_BUILD_COMMIT;
+    const packageRoot = mkdtempSync(join(tmpdir(), "bb-build-commit-git-"));
+    tempDirs.push(packageRoot);
+    const headSha = initGitCheckout(packageRoot);
+
+    const commit = await buildProbe(packageRoot, "git-head.mjs");
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(commit).toBe(headSha);
+  });
+
+  it("lets BB_BUILD_COMMIT override git rev-parse HEAD and falls back to unknown outside git", async () => {
+    const packageRoot = mkdtempSync(
+      join(tmpdir(), "bb-build-commit-override-"),
+    );
+    tempDirs.push(packageRoot);
+    initGitCheckout(packageRoot);
+    const overrideSha = "0123456789abcdef0123456789abcdef01234567";
+    process.env.BB_BUILD_COMMIT = overrideSha.toUpperCase();
+
+    const overridden = await buildProbe(packageRoot, "override.mjs");
+    expect(overridden).toBe(overrideSha);
+
+    delete process.env.BB_BUILD_COMMIT;
+    const nonGitRoot = mkdtempSync(join(tmpdir(), "bb-build-commit-nongit-"));
+    tempDirs.push(nonGitRoot);
+    const fallback = await buildProbe(nonGitRoot, "fallback.mjs");
+    expect(fallback).toBe("unknown");
   });
 });

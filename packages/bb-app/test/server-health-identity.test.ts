@@ -104,6 +104,7 @@ function createStartContext(args: {
   return {
     appDistDir: `${dataDir}/app/dist`,
     appVersion: "0.0.0-test",
+    buildCommit: "unknown",
     configFile: `${dataDir}/config.json`,
     daemonBundleDir: `${dataDir}/host-daemon/dist`,
     daemonEntry: `${dataDir}/host-daemon/dist/daemon-bundle.mjs`,

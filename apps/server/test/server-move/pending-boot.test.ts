@@ -751,11 +751,15 @@ describe("pending server mode", () => {
 
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
         serverMove: { state: "pending", moveId: "move-1" },
       });
       expect(await readJson(await harness.app.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
       });
 
@@ -865,6 +869,8 @@ describe("pending server mode", () => {
 
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "pending" },
       });
@@ -880,6 +886,8 @@ describe("pending server mode", () => {
       });
       expect(await readJson(await pendingApp.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "activating" },
       });
@@ -889,6 +897,8 @@ describe("pending server mode", () => {
       });
       expect(await readJson(ready)).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
         serverMove: { moveId: "move-1", state: "ready" },
       });
@@ -904,6 +914,8 @@ describe("pending server mode", () => {
       );
       expect(await readJson(await harness.app.request("/health"))).toEqual({
         ok: true,
+        version: "0.0.0-test",
+        commit: "unknown",
         serverId: expect.stringMatching(/^srv_/u),
       });
     }));

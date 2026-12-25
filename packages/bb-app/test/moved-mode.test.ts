@@ -125,6 +125,7 @@ function createTestStartContext(): BbAppStartContext {
   return {
     appDistDir: "/tmp/bb-app-moved-test/app/dist",
     appVersion: "0.0.0-test",
+    buildCommit: "unknown",
     configFile: "/tmp/bb-app-moved-test/config.json",
     daemonBundleDir: "/tmp/bb-app-moved-test/host-daemon/dist",
     daemonEntry: "/tmp/bb-app-moved-test/host-daemon/dist/daemon-bundle.mjs",

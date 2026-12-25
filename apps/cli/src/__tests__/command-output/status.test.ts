@@ -106,6 +106,103 @@ describe("bb status command output", () => {
       ["Error: The bb server at http://server did not answer: fetch failed"],
     ]);
   });
+
+  it("bb status prints live /health version, commit, and launchId in human and --json output", async () => {
+    const commitSha = "bec11ae582c712d015c2855a024b488c1cfd7738";
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: "0.50.1",
+            commit: commitSha,
+            launchId: "launch-123",
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/system/config")) {
+        return new Response(JSON.stringify({ dataDir: "/data/bb" }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ plugins: [] }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    stubServerApi({
+      "v1.plugins.$get": async () => ({ plugins: [] }),
+    });
+
+    await runCommand(["status"], register);
+    const humanLines = collectLogLines(vi.mocked(console.log));
+    expect(humanLines).toContain("Server:");
+    expect(humanLines).toContain("  Version: 0.50.1");
+    expect(humanLines).toContain(`  Commit: ${commitSha}`);
+    expect(humanLines).toContain("  Launch ID: launch-123");
+
+    vi.mocked(console.log).mockClear();
+    await runCommand(["status", "--json"], register);
+    const jsonOutput = JSON.parse(
+      collectLogPayloads(vi.mocked(console.log)).join("\n"),
+    ) as {
+      server?: {
+        version: string;
+        commit: string;
+        launchId: string | null;
+      } | null;
+    };
+    expect(jsonOutput.server).toEqual({
+      version: "0.50.1",
+      commit: commitSha,
+      launchId: "launch-123",
+    });
+  });
+
+  it("bb status reports unknown commit and null launchId when /health omits launchId", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/health")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: "0.0.0-dev",
+            commit: "unknown",
+          }),
+          { headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ dataDir: "/data/bb", plugins: [] }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    await runCommand(["status"], register);
+    const humanLines = collectLogLines(vi.mocked(console.log));
+    expect(humanLines).toContain("Server:");
+    expect(humanLines).toContain("  Version: 0.0.0-dev");
+    expect(humanLines).toContain("  Commit: unknown");
+    expect(humanLines).toContain("  Launch ID: (not set)");
+
+    vi.mocked(console.log).mockClear();
+    await runCommand(["status", "--json"], register);
+    const jsonOutput = JSON.parse(
+      collectLogPayloads(vi.mocked(console.log)).join("\n"),
+    ) as {
+      server?: {
+        version: string;
+        commit: string;
+        launchId: string | null;
+      } | null;
+    };
+    expect(jsonOutput.server).toEqual({
+      version: "0.0.0-dev",
+      commit: "unknown",
+      launchId: null,
+    });
+  });
 });
 
 function stubServer(plugins: Array<{ id: string; status: string }>): void {

@@ -233,6 +233,7 @@ async function startIntegrationServer(
   const watchInterests = new WatchInterestCoordinator({ db, hub });
   const config: ServerRuntimeConfig = {
     appVersion: INTEGRATION_APP_VERSION,
+    buildCommit: "integration-test-commit",
     builtinSkillsRootPath,
     customModels: [],
     dataDir: serverDataDir,

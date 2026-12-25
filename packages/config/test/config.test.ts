@@ -172,6 +172,34 @@ describe("consumer-specific config", () => {
     ).toThrow(/BB_SERVER_BIND_HOST/u);
   });
 
+  it("defaults BB_BUILD_COMMIT to unknown and normalizes 40-hex overrides", () => {
+    const sha = "bec11ae582c712d015c2855a024b488c1cfd7738";
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: undefined,
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe("unknown");
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: sha.toUpperCase(),
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe(sha);
+    expect(
+      loadServerConfig({
+        env: createServerRuntimeEnv({
+          BB_BUILD_COMMIT: "not-a-sha",
+          NODE_ENV: "production",
+        }),
+      }).BB_BUILD_COMMIT,
+    ).toBe("unknown");
+  });
+
   it("lets tooling read the server port without validating unrelated server env", () => {
     const serverPortConfig = loadServerPortConfig({
       env: {

@@ -52,6 +52,10 @@ describe("bundled plugin task graph", () => {
     );
   });
 
+  it("never restores the packaged launcher from cache, where it would report an older commit", () => {
+    expect(turbo.tasks["bb-app#build"].cache).toBe(false);
+  });
+
   it("relies on Turbo task dependencies instead of nested builds in desktop package scripts", () => {
     const desktopManifest = JSON.parse(
       readFileSync(resolve(root, "apps/desktop/package.json"), "utf8"),

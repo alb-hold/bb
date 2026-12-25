@@ -72,6 +72,7 @@ describe("full-stack supervisor port takeover", () => {
     const context: BbAppStartContext = {
       appDistDir: "/tmp/bb-app-test/app/dist",
       appVersion: "0.0.0-test",
+      buildCommit: "unknown",
       configFile: "/tmp/bb-app-test/config.json",
       daemonBundleDir: "/tmp/bb-app-test/host-daemon/dist",
       daemonEntry: "/tmp/bb-app-test/host-daemon/dist/daemon-bundle.mjs",

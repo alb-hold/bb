@@ -83,7 +83,12 @@ import {
 } from "@bb/config/client-config";
 import { validateLogLevel } from "@bb/config/log-level";
 import { validateOptionalUrl } from "@bb/config/public-url";
-import { parseServerBindHost, type ServerBindHost } from "@bb/config/server";
+import {
+  DEFAULT_BB_BUILD_COMMIT,
+  normalizeBuildCommit,
+  parseServerBindHost,
+  type ServerBindHost,
+} from "@bb/config/server";
 import { toOptionalString } from "@bb/config/strings";
 import {
   BB_PROD_HOST_DAEMON_PORT,
@@ -319,6 +324,7 @@ interface RunBbAppOptions {
 export interface BbAppStartContext {
   appDistDir: string;
   appVersion: string;
+  buildCommit: string;
   configFile: string;
   daemonBundleDir: string;
   daemonEntry: string;
@@ -1359,6 +1365,13 @@ export function readBbAppPackageVersion(packageRoot: string): string {
   }
 }
 
+export function resolveBbAppBuildCommit(env: NodeJS.ProcessEnv): string {
+  const envValue = toOptionalString(env.BB_BUILD_COMMIT);
+  return envValue === undefined
+    ? DEFAULT_BB_BUILD_COMMIT
+    : normalizeBuildCommit(envValue);
+}
+
 function runsFromSourceCheckout(entrypointUrl: string): boolean {
   const entrypointDir = dirname(fileURLToPath(entrypointUrl));
   return entrypointDir === resolve(entrypointDir, "..", "src");
@@ -1395,6 +1408,7 @@ export function resolveBbAppStartContext(
   return {
     appDistDir,
     appVersion: readBbAppPackageVersion(packageRoot),
+    buildCommit: resolveBbAppBuildCommit(args.env),
     configFile: formatBbAppConfigPath(dataDir),
     daemonBundleDir,
     daemonEntry: resolve(daemonBundleDir, "daemon-bundle.mjs"),
@@ -2677,6 +2691,7 @@ function createSharedEnv(args: CreateSharedEnvArgs): NodeJS.ProcessEnv {
   return {
     ...args.env,
     BB_APP_VERSION: args.context.appVersion,
+    BB_BUILD_COMMIT: args.context.buildCommit,
     BB_DATA_DIR: args.context.dataDir,
     BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
     BB_SERVER_PORT: String(args.context.serverPort),
@@ -2716,6 +2731,7 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
       ? {}
       : { [CLI_LAUNCHER_ENV_NAME]: args.cliLauncherPath }),
     BB_APP_VERSION: args.context.appVersion,
+    BB_BUILD_COMMIT: args.context.buildCommit,
     [APP_SURFACE_ENV_NAME]: resolveServerAppSurface(args.env),
     BB_CLI: join(args.context.daemonBundleDir, "bb"),
     BB_CLI_DIR: args.context.daemonBundleDir,
@@ -2732,6 +2748,7 @@ export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
       stripInheritedAgentSessionEnv(stripThreadContextEnv(args.env)),
     ),
     BB_APP_VERSION: args.context.appVersion,
+    BB_BUILD_COMMIT: args.context.buildCommit,
     BB_BRIDGE_DIR: args.context.daemonBundleDir,
     BB_CLI_DIR: args.context.daemonBundleDir,
     BB_DATA_DIR: args.context.dataDir,
@@ -2745,6 +2762,7 @@ function createCliEnv(args: CreateCliEnvArgs): NodeJS.ProcessEnv {
   const cliEnv: NodeJS.ProcessEnv = {
     ...args.env,
     BB_APP_VERSION: args.context.appVersion,
+    BB_BUILD_COMMIT: args.context.buildCommit,
     BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
     [MACHINE_INSTALLER_ENV_NAME]: join(
       dirname(args.context.serverEntry),

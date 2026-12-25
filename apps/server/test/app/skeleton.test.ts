@@ -162,6 +162,67 @@ describe("server skeleton", () => {
     }
   });
 
+  it("reports version, commit, server id, optional launchId, and fork serverMove on /health", async () => {
+    const commitSha = "bec11ae582c712d015c2855a024b488c1cfd7738";
+    await withTestHarness(
+      {
+        appVersion: "0.50.1",
+        buildCommit: commitSha,
+        launchId: "launch-123",
+      },
+      async (harness) => {
+        const response = await harness.app.request("/health");
+        expect(response.status).toBe(200);
+        await expect(readJson(response)).resolves.toEqual({
+          ok: true,
+          serverId: expect.stringMatching(/^srv_/u),
+          version: "0.50.1",
+          commit: commitSha,
+          launchId: "launch-123",
+        });
+
+        const pendingApp = createApp(harness.deps, {
+          serverMove: {
+            appSurface: "web",
+            bindHost: null,
+            manualImportPending: false,
+            pending: {
+              moveId: "move-health-1",
+              sourceServerHostId: "host-old",
+              targetHostId: "host-new",
+            },
+            restoredRun: null,
+            retireProcess() {},
+          },
+        });
+        try {
+          await expect(
+            readJson(await pendingApp.app.request("/health")),
+          ).resolves.toEqual({
+            ok: true,
+            serverId: expect.stringMatching(/^srv_/u),
+            version: "0.50.1",
+            commit: commitSha,
+            launchId: "launch-123",
+            serverMove: { state: "pending", moveId: "move-health-1" },
+          });
+        } finally {
+          await pendingApp.closeWebSockets();
+        }
+      },
+    );
+    await withTestHarness(async (harness) => {
+      await expect(
+        readJson(await harness.app.request("/health")),
+      ).resolves.toEqual({
+        ok: true,
+        serverId: expect.stringMatching(/^srv_/u),
+        version: "0.0.0-test",
+        commit: "unknown",
+      });
+    });
+  });
+
   it("rejects internal routes without a bearer token", async () => {
     await withTestHarness(async (harness) => {
       const response = await harness.app.request("/internal/session/open", {

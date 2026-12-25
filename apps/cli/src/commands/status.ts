@@ -21,12 +21,26 @@ import {
 } from "./environment-helpers.js";
 import { printPendingTodos } from "./thread/pending-todos.js";
 
+interface StatusServerPayload {
+  version: string;
+  commit: string;
+  launchId: string | null;
+}
+
+const statusHealthSchema = z.object({
+  ok: z.literal(true),
+  version: z.string(),
+  commit: z.string(),
+  launchId: z.string().optional(),
+});
+
 const statusServerSchema = z.object({
   serverId: z.string().min(1),
   routes: z.array(serverRouteSchema),
 });
 
 interface StatusPayload {
+  server: StatusServerPayload | null;
   dataDir: string | null;
   serverId: string | null;
   routes: ServerRoute[];
@@ -89,6 +103,7 @@ export function registerStatusCommand(
         const context = getContext();
 
         const payload: StatusPayload = {
+          server: null,
           dataDir: null,
           serverId: null,
           routes: [],
@@ -103,9 +118,13 @@ export function registerStatusCommand(
         let serverError: string | null = null;
 
         const sdk = createCliBbSdk(getUrl());
-        const [configResult, pluginsResult, statusResult] =
+        const [configResult, healthResult, pluginsResult, statusResult] =
           await Promise.allSettled([
             cliFetch(`${getUrl()}/api/v1/system/config`),
+            cliFetch(`${getUrl()}/health`).then(async (response) => {
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              return statusHealthSchema.safeParse(await response.json());
+            }),
             sdk.plugins.list(),
             context.projectId || context.threadId
               ? fetchStatusWithEnvironment({
@@ -115,6 +134,11 @@ export function registerStatusCommand(
                 })
               : null,
           ]);
+
+        if (healthResult.status === "fulfilled" && healthResult.value.success) {
+          const { version, commit, launchId } = healthResult.value.data;
+          payload.server = { version, commit, launchId: launchId ?? null };
+        }
 
         try {
           if (configResult.status === "rejected") {
@@ -194,6 +218,10 @@ export function registerStatusCommand(
           }
         }
 
+        if (serverError === null && healthResult.status === "rejected") {
+          serverError = getErrorMessage(healthResult.reason);
+        }
+
         const missingContext = [
           ...(context.projectId && payload.project === null
             ? [`project ${context.projectId}`]
@@ -252,6 +280,16 @@ export function registerStatusCommand(
               console.log(`Thread: ${context.threadId}`);
             } else {
               console.log("Thread: (not set)");
+            }
+
+            if (payload.server) {
+              console.log("");
+              console.log("Server:");
+              console.log(`  Version: ${payload.server.version}`);
+              console.log(`  Commit: ${payload.server.commit}`);
+              console.log(
+                `  Launch ID: ${payload.server.launchId ?? "(not set)"}`,
+              );
             }
 
             if (payload.dataDir) {

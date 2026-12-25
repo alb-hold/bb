@@ -21,6 +21,7 @@ import {
   BB_APP_URL_ENV,
   BB_APP_SURFACE_ENV,
   BB_APP_VERSION_ENV,
+  BB_BUILD_COMMIT_ENV,
   BB_EXTERNAL_URL_ENV,
   BB_INHERITED_SKILLS_ROOTS_ENV,
   BB_MARKETPLACE_URL_ENV,
@@ -36,11 +37,13 @@ import {
   DEFAULT_BB_APP_URL,
   DEFAULT_BB_APP_SURFACE,
   DEFAULT_BB_APP_VERSION,
+  DEFAULT_BB_BUILD_COMMIT,
   DEFAULT_BB_EXTERNAL_URL,
   DEFAULT_BB_MARKETPLACE_URL,
   DEFAULT_BB_TELEMETRY_URL,
   DEFAULT_BB_SERVER_BIND_HOST,
   DEFAULT_BB_TELEMETRY,
+  normalizeBuildCommit,
   parseServerBindHost,
   type ServerBindHost,
 } from "./env-vars.js";
@@ -57,6 +60,7 @@ export interface ServerConfig
   BB_APP_URL: string;
   BB_APP_SURFACE: AppSurface;
   BB_APP_VERSION: string;
+  BB_BUILD_COMMIT: string;
   BB_DEV_APP_PORT?: number;
   BB_EXTERNAL_URL: string;
   BB_HOST_DAEMON_PORT: number;
@@ -76,7 +80,7 @@ export interface ServerConfig
 
 type LoadServerConfigArgs = LoadCommonConfigArgs;
 
-export { parseServerBindHost };
+export { DEFAULT_BB_BUILD_COMMIT, normalizeBuildCommit, parseServerBindHost };
 export type { ServerBindHost };
 
 export function loadServerConfig(
@@ -127,6 +131,12 @@ export function loadServerConfig(
       context: loader.context,
       defaultValue: DEFAULT_BB_APP_VERSION,
       definition: BB_APP_VERSION_ENV,
+      env: loader.env,
+    }),
+    BB_BUILD_COMMIT: readEnvVarWithDefault({
+      context: loader.context,
+      defaultValue: DEFAULT_BB_BUILD_COMMIT,
+      definition: BB_BUILD_COMMIT_ENV,
       env: loader.env,
     }),
     BB_EXTERNAL_URL: readEnvVarWithDefault({

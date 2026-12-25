@@ -1,6 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["BB_BUILD_TOOLCHAIN"],
+  "globalEnv": ["BB_BUILD_COMMIT", "BB_BUILD_TOOLCHAIN"],
   "globalPassThroughEnv": [
     "BB_TEST_DURATIONS_DIR",
     "npm_config_store_dir",
@@ -244,6 +244,7 @@
       "outputs": ["dist/**"]
     },
     "bb-app#build": {
+      "cache": false,
       "dependsOn": [
         "@bb/app#build",
         "@bb/server#build",
@@ -542,7 +543,10 @@
       "outputs": ["src/generated/profile-worker.ts"]
     },
     "bb-environment-provider-host#topo": {
-      "dependsOn": ["^topo", "bb-environment-provider-host#generate:remove-tree-child"]
+      "dependsOn": [
+        "^topo",
+        "bb-environment-provider-host#generate:remove-tree-child"
+      ]
     },
     "bb-environment-provider-host#generate:remove-tree-child": {
       "dependsOn": [],
@@ -565,7 +569,11 @@
       "dependsOn": ["^topo", "@bb/server#generate:bb-official-marketplace"]
     },
     "@bb/server#topo": {
-      "dependsOn": ["^topo", "@bb/server#generate:bb-official-marketplace", "@bb/server#generate:terminal-screen-worker"]
+      "dependsOn": [
+        "^topo",
+        "@bb/server#generate:bb-official-marketplace",
+        "@bb/server#generate:terminal-screen-worker"
+      ]
     },
     "@bb/server#generate:terminal-screen-worker": {
       "dependsOn": [],
