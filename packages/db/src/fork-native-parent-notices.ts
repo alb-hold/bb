@@ -6,6 +6,10 @@ export interface NativeParentNoticeRow {
   text: string;
   childThreadIds: string[];
   blockedSince: number | null;
+  holdUntil: number | null;
+  deliverAfter: number | null;
+  interactionId: string | null;
+  chatMessage: string | null;
   createdAt: number;
 }
 
@@ -15,6 +19,10 @@ interface StoredNativeParentNoticeRow {
   text: string;
   childThreadIds: string;
   blockedSince: number | null;
+  holdUntil: number | null;
+  deliverAfter: number | null;
+  interactionId: string | null;
+  chatMessage: string | null;
   createdAt: number;
 }
 
@@ -26,7 +34,11 @@ export function ensureNativeParentNoticeTables(db: DbConnection): void {
       text TEXT NOT NULL,
       child_thread_ids TEXT NOT NULL,
       blocked_since INTEGER,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      hold_until INTEGER,
+      deliver_after INTEGER,
+      interaction_id TEXT,
+      chat_message TEXT
     );
     CREATE INDEX IF NOT EXISTS fork_native_parent_notices_parent_idx
       ON fork_native_parent_notices (parent_thread_id, id);
@@ -35,6 +47,21 @@ export function ensureNativeParentNoticeTables(db: DbConnection): void {
       delivered_at INTEGER NOT NULL
     );
   `);
+  const columns = db.$client
+    .prepare(`PRAGMA table_info(fork_native_parent_notices)`)
+    .all() as Array<{ name: string }>;
+  for (const [name, type] of [
+    ["hold_until", "INTEGER"],
+    ["deliver_after", "INTEGER"],
+    ["interaction_id", "TEXT"],
+    ["chat_message", "TEXT"],
+  ]) {
+    if (!columns.some((column) => column.name === name)) {
+      db.$client.exec(
+        `ALTER TABLE fork_native_parent_notices ADD COLUMN ${name} ${type}`,
+      );
+    }
+  }
 }
 
 function parseChildThreadIds(raw: string): string[] {
@@ -47,7 +74,11 @@ function parseChildThreadIds(raw: string): string[] {
 export function insertNativeParentNotice(
   db: DbConnection,
   args: {
+    chatMessage: string | null;
     childThreadIds: readonly string[];
+    deliverAfter: number | null;
+    holdUntil: number | null;
+    interactionId: string | null;
     now: number;
     parentThreadId: string;
     text: string;
@@ -55,14 +86,18 @@ export function insertNativeParentNotice(
 ): void {
   db.$client
     .prepare(
-      `INSERT INTO fork_native_parent_notices (parent_thread_id, text, child_thread_ids, created_at)
-       VALUES (?, ?, ?, ?)`,
+      `INSERT INTO fork_native_parent_notices (parent_thread_id, text, child_thread_ids, created_at, hold_until, deliver_after, interaction_id, chat_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       args.parentThreadId,
       args.text,
       JSON.stringify(args.childThreadIds),
       args.now,
+      args.holdUntil,
+      args.deliverAfter,
+      args.interactionId,
+      args.chatMessage,
     );
 }
 
@@ -73,7 +108,8 @@ export function listNativeParentNotices(
   const rows = db.$client
     .prepare(
       `SELECT id, parent_thread_id AS parentThreadId, text, child_thread_ids AS childThreadIds,
-         blocked_since AS blockedSince, created_at AS createdAt
+         blocked_since AS blockedSince, hold_until AS holdUntil, deliver_after AS deliverAfter,
+         interaction_id AS interactionId, chat_message AS chatMessage, created_at AS createdAt
        FROM fork_native_parent_notices WHERE parent_thread_id = ? ORDER BY id`,
     )
     .all(parentThreadId) as StoredNativeParentNoticeRow[];

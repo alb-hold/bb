@@ -23,6 +23,7 @@ import {
   type DbTransaction,
 } from "@bb/db";
 import { NotificationBuffer } from "../lib/notification-buffer.js";
+import { DAEMON_RESTARTED_PENDING_INTERACTION_REASON } from "./pending-interaction-restart-reason.js";
 import {
   isApprovalPendingInteractionPayload,
   isPluginPendingInteractionPayload,
@@ -331,8 +332,7 @@ function buildInteractiveResolveCommand(
   };
 }
 
-export const DAEMON_RESTARTED_PENDING_INTERACTION_REASON =
-  "Host daemon restarted while awaiting user interaction; retry the thread to continue";
+export { DAEMON_RESTARTED_PENDING_INTERACTION_REASON };
 
 type PendingInteractionLifecycleArgs = CreateLifecycleDeps;
 

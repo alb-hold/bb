@@ -249,6 +249,7 @@ Queued messages:
   terminal thread. A thread's `parent_notifications` setting may be `inbox`
   (`bb thread spawn --parent-notifications inbox`): finished turns wait in the
   parent's inbox, while failures, interruptions and blockers notify at once.
+  This hold covers native-terminal parents too.
   The SDK takes `mode: "inbox"` and `deliverBy` (epoch milliseconds) on
   `threads.send`.
 
