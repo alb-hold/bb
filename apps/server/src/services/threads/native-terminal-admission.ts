@@ -81,7 +81,15 @@ export interface NativeTerminalAdmissionArgs {
   originPluginId: string | null;
   startedOnBehalfOf: StartedOnBehalfOf | null;
   systemNotice: QueuedMessageSystemNotice | null;
+  refuseWait?: boolean;
   admitted: NativeTerminalAdmittedWork;
+}
+
+export class NativeTerminalWaitRefusedError extends Error {
+  constructor(readonly waitingOn: QueuedMessageWaitingOn) {
+    super(`The native terminal message would wait on ${waitingOn.kind}`);
+    this.name = "NativeTerminalWaitRefusedError";
+  }
 }
 
 export const NATIVE_TERMINAL_PARENT_NOTICE: QueuedMessageSystemNotice = {
@@ -272,6 +280,9 @@ function recordNativeTerminalWait(
     recheckAt?: number | null;
   },
 ): NativeTerminalAdmissionOutcome {
+  if (args.refuseWait === true) {
+    throw new NativeTerminalWaitRefusedError(args.waitingOn);
+  }
   const model = getNativeTerminalThread(deps.db, args.thread.id)?.model ?? null;
   const entry = recordQueuedMessageWait(deps, {
     thread: args.thread,

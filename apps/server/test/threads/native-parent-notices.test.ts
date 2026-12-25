@@ -3,10 +3,13 @@ import {
   createTerminalSession,
   deleteNativeTerminalThread,
   setNativeTerminalThreadTerminal,
+  deleteNativeParentNotices,
   getNativeParentNoticeDeliveredAt,
   getNativeTerminalThread,
   getThread,
+  insertNativeParentNotice,
   listNativeParentNotices,
+  listParentsWithNativeParentNotices,
   recordNativeParentNoticeDelivery,
   listQueuedThreadMessages,
   threads,
@@ -105,7 +108,19 @@ const harnesses: TestAppHarness[] = [];
 
 afterEach(async () => {
   setPluginHookProvider(undefined);
-  for (const harness of harnesses.splice(0)) await harness.cleanup();
+  for (const harness of harnesses.splice(0)) {
+    for (const parentThreadId of listParentsWithNativeParentNotices(
+      harness.db,
+    )) {
+      deleteNativeParentNotices(
+        harness.db,
+        listNativeParentNotices(harness.db, parentThreadId).map(
+          (row) => row.id,
+        ),
+      );
+    }
+    await harness.cleanup();
+  }
 });
 
 const AT_LIMIT_REASON = "12 of 12 running on host native-host";
@@ -852,6 +867,191 @@ describe("permission prompt notices", () => {
       queue.mockRestore();
     }
   }, 30_000);
+
+  function seedChatParent(fixture: Fixture) {
+    const parent = seedThread(fixture.harness.deps, {
+      environmentId: fixture.environmentId,
+      projectId: fixture.projectId,
+      providerId: "claude-code",
+      status: "active",
+    });
+    seedThreadRuntimeState(fixture.harness.deps, {
+      environmentId: fixture.environmentId,
+      inputText: "Coordinate",
+      providerThreadId: "chat-parent",
+      threadId: parent.id,
+    });
+    return parent;
+  }
+
+  it.each(["refuses", "throws"])(
+    "keeps an open prompt's notice when queueing to the chat parent %s",
+    async (failure) => {
+      const fixture = await createFixture();
+      const parent = seedChatParent(fixture);
+      const { child } = seedNativeChild(fixture, parent.id, 7);
+      const sent = vi.spyOn(parentMessages, "queueParentSystemMessage");
+      if (failure === "refuses") sent.mockResolvedValueOnce(false);
+      else sent.mockRejectedValueOnce(new Error("queue unavailable"));
+      try {
+        askInChild(fixture, child.id, "permission:Bash#1");
+        await waitForNoticeRow(fixture, parent.id);
+        passTime(fixture, 61_000);
+        await waitFor(() => sent.mock.calls.length === 1, 10_000);
+        await sleep(500);
+        expect(
+          listNativeParentNotices(fixture.harness.db, parent.id),
+        ).toHaveLength(1);
+
+        passTime(fixture, 61_000);
+        await waitForNoNoticeRows(fixture, parent.id);
+        expect(sent).toHaveBeenCalledTimes(2);
+        await expect(sent.mock.results[1]?.value).resolves.toBe(true);
+      } finally {
+        sent.mockRestore();
+      }
+    },
+    30_000,
+  );
+
+  it("sends the plain text of a stored notice it cannot read", async () => {
+    const fixture = await createFixture();
+    const parent = seedChatParent(fixture);
+    insertNativeParentNotice(fixture.harness.db, {
+      chatMessage: "{not json",
+      childThreadIds: [],
+      deliverAfter: null,
+      holdUntil: null,
+      interactionId: null,
+      now: Date.now(),
+      parentThreadId: parent.id,
+      text: "Child 1 finished",
+    });
+    const sent = vi.spyOn(parentMessages, "queueParentSystemMessage");
+    try {
+      sweepNativeParentNotices(fixture.harness.deps);
+      await waitForNoNoticeRows(fixture, parent.id);
+      expect(JSON.stringify(sent.mock.calls[0]?.[1].input)).toContain(
+        "Child 1 finished",
+      );
+    } finally {
+      sent.mockRestore();
+    }
+  }, 30_000);
+
+  it("waits quietly after the clock jumps back by more than a timer can hold", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      passTime(fixture, -30 * 24 * 60 * 60_000);
+      await sleep(1_000);
+      const delays = timers.mock.calls.map((call) => call[1] ?? 0);
+      expect(Math.max(...delays)).toBe(2_147_483_647);
+    } finally {
+      timers.mockRestore();
+      tui.stop();
+    }
+  }, 30_000);
+
+  it.each(["stays open", "closes"])(
+    "keeps a prompt's notice out of the message queue while a plugin holds it, and the prompt %s",
+    async (outcome) => {
+      const { child, fixture, thread, tui } = await promptFixture();
+      let decision: HookDecision = { action: "wait", reason: AT_LIMIT_REASON };
+      const seen = installDispatchHook(() => decision);
+      try {
+        askInChild(fixture, child.id, "permission:Bash#1");
+        await waitForNoticeRow(fixture, thread.id);
+        passTime(fixture, 61_000);
+        await waitFor(() => seen.length > 0, 10_000);
+        await sleep(500);
+        expect(listQueuedThreadMessages(fixture.harness.db, thread.id)).toEqual(
+          [],
+        );
+        expect(
+          listNativeParentNotices(fixture.harness.db, thread.id),
+        ).toHaveLength(1);
+        passTime(fixture, 20_000);
+        await sleep(500);
+        expect(seen).toHaveLength(1);
+
+        if (outcome === "closes") answerInChild(fixture, child.id);
+        decision = { action: "proceed" };
+        passTime(fixture, 61_000);
+        await waitForNoNoticeRows(fixture, thread.id);
+        await sleep(500);
+        expect(tui.pastes()).toHaveLength(outcome === "closes" ? 0 : 1);
+      } finally {
+        tui.stop();
+      }
+    },
+    40_000,
+  );
+
+  it("keeps a prompt's notice out of the message queue while the parent has a question open", async () => {
+    const { child, fixture, thread, tui } = await promptFixture();
+    try {
+      askInChild(fixture, child.id, "permission:Bash#1");
+      await waitForNoticeRow(fixture, thread.id);
+      const open = vi
+        .spyOn(
+          fixture.harness.deps.pendingInteractions,
+          "hasTurnBoundPendingThreadInteraction",
+        )
+        .mockReturnValue(true);
+      passTime(fixture, 61_000);
+      await waitFor(() => open.mock.calls.length > 0, 10_000);
+      await sleep(500);
+      expect(listQueuedThreadMessages(fixture.harness.db, thread.id)).toEqual(
+        [],
+      );
+      expect(
+        listNativeParentNotices(fixture.harness.db, thread.id),
+      ).toHaveLength(1);
+      open.mockRestore();
+      await waitFor(() => tui.pastes().length > 0, 10_000);
+      await waitForNoNoticeRows(fixture, thread.id);
+      expect(tui.pastes()).toHaveLength(1);
+    } finally {
+      tui.stop();
+    }
+  }, 40_000);
+
+  it.each(["native_terminal_not_running", "native_terminal_input_occupied"])(
+    "keeps an open prompt's notice through %s and sends it later",
+    async (code) => {
+      const { child, fixture, thread, tui } = await promptFixture();
+      const send = vi
+        .spyOn(nativeTerminalThreads, "sendNativeTerminalMessage")
+        .mockRejectedValue(new ApiError(409, code, "Refused"));
+      try {
+        askInChild(fixture, child.id, "permission:Bash#1");
+        await waitForNoticeRow(fixture, thread.id);
+        passTime(fixture, 61_000);
+        await waitFor(() => send.mock.calls.length > 0, 10_000);
+        await sleep(200);
+        const before = send.mock.calls.length;
+        passTime(fixture, 11 * 60_000);
+        await waitFor(() => send.mock.calls.length > before, 10_000);
+        await sleep(200);
+        expect(
+          listNativeParentNotices(fixture.harness.db, thread.id),
+        ).toHaveLength(1);
+
+        send.mockRestore();
+        passTime(fixture, 61_000);
+        await waitFor(() => tui.pastes().length > 0, 10_000);
+        await waitForNoNoticeRows(fixture, thread.id);
+        expect(tui.pastes()).toHaveLength(1);
+      } finally {
+        send.mockRestore();
+        tui.stop();
+      }
+    },
+    40_000,
+  );
 
   it.each(["stays open", "closes"])(
     "tells a chat parent about a prompt that %s",
@@ -2246,6 +2446,11 @@ describe("inbox notices when delivery to the native parent fails", () => {
       expect(Date.now() - first).toBeGreaterThan(2_500);
       expect(Date.now() - first).toBeLessThan(10_000);
       const early = attempts.mock.calls.length;
+      await Promise.allSettled(
+        attempts.mock.results.map((result) => result.value),
+      );
+      await sleep(100);
+      expect(attempts).toHaveBeenCalledTimes(early);
       passTime(fixture, 11 * 60_000);
       await waitFor(() => attempts.mock.calls.length > early, 10_000);
       await sleep(500);

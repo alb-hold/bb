@@ -14,7 +14,10 @@ import {
 import { sliceUtf16Head } from "@bb/text-utils";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { deferAfterResponse } from "../lib/response-deferral.js";
-import { queueChildThreadNeedsAttentionNotificationBestEffort } from "../threads/child-thread-notifications.js";
+import {
+  queueChildThreadNeedsAttentionForChatParent,
+  queueChildThreadNeedsAttentionNotificationBestEffort,
+} from "../threads/child-thread-notifications.js";
 import { registerChatParentNoticeSender } from "../threads/native-parent-notices.js";
 import { isParentNotifiableChildThread } from "../threads/thread-parent.js";
 
@@ -110,8 +113,8 @@ function parentNoticeDeliverAfter(
 
 registerChatParentNoticeSender(async (deps, notice) => {
   const childThread = getThread(deps.db, notice.childThreadId);
-  if (childThread === null) return;
-  await queueChildThreadNeedsAttentionNotificationBestEffort(deps, {
+  if (childThread === null) return true;
+  return queueChildThreadNeedsAttentionForChatParent(deps, {
     blockerSummary: buildChildThreadBlockerSummary(
       deps.pendingInteractions.getThreadInteraction({
         interactionId: notice.interactionId,
@@ -159,7 +162,10 @@ export function requestChildThreadNeedsAttentionNotification(
   args: { blockerSummary: string | null; childThreadId: string },
 ): void {
   const thread = getThread(deps.db, args.childThreadId);
-  if (thread === null || !isParentNotifiableChildThread(thread, "needs-attention")) {
+  if (
+    thread === null ||
+    !isParentNotifiableChildThread(thread, "needs-attention")
+  ) {
     return;
   }
   const parentThreadId = thread.parentThreadId;

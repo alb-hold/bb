@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
+  createConnection,
   createProject,
   createThread,
   getOwnerUserId,
@@ -65,5 +69,57 @@ describe("native parent notice table", () => {
     expect(
       db.$client.prepare(`PRAGMA table_info(fork_native_parent_notices)`).all(),
     ).toEqual(schema);
+  });
+
+  it("survives another process adding the columns at the same moment", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bb-notice-columns-"));
+    const path = join(directory, "bb.db");
+    const db = createConnection(path);
+    const other = createConnection(path);
+    try {
+      db.$client.exec(`
+        CREATE TABLE fork_native_parent_notices (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          parent_thread_id TEXT NOT NULL,
+          text TEXT NOT NULL,
+          child_thread_ids TEXT NOT NULL,
+          blocked_since INTEGER,
+          created_at INTEGER NOT NULL
+        );
+      `);
+      const prepare = db.$client.prepare.bind(db.$client);
+      const racing = vi
+        .spyOn(db.$client, "prepare")
+        .mockImplementationOnce((sql: string) => {
+          const statement = prepare(sql);
+          const all = statement.all.bind(statement);
+          vi.spyOn(statement, "all").mockImplementationOnce(() => {
+            const columns = all();
+            ensureNativeParentNoticeTables(other);
+            return columns;
+          });
+          return statement;
+        });
+
+      ensureNativeParentNoticeTables(db);
+
+      expect(racing).toHaveBeenCalled();
+      const names = other.$client
+        .prepare<[], { name: string }>(
+          `PRAGMA table_info(fork_native_parent_notices)`,
+        )
+        .all()
+        .map((column) => column.name);
+      expect(names.slice(6)).toEqual([
+        "hold_until",
+        "deliver_after",
+        "interaction_id",
+        "chat_message",
+      ]);
+    } finally {
+      db.$client.close();
+      other.$client.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

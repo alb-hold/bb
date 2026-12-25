@@ -26,6 +26,24 @@ interface StoredNativeParentNoticeRow {
   createdAt: number;
 }
 
+const ADDED_COLUMNS = [
+  ["hold_until", "INTEGER"],
+  ["deliver_after", "INTEGER"],
+  ["interaction_id", "TEXT"],
+  ["chat_message", "TEXT"],
+] as const;
+
+function missingColumns(db: DbConnection) {
+  const columns = db.$client
+    .prepare<[], { name: string }>(
+      `PRAGMA table_info(fork_native_parent_notices)`,
+    )
+    .all();
+  return ADDED_COLUMNS.filter(
+    ([name]) => !columns.some((column) => column.name === name),
+  );
+}
+
 export function ensureNativeParentNoticeTables(db: DbConnection): void {
   db.$client.exec(`
     CREATE TABLE IF NOT EXISTS fork_native_parent_notices (
@@ -47,21 +65,16 @@ export function ensureNativeParentNoticeTables(db: DbConnection): void {
       delivered_at INTEGER NOT NULL
     );
   `);
-  const columns = db.$client
-    .prepare(`PRAGMA table_info(fork_native_parent_notices)`)
-    .all() as Array<{ name: string }>;
-  for (const [name, type] of [
-    ["hold_until", "INTEGER"],
-    ["deliver_after", "INTEGER"],
-    ["interaction_id", "TEXT"],
-    ["chat_message", "TEXT"],
-  ]) {
-    if (!columns.some((column) => column.name === name)) {
-      db.$client.exec(
-        `ALTER TABLE fork_native_parent_notices ADD COLUMN ${name} ${type}`,
-      );
-    }
-  }
+  if (missingColumns(db).length === 0) return;
+  db.$client
+    .transaction(() => {
+      for (const [name, type] of missingColumns(db)) {
+        db.$client.exec(
+          `ALTER TABLE fork_native_parent_notices ADD COLUMN ${name} ${type}`,
+        );
+      }
+    })
+    .immediate();
 }
 
 function parseChildThreadIds(raw: string): string[] {

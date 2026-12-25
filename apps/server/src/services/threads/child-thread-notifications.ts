@@ -800,22 +800,41 @@ export async function queueChildThreadTurnNotificationBestEffort(
   }
 }
 
+function needsAttentionMessage(
+  args: Pick<
+    QueueChildThreadNeedsAttentionNotificationArgs,
+    "blockerSummary" | "childThread"
+  >,
+) {
+  return {
+    input: buildChildThreadNeedsAttentionInput({
+      blockerSummary: args.blockerSummary,
+      childThread: args.childThread,
+    }),
+    systemMessageKind: systemMessageKindForTemplate(
+      "systemMessageChildThreadNeedsAttention",
+    ),
+    systemMessageSubject: childThreadSubject(args.childThread),
+  };
+}
+
+export async function queueChildThreadNeedsAttentionForChatParent(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  args: Omit<QueueChildThreadNeedsAttentionNotificationArgs, "interaction">,
+): Promise<boolean> {
+  return queueParentSystemMessage(deps, {
+    ...needsAttentionMessage(args),
+    parentThreadId: args.parentThreadId,
+  });
+}
+
 export async function queueChildThreadNeedsAttentionNotificationBestEffort(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueChildThreadNeedsAttentionNotificationArgs,
 ): Promise<void> {
   try {
-    const input = buildChildThreadNeedsAttentionInput({
-      blockerSummary: args.blockerSummary,
-      childThread: args.childThread,
-    });
+    const { input, ...message } = needsAttentionMessage(args);
     const deliverAfter = args.interaction?.deliverAfter ?? null;
-    const message = {
-      systemMessageKind: systemMessageKindForTemplate(
-        "systemMessageChildThreadNeedsAttention",
-      ),
-      systemMessageSubject: childThreadSubject(args.childThread),
-    };
     if (
       isNativeTerminalThread(deps.db, args.parentThreadId) ||
       (deliverAfter !== null && deliverAfter > Date.now())

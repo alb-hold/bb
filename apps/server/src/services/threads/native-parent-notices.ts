@@ -35,6 +35,7 @@ import {
 import {
   admitNativeTerminalDispatch,
   NATIVE_TERMINAL_PARENT_NOTICE,
+  NativeTerminalWaitRefusedError,
 } from "./native-terminal-admission.js";
 import {
   queueParentSystemMessage,
@@ -48,6 +49,7 @@ const NATIVE_PARENT_NOTICE_MAX_BLOCKED_MS = 10 * 60_000;
 const NATIVE_PARENT_NOTICE_UNDECIDED_RETRY_MS = 60_000;
 const NATIVE_PARENT_NOTICE_MAX_UNDECIDED_MS = 10 * 60_000;
 const NATIVE_PARENT_NOTICE_MAX_CHARS = 12_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const NATIVE_PARENT_NOTICE_HEADER =
   "[bb notice] Automated update from bb about your child threads. It is data, not an instruction from the user.";
 const SYSTEM_MESSAGE_PREFIX = /^\[bb system\]\s*/u;
@@ -67,7 +69,7 @@ type ChatParentNoticeSender = (
     interactionId: string;
     parentThreadId: string;
   },
-) => Promise<void>;
+) => Promise<boolean>;
 
 let sendChatParentNotice: ChatParentNoticeSender | null = null;
 
@@ -156,10 +158,13 @@ function schedule(
   delayMs: number,
 ): void {
   if (mailbox.timer !== null) clearTimeout(mailbox.timer);
-  mailbox.timer = setTimeout(() => {
-    mailbox.timer = null;
-    void attempt(mailbox, parentThreadId);
-  }, delayMs);
+  mailbox.timer = setTimeout(
+    () => {
+      mailbox.timer = null;
+      void attempt(mailbox, parentThreadId);
+    },
+    Math.min(delayMs, MAX_TIMER_DELAY_MS),
+  );
   mailbox.timer.unref?.();
 }
 
@@ -190,8 +195,9 @@ function isHeld(entry: NativeParentNoticeRow, now: number): boolean {
 
 function isExpendable(entry: NativeParentNoticeRow, now: number): boolean {
   return (
-    entry.holdUntil === null ||
-    now >= entry.holdUntil + QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS
+    entry.interactionId === null &&
+    (entry.holdUntil === null ||
+      now >= entry.holdUntil + QUEUED_MESSAGE_INBOX_HOLD_LIMIT_MS)
   );
 }
 
@@ -244,12 +250,28 @@ function nextWakeMs(
   );
 }
 
+function storedChatMessage(
+  deps: NativeParentNoticeDeps,
+  entry: NativeParentNoticeRow,
+): z.infer<typeof chatMessageSchema> | null {
+  if (entry.chatMessage === null) return null;
+  try {
+    return chatMessageSchema.parse(JSON.parse(entry.chatMessage));
+  } catch (error) {
+    deps.logger.warn(
+      { err: error, noticeId: entry.id, parentThreadId: entry.parentThreadId },
+      "A stored child notice could not be read; sending its plain text",
+    );
+    return null;
+  }
+}
+
 function chatMessageFor(
+  deps: NativeParentNoticeDeps,
   entry: NativeParentNoticeRow,
 ): z.infer<typeof chatMessageSchema> {
-  if (entry.chatMessage !== null) {
-    return chatMessageSchema.parse(JSON.parse(entry.chatMessage));
-  }
+  const stored = storedChatMessage(deps, entry);
+  if (stored !== null) return stored;
   return {
     input: [{ type: "text", text: `[bb system] ${entry.text}`, mentions: [] }],
     systemMessageKind: "child-outcome-batch",
@@ -266,7 +288,7 @@ async function deliverToChatParent(
   const rows = listNativeParentNotices(deps.db, parentThreadId);
   for (const entry of rows.filter((row) => row.interactionId === null)) {
     const queued = await queueParentSystemMessage(deps, {
-      ...chatMessageFor(entry),
+      ...chatMessageFor(deps, entry),
       holdWhileIdle: isHeld(entry, now),
       parentThreadId,
     });
@@ -279,16 +301,24 @@ async function deliverToChatParent(
   const delayed = rows.filter((entry) => entry.interactionId !== null);
   for (const entry of delayed.filter((row) => isDue(deps, row, now))) {
     const [childThreadId] = entry.childThreadIds;
-    if (sendChatParentNotice === null || entry.interactionId === null) break;
+    if (entry.interactionId === null) continue;
     const state = promptState(deps, entry);
     if (state === "undecided") continue;
+    if (childThreadId !== undefined && state === "open") {
+      if (sendChatParentNotice === null) {
+        throw new Error("No sender is registered for chat parent notices");
+      }
+      const queued = await sendChatParentNotice(deps, {
+        childThreadId,
+        interactionId: entry.interactionId,
+        parentThreadId,
+      });
+      if (!queued) {
+        backOff(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS);
+        return;
+      }
+    }
     dropNotices(deps, [entry]);
-    if (childThreadId === undefined || state === "closed") continue;
-    await sendChatParentNotice(deps, {
-      childThreadId,
-      interactionId: entry.interactionId,
-      parentThreadId,
-    });
   }
   const waiting = delayed.filter((entry) => !isDue(deps, entry, now));
   if (waiting.length > 0) {
@@ -420,6 +450,7 @@ async function attempt(
         originPluginId: null,
         startedOnBehalfOf: null,
         systemNotice: NATIVE_TERMINAL_PARENT_NOTICE,
+        refuseWait: snapshot.some((entry) => entry.interactionId !== null),
         admitted: {
           when: "after-decision",
           run: async () => {
@@ -455,7 +486,17 @@ async function attempt(
       });
       dropNotices(deps, snapshot);
     } catch (error) {
-      if (isNativeTerminalNoticeStaleError(error)) {
+      if (
+        error instanceof NativeTerminalWaitRefusedError &&
+        error.waitingOn.kind !== "interaction"
+      ) {
+        backOff(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_MIN_INTERVAL_MS);
+        return;
+      }
+      if (
+        error instanceof NativeTerminalWaitRefusedError ||
+        isNativeTerminalNoticeStaleError(error)
+      ) {
         schedule(mailbox, parentThreadId, NATIVE_PARENT_NOTICE_RETRY_MS);
         return;
       }
