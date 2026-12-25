@@ -168,15 +168,20 @@ function rejectedProxyStatus(
   return null;
 }
 
-function displacedCallerAuthorization(
+const NATIVE_TERMINAL_PATH =
+  /^\/api\/v1\/threads\/[^/?]+\/native-terminal(?:[/?]|$)/u;
+
+function forwardedCallerHeaders(
   request: IncomingMessage,
   target: ResolvedProxyTarget,
-): Record<string, string> {
-  const authorization = request.headers.authorization;
-  return authorization === undefined ||
-    target.headers.authorization === undefined
-    ? {}
-    : { [CALLER_AUTHORIZATION_HEADER_NAME]: authorization };
+): IncomingHttpHeaders {
+  const { [CALLER_AUTHORIZATION_HEADER_NAME]: _untrusted, ...headers } =
+    request.headers;
+  return headers.authorization === undefined ||
+    target.headers.authorization === undefined ||
+    !NATIVE_TERMINAL_PATH.test(request.url ?? "")
+    ? headers
+    : { ...headers, [CALLER_AUTHORIZATION_HEADER_NAME]: headers.authorization };
 }
 
 function openUpstreamRequest(
@@ -192,9 +197,8 @@ function openUpstreamRequest(
     method: request.method,
     path: request.url,
     headers: {
-      ...request.headers,
+      ...forwardedCallerHeaders(request, target),
       host: target.url.host,
-      ...displacedCallerAuthorization(request, target),
       ...target.headers,
     },
   });

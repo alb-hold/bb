@@ -524,27 +524,60 @@ describe("startMachineAuthProxy", () => {
 
   it.each([
     {
-      name: "passes the caller's own authorization on beside the host key",
+      name: "passes a terminal's own authorization on beside the host key",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
       signed: true,
+      forged: null,
       sent: "Bearer terminal-key",
       authorization: "Bearer host-key",
       caller: "Bearer terminal-key",
     },
     {
-      name: "adds no caller authorization when the caller sent none",
+      name: "keeps the caller's authorization off every other route",
+      path: "/api/v1/plugins/account-pool/http/v1/messages?from=/native-terminal/",
       signed: true,
+      forged: null,
+      sent: "Bearer pool-key",
+      authorization: "Bearer host-key",
+      caller: undefined,
+    },
+    {
+      name: "drops a caller authorization header the caller wrote itself",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: true,
+      forged: "Bearer forged",
+      sent: null,
+      authorization: "Bearer host-key",
+      caller: undefined,
+    },
+    {
+      name: "drops a caller-written header on an unsigned route",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: false,
+      forged: "Bearer forged",
+      sent: "Bearer terminal-key",
+      authorization: "Bearer terminal-key",
+      caller: undefined,
+    },
+    {
+      name: "adds no caller authorization when the caller sent none",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: true,
+      forged: null,
       sent: null,
       authorization: "Bearer host-key",
       caller: undefined,
     },
     {
       name: "leaves the caller's authorization in place on an unsigned route",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
       signed: false,
+      forged: null,
       sent: "Bearer terminal-key",
       authorization: "Bearer terminal-key",
       caller: undefined,
     },
-  ])("$name", async ({ signed, sent, authorization, caller }) => {
+  ])("$name", async ({ path, signed, forged, sent, authorization, caller }) => {
     const received: http.IncomingHttpHeaders[] = [];
     const machineHeaders: Record<string, string> = {};
     if (signed) machineHeaders.authorization = "Bearer host-key";
@@ -562,8 +595,11 @@ describe("startMachineAuthProxy", () => {
     });
     proxies.push(proxy);
 
-    await fetch(proxy.serverUrl, {
-      headers: sent === null ? {} : { authorization: sent },
+    await fetch(`${proxy.serverUrl}${path}`, {
+      headers: {
+        ...(sent === null ? {} : { authorization: sent }),
+        ...(forged === null ? {} : { "x-bb-caller-authorization": forged }),
+      },
     });
 
     expect(
