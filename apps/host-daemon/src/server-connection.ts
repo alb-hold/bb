@@ -606,6 +606,8 @@ export class ServerConnection {
         maxRetries: Number.POSITIVE_INFINITY,
         onFrameWritten: () => this.scheduleSocketDrain(),
         protocols: buildHostDaemonWebSocketProtocols(),
+        shouldReconnectOnClose: (event) =>
+          event.code !== HOST_DAEMON_WS_RESUME_REJECTED_CLOSE_CODE,
       },
     );
     this.websocket = websocket;
@@ -693,20 +695,21 @@ export class ServerConnection {
       websocket.onclose = (event) => {
         this.clearHeartbeat();
         this.socketReady = false;
-        if (!hasOpened) {
-          this.abandonSession();
-          this.options.logger.warn(
-            { code: event.code, reason: event.reason },
-            "Waiting for server connection...",
-          );
-          return;
-        }
         if (event.code === HOST_DAEMON_WS_RESUME_REJECTED_CLOSE_CODE) {
           this.options.logger.info(
             { code: event.code, reason: event.reason },
             "Server could not resume the daemon session; opening a new one",
           );
           this.abandonSession();
+          websocket.reconnect();
+          return;
+        }
+        if (!hasOpened) {
+          this.abandonSession();
+          this.options.logger.warn(
+            { code: event.code, reason: event.reason },
+            "Waiting for server connection...",
+          );
           return;
         }
         if (this.stopped) {
