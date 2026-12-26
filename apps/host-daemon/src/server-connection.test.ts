@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
 import {
   hostDaemonDaemonWsMessageSchema,
@@ -5,16 +6,18 @@ import {
   type HostDaemonSessionOpenResponse,
 } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import type { HostDaemonLogger } from "./logger.js";
 import { ServerResponseError, type ServerClient } from "./server-client.js";
 import type { ProtocolSelfUpdater } from "./protocol-self-update.js";
 import { ServerConnection } from "./server-connection.js";
 import { ServerRouteResolver } from "./server-routes.js";
-import type {
-  CreateReconnectingWebSocket,
-  ReconnectingWebSocketLike,
-  ServerConnectionOptions,
-  ServerMovedNotice,
+import {
+  createDefaultReconnectingWebSocket,
+  type CreateReconnectingWebSocket,
+  type ReconnectingWebSocketLike,
+  type ServerConnectionOptions,
+  type ServerMovedNotice,
 } from "./server-connection-support.js";
 
 interface CreateServerClientFixtureArgs {
@@ -33,6 +36,7 @@ interface CreateWebSocketFixtureArgs {
 
 interface ConnectionFixtureArgs extends CreateServerClientFixtureArgs {
   rejectResume?: boolean;
+  createWebSocket?: CreateReconnectingWebSocket;
   onIdleProviderSessionTimeout?: (minutes: number) => void;
   autoReconnect?: boolean;
   serverHeaders?: Record<string, string>;
@@ -177,11 +181,13 @@ function createWebSocketFixture(args: CreateWebSocketFixtureArgs = {}) {
         if (args.autoReconnect === false) {
           return;
         }
-        readyState = 3;
-        socket.onclose?.({
-          code: code ?? 1000,
-          reason: reason ?? "test-reconnect",
-        });
+        if (readyState !== 3) {
+          readyState = 3;
+          socket.onclose?.({
+            code: code ?? 1000,
+            reason: reason ?? "test-reconnect",
+          });
+        }
         void openSocket().catch((error) => socket.onerror?.(error));
       }),
     };
@@ -194,8 +200,12 @@ function createWebSocketFixture(args: CreateWebSocketFixtureArgs = {}) {
       if (resuming && args.rejectResume) {
         queueMicrotask(() => {
           readyState = 3;
-          socket.onclose?.({ code: 4409, reason: "resume-rejected" });
-          void openSocket().catch((error) => socket.onerror?.(error));
+          const event = { code: 4409, reason: "resume-rejected" };
+          const reconnects = options.shouldReconnectOnClose?.(event) ?? true;
+          socket.onclose?.(event);
+          if (reconnects) {
+            void openSocket().catch((error) => socket.onerror?.(error));
+          }
         });
         return;
       }
@@ -293,7 +303,7 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     onHostRpcCancel: args.onHostRpcCancel,
     startupTimeoutMs: args.startupTimeoutMs,
     setSession,
-    createWebSocket: webSocket.createWebSocket,
+    createWebSocket: args.createWebSocket ?? webSocket.createWebSocket,
   });
 
   return {
@@ -536,6 +546,55 @@ describe("ServerConnection", () => {
       );
     } finally {
       await connection.shutdown();
+    }
+  });
+
+  it("opens a new session as soon as a restarted server rejects the resume", async () => {
+    const wss = new WebSocketServer({ noServer: true });
+    const server = createServer();
+    let rejectedResumes = 0;
+    server.on("upgrade", (request, socket, head) => {
+      wss.handleUpgrade(request, socket, head, (websocket) => {
+        if (request.url?.includes("resumeFrom=")) {
+          rejectedResumes += 1;
+          websocket.close(4409, "resume-rejected");
+        }
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("Expected a TCP server address");
+    }
+    const { connection } = createConnectionFixture({
+      sessionIds: ["first", "second"],
+      routes: new ServerRouteResolver({
+        anchorUrl: `http://127.0.0.1:${address.port}`,
+        anchorHeaders: {},
+        persisted: null,
+        logger: createLogger(),
+      }),
+      createWebSocket: (urlProvider, options) =>
+        createDefaultReconnectingWebSocket(urlProvider, {
+          ...options,
+          minReconnectionDelay: 10,
+          maxReconnectionDelay: 60_000,
+          reconnectionDelayGrowFactor: 6_000,
+        }),
+    });
+    try {
+      await connection.start();
+      for (const client of wss.clients) client.close(1001, "server-shutdown");
+      await vi.waitFor(() => expect(connection.sessionId).toBe("second"), {
+        timeout: 5_000,
+      });
+      expect(rejectedResumes).toBe(1);
+    } finally {
+      await connection.shutdown();
+      for (const client of wss.clients) client.terminate();
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 

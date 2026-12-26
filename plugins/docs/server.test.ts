@@ -23,6 +23,7 @@ afterEach(async () => {
 async function loadNotebook(
   notes: Record<string, string>,
   watchVault?: NonNullable<Parameters<typeof simpleNotes>[1]>,
+  previewLeaseTtlMs = 60_000,
 ) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "bb-simple-notes-"));
   temporaryDirectories.push(directory);
@@ -67,7 +68,7 @@ async function loadNotebook(
         remove: async () => ({ ok: true as const }),
         createPreview: async () => ({
           baseUrl: "/api/v1/file-previews/test",
-          expiresAtMs: Date.now() + 60_000,
+          expiresAtMs: Date.now() + previewLeaseTtlMs,
         }),
       },
       hosts: { list: async () => [] },
@@ -1696,11 +1697,33 @@ describe("Docs vault operations", () => {
     return { watchers, watchVault };
   }
 
+  async function waitForNextInvalidation(
+    harness: {
+      experimental_onRpcInvalidation(listener: () => void): () => void;
+    },
+    trigger: () => void,
+  ) {
+    let unsubscribe = () => {};
+    const invalidated = new Promise<void>((resolve) => {
+      unsubscribe = harness.experimental_onRpcInvalidation(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+    try {
+      trigger();
+      await invalidated;
+    } finally {
+      unsubscribe();
+    }
+  }
+
   it("watches a vault only while one of its documents is on screen and publishes external edits", async () => {
     const { watchers, watchVault } = fakeWatchers();
     const { harness, directory, watchRead } = await loadNotebook(
       { "plan.md": "# Plan" },
       watchVault,
+      10 * 60_000,
     );
     expect(watchers).toHaveLength(0);
     const first = watchRead("readDocument", {
@@ -1721,21 +1744,21 @@ describe("Docs vault operations", () => {
     await harness.callRpc("listNotes", { vaultId: "personal" });
     await writeFile(path.join(directory, "plan.md"), "# Plan\n\nNew body");
     harness.experimental_rpcInvalidations.length = 0;
-    watchers[0]!.onChange("plan.md");
-    await vi.waitFor(() =>
-      expect(harness.experimental_rpcInvalidations).toEqual([
-        ["doc:personal:plan.md", "folder:personal:plan.md"],
-      ]),
-    );
+    await waitForNextInvalidation(harness, () => {
+      watchers[0]!.onChange("plan.md");
+    });
+    expect(harness.experimental_rpcInvalidations).toEqual([
+      ["doc:personal:plan.md", "folder:personal:plan.md"],
+    ]);
     await writeFile(path.join(directory, "plan.md"), "# Updated");
     harness.experimental_rpcInvalidations.length = 0;
-    watchers[0]!.onChange("plan.md");
-    watchers[0]!.onChange(".plan.md.tmp-1");
-    await vi.waitFor(() =>
-      expect(harness.experimental_rpcInvalidations).toEqual([
-        ["tree:personal", "doc:personal:plan.md", "folder:personal:plan.md"],
-      ]),
-    );
+    await waitForNextInvalidation(harness, () => {
+      watchers[0]!.onChange("plan.md");
+      watchers[0]!.onChange(".plan.md.tmp-1");
+    });
+    expect(harness.experimental_rpcInvalidations).toEqual([
+      ["tree:personal", "doc:personal:plan.md", "folder:personal:plan.md"],
+    ]);
     expect(await provider.search(context)).toMatchObject([
       { title: "Updated" },
     ]);
@@ -1750,6 +1773,7 @@ describe("Docs vault operations", () => {
     const { harness, directory, watchRead } = await loadNotebook(
       { "plan.md": "# Plan" },
       watchVault,
+      10 * 60_000,
     );
     const watching = watchRead("readDocument", {
       vaultId: "personal",
@@ -1780,10 +1804,12 @@ describe("Docs vault operations", () => {
     harness.experimental_rpcInvalidations.length = 0;
     await new Promise((resolve) => setTimeout(resolve, 20));
     await writeFile(path.join(directory, "plan.md"), "# Plan edited outside");
-    watchers[0]!.onChange("plan.md");
-    await vi.waitFor(() =>
-      expect(harness.experimental_rpcInvalidations).toHaveLength(1),
-    );
+    await waitForNextInvalidation(harness, () => {
+      watchers[0]!.onChange("plan.md");
+    });
+    expect(harness.experimental_rpcInvalidations).toEqual([
+      ["tree:personal", "doc:personal:plan.md", "folder:personal:plan.md"],
+    ]);
     watching.abort();
   });
 

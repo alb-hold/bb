@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as waitForIo } from "node:timers/promises";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { HubTokenStore } from "./store.js";
 import {
@@ -66,6 +66,19 @@ async function settledSweep<T>(pending: Promise<T>): Promise<T> {
     ]);
   } finally {
     timeout.abort();
+  }
+}
+
+async function skipDiskSyncs(directory: string) {
+  const handle = await fs.open(directory, "r");
+  try {
+    const spy = vi
+      .spyOn(Object.getPrototypeOf(handle) as typeof handle, "sync")
+      .mockResolvedValue(undefined);
+    onTestFinished(() => spy.mockRestore());
+    return spy;
+  } finally {
+    await handle.close();
   }
 }
 
@@ -2615,6 +2628,7 @@ it("loads a legacy actor route that stored its raw token and rewrites it without
 
 it("skips reading and syncing markers already recorded in kv while loading active and archived credentials with bounded concurrency", async () => {
   const { directory, hosts, threads, route, hostToken } = await fixture();
+  const syncSpy = await skipDiskSyncs(directory);
   const kvRows = new Map<string, unknown>();
   const kv = {
     set: async (key: string, value: unknown) => {
@@ -2701,13 +2715,16 @@ it("skips reading and syncing markers already recorded in kv while loading activ
     undefined,
     kv,
   );
+  const syncsBeforeRestart = syncSpy.mock.calls.length;
+  expect(syncsBeforeRestart).toBeGreaterThan(0);
   try {
     await restarted.initialize([route.hostId]);
+    expect(openSpy).not.toHaveBeenCalled();
   } finally {
     readSpy.mockRestore();
     openSpy.mockRestore();
   }
-  expect(openSpy).not.toHaveBeenCalled();
+  expect(syncSpy).toHaveBeenCalledTimes(syncsBeforeRestart);
   expect(
     readPaths.some((name) => name.startsWith("deleted-thread-")),
   ).toBe(false);

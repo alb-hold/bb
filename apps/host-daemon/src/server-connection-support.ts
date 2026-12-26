@@ -39,6 +39,7 @@ interface ReconnectingWebSocketOptions {
   maxRetries: number;
   onFrameWritten: () => void;
   protocols?: string[];
+  shouldReconnectOnClose?: (event: { code: number }) => boolean;
 }
 
 export type CreateReconnectingWebSocket = (
