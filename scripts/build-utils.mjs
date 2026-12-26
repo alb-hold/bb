@@ -1,7 +1,30 @@
+import { execFileSync } from "node:child_process";
 import { chmod, cp, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 import { zodLocaleStubPlugin } from "../packages/plugin-build/src/zod-locale-stub.mjs";
+
+const BUILD_COMMIT_HEX_PATTERN = /^[0-9a-f]{40}$/i;
+
+export function resolveBuildCommit({ cwd, env = process.env } = {}) {
+  const override =
+    typeof env?.BB_BUILD_COMMIT === "string" ? env.BB_BUILD_COMMIT.trim() : "";
+  if (override.length > 0) {
+    return BUILD_COMMIT_HEX_PATTERN.test(override)
+      ? override.toLowerCase()
+      : "unknown";
+  }
+  try {
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return BUILD_COMMIT_HEX_PATTERN.test(head) ? head.toLowerCase() : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
 
 const NODE_ESM_REQUIRE_BANNER = [
   'import { createRequire as __createRequire } from "node:module";',
@@ -168,7 +191,9 @@ export async function pruneUnreferencedChunks({ chunkDir, entry }) {
 
 export async function buildNodeEsmEntry({
   cleanDist,
+  define = {},
   entryPoint,
+  env = process.env,
   executable = false,
   external = [],
   outfile,
@@ -177,6 +202,7 @@ export async function buildNodeEsmEntry({
   splitting = false,
   target = "node22",
 }) {
+  const buildCommit = resolveBuildCommit({ cwd: packageRoot, env });
   const split = splitting ? splitOutputOptions(outfile) : null;
   if (cleanDist) {
     await rm(path.join(packageRoot, "dist"), { force: true, recursive: true });
@@ -195,6 +221,10 @@ export async function buildNodeEsmEntry({
     },
     bundle: true,
     conditions: ["source"],
+    define: {
+      __BB_BUILD_COMMIT__: JSON.stringify(buildCommit),
+      ...define,
+    },
     entryPoints: [entryPoint],
     external: [...createNativeExternalPatterns(), ...external],
     format: "esm",

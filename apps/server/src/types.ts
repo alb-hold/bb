@@ -27,6 +27,7 @@ export type ServerLogger = Pick<Logger, "debug" | "error" | "info" | "warn">;
 
 export interface ServerRuntimeConfig {
   appVersion: string;
+  buildCommit: string;
   builtinSkillsRootPath: string;
   customModels: CustomProviderModel[];
   dataDir: string;

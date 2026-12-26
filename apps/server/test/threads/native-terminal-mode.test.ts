@@ -725,7 +725,7 @@ describe("reaping a native Claude terminal", () => {
         .join(""),
     ).toContain("earlier context");
     let nextReplay = countDaemonMessages(fixture, "terminal.attach");
-    const answerReplay = async (nextSeq: number) => {
+    const answerReplay = async (rows: string[]) => {
       const request = await waitForDaemonMessage(
         fixture,
         "terminal.attach",
@@ -738,9 +738,12 @@ describe("reaping a native Claude terminal", () => {
           type: "terminal.replay",
           terminalId: request.terminalId,
           requestId: request.requestId,
-          chunks: [],
+          chunks: rows.map((row, seq) => ({
+            seq,
+            dataBase64: Buffer.from(row).toString("base64"),
+          })),
           replayStartSeq: request.sinceSeq,
-          nextSeq,
+          nextSeq: rows.length,
         },
       });
     };
@@ -766,16 +769,16 @@ describe("reaping a native Claude terminal", () => {
       nativeTerminalLaunchSpecSchema.parse(await readJson(launch))
         .nativeSessionId,
     ).toBe(SESSION_ID);
-    await output(resumed.terminalId, 0, "❯ ");
-    await answerReplay(1);
-    await answerReplay(1);
+    await answerReplay([]);
+    await answerReplay(["❯ "]);
+    await answerReplay(["❯ "]);
+    await answerReplay(["❯ "]);
     const paste = await waitForDaemonMessage(fixture, "terminal.input");
     expect(paste.terminalId).toBe(resumed.terminalId);
     expect(Buffer.from(paste.dataBase64, "base64").toString()).toContain(
       "Recall our previous conversation",
     );
-    await output(resumed.terminalId, 1, "Recall our previous conversation");
-    await answerReplay(2);
+    await answerReplay(["❯ ", "Recall our previous conversation"]);
     const enter = await waitForDaemonMessage(fixture, "terminal.input", 1);
     expect(enter).toMatchObject({
       terminalId: resumed.terminalId,

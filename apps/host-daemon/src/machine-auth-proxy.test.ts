@@ -522,6 +522,94 @@ describe("startMachineAuthProxy", () => {
     await expect(response.text()).resolves.toBe("created");
   });
 
+  it.each([
+    {
+      name: "passes a terminal's own authorization on beside the host key",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: true,
+      forged: null,
+      sent: "Bearer terminal-key",
+      authorization: "Bearer host-key",
+      caller: "Bearer terminal-key",
+    },
+    {
+      name: "keeps the caller's authorization off every other route",
+      path: "/api/v1/plugins/account-pool/http/v1/messages?from=/native-terminal/",
+      signed: true,
+      forged: null,
+      sent: "Bearer pool-key",
+      authorization: "Bearer host-key",
+      caller: undefined,
+    },
+    {
+      name: "drops a caller authorization header the caller wrote itself",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: true,
+      forged: "Bearer forged",
+      sent: null,
+      authorization: "Bearer host-key",
+      caller: undefined,
+    },
+    {
+      name: "drops a caller-written header on an unsigned route",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: false,
+      forged: "Bearer forged",
+      sent: "Bearer terminal-key",
+      authorization: "Bearer terminal-key",
+      caller: undefined,
+    },
+    {
+      name: "adds no caller authorization when the caller sent none",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: true,
+      forged: null,
+      sent: null,
+      authorization: "Bearer host-key",
+      caller: undefined,
+    },
+    {
+      name: "leaves the caller's authorization in place on an unsigned route",
+      path: "/api/v1/threads/thr_1/native-terminal/activity",
+      signed: false,
+      forged: null,
+      sent: "Bearer terminal-key",
+      authorization: "Bearer terminal-key",
+      caller: undefined,
+    },
+  ])("$name", async ({ path, signed, forged, sent, authorization, caller }) => {
+    const received: http.IncomingHttpHeaders[] = [];
+    const machineHeaders: Record<string, string> = {};
+    if (signed) machineHeaders.authorization = "Bearer host-key";
+    const upstreamPort = await listen(
+      http.createServer((request, response) => {
+        received.push(request.headers);
+        response.end();
+      }),
+    );
+    const proxy = await startMachineAuthProxy({
+      target: () => ({
+        url: `http://127.0.0.1:${upstreamPort}`,
+        headers: machineHeaders,
+      }),
+    });
+    proxies.push(proxy);
+
+    await fetch(`${proxy.serverUrl}${path}`, {
+      headers: {
+        ...(sent === null ? {} : { authorization: sent }),
+        ...(forged === null ? {} : { "x-bb-caller-authorization": forged }),
+      },
+    });
+
+    expect(
+      received.map((headers) => ({
+        authorization: headers.authorization,
+        caller: headers["x-bb-caller-authorization"],
+      })),
+    ).toEqual([{ authorization, caller }]);
+  });
+
   it("streams multipart attachment bytes while adding the machine credential", async () => {
     const binary = new Uint8Array([0, 255, 1, 128, 42]);
     let resolveReceived: (() => void) | undefined;

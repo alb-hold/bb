@@ -229,7 +229,12 @@ async function sendDeliveryWarning(
       () => {
         if (deleteNativeTerminalDeliveryWarning(deps.db, warning.id)) {
           enqueueNativeParentNotice(deps, {
+            holdWhileIdle: false,
             input,
+            message: {
+              systemMessageKind: "unlabeled",
+              systemMessageSubject: null,
+            },
             parentThreadId: sender.id,
           });
         }

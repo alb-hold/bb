@@ -330,6 +330,7 @@ interface ReadTerminalOutputArgs {
 }
 
 interface ReadRunningTerminalOutputArgs {
+  gaps: "keep" | "drop";
   query: TerminalOutputQuery;
   session: RunningBrowserTerminalSession;
 }
@@ -681,6 +682,16 @@ function initialTitleForTerminal(
   return `Terminal ${existingSessionCount + 1}`;
 }
 
+function liveFrame(terminalId: string, seq: number): LiveFrame {
+  return { terminalId, seq, at: Date.now(), provenance: "live" };
+}
+
+interface TerminalPromptScreen {
+  cursor: TerminalScreenResponse["cursor"];
+  rows: string[];
+  solidRows: string[];
+}
+
 interface BoundedTerminalOutput {
   chunks: TerminalOutputChunk[];
   truncated: boolean;
@@ -734,6 +745,17 @@ function applyTerminalOutputBounds(args: {
     }),
     truncated,
   };
+}
+
+function unbrokenRun(
+  chunksBySequence: ReadonlyMap<number, TerminalOutputChunk>,
+  from: number,
+): { end: number; start: number } {
+  let start = from;
+  while (chunksBySequence.has(start - 1)) start -= 1;
+  let end = from;
+  while (chunksBySequence.has(end)) end += 1;
+  return { end, start };
 }
 
 function prependGridMarkerFromTrimmedChunks(args: {
@@ -2286,6 +2308,7 @@ export class TerminalSessionLifecycle {
     }
     if (isRunningBrowserTerminalSession(current)) {
       return this.readRunningTerminalOutput({
+        gaps: "keep",
         query: args.query,
         session: current,
       });
@@ -2312,8 +2335,52 @@ export class TerminalSessionLifecycle {
     });
   }
 
-  readTerminalPromptScreen(terminalId: string) {
-    return this.terminalScreenStates.promptScreen(terminalId);
+  async readTerminalPromptScreen(
+    terminalId: string,
+  ): Promise<TerminalPromptScreen | null> {
+    const session = getTerminalById(this.options.db, terminalId);
+    if (!session || !isRunningBrowserTerminalSession(session)) return null;
+    const { kept, output } = await this.catchUpTerminalScreen(session);
+    if (output.status !== "running") return null;
+    if (kept) {
+      const screen = await this.terminalScreenStates.promptScreen(terminalId);
+      if (screen !== null) return screen;
+    }
+    return this.renderTerminalOutput(session, output, undefined);
+  }
+
+  private async catchUpTerminalScreen(session: TerminalSessionRow): Promise<{
+    kept: boolean;
+    output: TerminalOutputResponse;
+  }> {
+    const query = { tailBytes: TERMINAL_SCREEN_REPLAY_BYTES };
+    const output = isRunningBrowserTerminalSession(session)
+      ? await this.readRunningTerminalOutput({ gaps: "drop", query, session })
+      : await this.readTerminalOutput({ terminalId: session.id, query });
+    const kept = this.terminalScreenStates.catchUp(session.id, {
+      chunks: output.chunks,
+      nextSeq: output.nextSeq,
+      rendered: (seq) =>
+        this.frameObservers.has(session.id)
+          ? () => this.announceFrame(liveFrame(session.id, seq))
+          : undefined,
+      truncated: output.truncated,
+    });
+    return { kept, output };
+  }
+
+  private renderTerminalOutput(
+    session: TerminalSessionRow,
+    output: TerminalOutputResponse,
+    lines: number | undefined,
+  ) {
+    return renderTerminalScreen({
+      cols: session.cols,
+      lines,
+      output,
+      rows: session.rows,
+      logger: this.options.logger,
+    });
   }
 
   async readTerminalScreen(args: {
@@ -2348,23 +2415,16 @@ export class TerminalSessionLifecycle {
         `lines must be at most ${TERMINAL_SCREEN_MAX_LINES}`,
       );
     }
-    if (args.query.lines === undefined) {
+    const { kept, output } = await this.catchUpTerminalScreen(session);
+    if (kept && args.query.lines === undefined) {
       const maintained = await this.terminalScreenStates.snapshot(
         args.terminalId,
       );
       if (maintained !== null) return maintained;
     }
-    const output = await this.readTerminalOutput({
-      terminalId: args.terminalId,
-      query: { tailBytes: TERMINAL_SCREEN_REPLAY_BYTES },
-    });
-    return renderTerminalScreen({
-      cols: session.cols,
-      lines: args.query.lines,
-      output,
-      rows: session.rows,
-      logger: this.options.logger,
-    });
+    const { solidRows: _solidRows, ...screen } =
+      await this.renderTerminalOutput(session, output, args.query.lines);
+    return screen;
   }
 
   private async getRetainedOutput(
@@ -2434,41 +2494,46 @@ export class TerminalSessionLifecycle {
       return undefined;
     return () => {
       if (this.terminalOutputWritesStopped) return;
-      const frame = {
-        terminalId: session.id,
-        seq,
-        at: Date.now(),
-        provenance: "live" as const,
-      };
-      if (!session.storedFirstLiveFrame) {
-        recordFirstTerminalFrame(this.options.db, session.id, {
-          seq,
-          at: frame.at,
-        });
-        if (session.threadId !== null) {
-          this.options.hub.notifyThread(session.threadId, [
-            "terminals-changed",
-          ]);
-        }
-      }
-      const observers = this.frameObservers.get(session.id);
-      if (!observers) return;
-      for (const [socket, observer] of observers) {
-        if (observer.pending) {
-          observer.pending.push(frame);
-        } else if (seq >= observer.nextSeq) {
-          observers.delete(socket);
-          this.sendAttachFrame(socket, frame);
-        }
-      }
-      if (!observers.size) this.frameObservers.delete(session.id);
+      const frame = liveFrame(session.id, seq);
+      this.recordFirstLiveFrame(session, frame);
+      this.announceFrame(frame);
     };
+  }
+
+  private recordFirstLiveFrame(
+    session: TerminalSessionRow,
+    frame: LiveFrame,
+  ): void {
+    if (session.storedFirstLiveFrame) return;
+    recordFirstTerminalFrame(this.options.db, session.id, {
+      seq: frame.seq,
+      at: frame.at,
+    });
+    if (session.threadId !== null) {
+      this.options.hub.notifyThread(session.threadId, ["terminals-changed"]);
+    }
+  }
+
+  private announceFrame(frame: LiveFrame): void {
+    const observers = this.frameObservers.get(frame.terminalId);
+    if (!observers || this.terminalOutputWritesStopped) return;
+    for (const [socket, observer] of observers) {
+      if (observer.pending) {
+        observer.pending.push(frame);
+      } else if (frame.seq >= observer.nextSeq) {
+        observers.delete(socket);
+        this.sendAttachFrame(socket, frame);
+      }
+    }
+    if (!observers.size) this.frameObservers.delete(frame.terminalId);
   }
 
   private sendAttachFrame(
     socket: TerminalClientSocket,
     frame: LiveFrame,
   ): void {
+    const session = getTerminalById(this.options.db, frame.terminalId);
+    if (session) this.recordFirstLiveFrame(session, frame);
     const current = getTerminalById(this.options.db, frame.terminalId);
     if (current)
       this.options.hub.sendTerminalSocketMessage(socket, {
@@ -2925,8 +2990,16 @@ export class TerminalSessionLifecycle {
       for (const chunk of retained) chunksBySequence.set(chunk.seq, chunk);
       for (const chunk of replay.chunks) chunksBySequence.set(chunk.seq, chunk);
       const sinceSeq = args.query.sinceSeq ?? 0;
+      const unbroken = unbrokenRun(chunksBySequence, replay.nextSeq);
+      const replayed = new Set(replay.chunks.map((chunk) => chunk.seq));
       const chunks = [...chunksBySequence.values()]
-        .filter((chunk) => chunk.seq >= sinceSeq)
+        .filter(
+          (chunk) =>
+            chunk.seq >= sinceSeq &&
+            (args.gaps === "keep" ||
+              replayed.has(chunk.seq) ||
+              (chunk.seq >= unbroken.start && chunk.seq < unbroken.end)),
+        )
         .sort((left, right) => left.seq - right.seq);
       const nextSeq = Math.max(replay.nextSeq, (chunks.at(-1)?.seq ?? -1) + 1);
       const bounded = applyTerminalOutputBounds({
@@ -2938,7 +3011,9 @@ export class TerminalSessionLifecycle {
       const output: TerminalOutputResponse = {
         chunks: bounded.chunks,
         nextSeq,
-        truncated: bounded.truncated,
+        truncated:
+          bounded.truncated ||
+          (args.gaps === "drop" && unbroken.start > sinceSeq),
         status: replay.status,
         exitCode: replay.exitCode,
         closeReason: replay.closeReason,

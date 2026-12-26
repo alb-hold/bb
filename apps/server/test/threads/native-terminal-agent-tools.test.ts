@@ -859,6 +859,59 @@ describe("native terminal agent tools", () => {
     ).toBe(200);
   });
 
+  it.each([
+    { path: "agent-tools", body: null },
+    {
+      path: "agent-tools/echo_context/call",
+      body: { callId: "c", arguments: {} },
+    },
+    { path: "activity", body: { state: "idle" } },
+    {
+      path: "idle-reap",
+      body: {
+        nativeSessionId: "11111111-1111-4111-8111-111111111111",
+        phase: "release",
+        token: "11111111-1111-4111-8111-111111111111",
+      },
+    },
+    { path: "session", body: {} },
+  ])(
+    "reads the terminal's credential from beside a machine's signature on $path",
+    async ({ path, body }) => {
+      const fixture = await createFixture();
+      const threadId = await createNativeThread(fixture);
+      const own = authHeaders(fixture, threadId).authorization ?? "";
+      const other = await createNativeThread(fixture);
+      const foreign = authHeaders(fixture, other).authorization ?? "";
+      expect(foreign).not.toBe(own);
+      const { nativeSessionId } =
+        getNativeTerminalThread(fixture.harness.db, threadId) ?? {};
+      const sent =
+        path === "session" ? JSON.stringify({ nativeSessionId }) : null;
+      const status = async (authorization: string | null, caller: string) =>
+        (
+          await fixture.harness.app.request(
+            `/api/v1/threads/${threadId}/native-terminal/${path}`,
+            {
+              method: body === null ? "GET" : "POST",
+              headers: {
+                "content-type": "application/json",
+                ...(authorization === null ? {} : { authorization }),
+                "x-bb-caller-authorization": caller,
+              },
+              ...(body === null ? {} : { body: sent ?? JSON.stringify(body) }),
+            },
+          )
+        ).status;
+      expect(await status("Bearer machine-key", own)).toBe(200);
+      expect(await status(own, "Bearer not-the-credential")).toBe(401);
+      for (const forged of [foreign, "Bearer machine-key", "Bearer ", ""]) {
+        expect(await status("Bearer machine-key", forged)).toBe(401);
+        expect(await status(null, forged)).toBe(401);
+      }
+    },
+  );
+
   it("answers every unauthenticated caller with the same 401 whatever the thread's state", async () => {
     const fixture = await createFixture();
     const live = await createNativeThread(fixture);

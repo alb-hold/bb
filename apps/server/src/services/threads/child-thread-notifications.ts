@@ -120,6 +120,7 @@ interface QueueChildThreadTurnNotificationArgs {
 interface QueueChildThreadNeedsAttentionNotificationArgs {
   blockerSummary: string | null;
   childThread: ChildThreadNotificationSource;
+  interaction?: { deliverAfter: number | null; id: string };
   parentThreadId: string;
 }
 
@@ -605,10 +606,15 @@ async function flushChildThreadTurnNotificationBatch(
     const input = buildChildThreadTurnStatusBatchInput({
       items: batch.items,
     });
+    const holdWhileIdle = batch.items.every(
+      (item) => item.holdWhileParentIdle === true,
+    );
     if (isNativeTerminalThread(deps.db, parentThreadId)) {
       const detail = failedChildErrorDetail(deps, batch.items);
       enqueueNativeParentNotice(deps, {
+        holdWhileIdle,
         input,
+        message: childThreadTurnStatusBatchTaxonomy(batch.items),
         parentThreadId,
         ...(detail === undefined ? {} : { detail }),
       });
@@ -617,9 +623,7 @@ async function flushChildThreadTurnNotificationBatch(
     await queueParentSystemMessage(deps, {
       input,
       parentThreadId,
-      holdWhileIdle: batch.items.every(
-        (item) => item.holdWhileParentIdle === true,
-      ),
+      holdWhileIdle,
       ...childThreadTurnStatusBatchTaxonomy(batch.items),
     });
   } catch (error) {
@@ -796,18 +800,52 @@ export async function queueChildThreadTurnNotificationBestEffort(
   }
 }
 
+function needsAttentionMessage(
+  args: Pick<
+    QueueChildThreadNeedsAttentionNotificationArgs,
+    "blockerSummary" | "childThread"
+  >,
+) {
+  return {
+    input: buildChildThreadNeedsAttentionInput({
+      blockerSummary: args.blockerSummary,
+      childThread: args.childThread,
+    }),
+    systemMessageKind: systemMessageKindForTemplate(
+      "systemMessageChildThreadNeedsAttention",
+    ),
+    systemMessageSubject: childThreadSubject(args.childThread),
+  };
+}
+
+export async function queueChildThreadNeedsAttentionForChatParent(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  args: Omit<QueueChildThreadNeedsAttentionNotificationArgs, "interaction">,
+): Promise<boolean> {
+  return queueParentSystemMessage(deps, {
+    ...needsAttentionMessage(args),
+    parentThreadId: args.parentThreadId,
+  });
+}
+
 export async function queueChildThreadNeedsAttentionNotificationBestEffort(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueChildThreadNeedsAttentionNotificationArgs,
 ): Promise<void> {
   try {
-    const input = buildChildThreadNeedsAttentionInput({
-      blockerSummary: args.blockerSummary,
-      childThread: args.childThread,
-    });
-    if (isNativeTerminalThread(deps.db, args.parentThreadId)) {
+    const { input, ...message } = needsAttentionMessage(args);
+    const deliverAfter = args.interaction?.deliverAfter ?? null;
+    if (
+      isNativeTerminalThread(deps.db, args.parentThreadId) ||
+      (deliverAfter !== null && deliverAfter > Date.now())
+    ) {
       enqueueNativeParentNotice(deps, {
+        holdWhileIdle: false,
         input,
+        message,
+        ...(args.interaction === undefined
+          ? {}
+          : { interaction: args.interaction }),
         parentThreadId: args.parentThreadId,
       });
       return;
@@ -815,10 +853,7 @@ export async function queueChildThreadNeedsAttentionNotificationBestEffort(
     await queueParentSystemMessage(deps, {
       input,
       parentThreadId: args.parentThreadId,
-      systemMessageKind: systemMessageKindForTemplate(
-        "systemMessageChildThreadNeedsAttention",
-      ),
-      systemMessageSubject: childThreadSubject(args.childThread),
+      ...message,
     });
   } catch (error) {
     deps.logger.error(

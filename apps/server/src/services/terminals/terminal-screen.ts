@@ -1,13 +1,13 @@
 import { Buffer } from "node:buffer";
 import { Worker } from "node:worker_threads";
-import type {
-  TerminalOutputResponse,
-  TerminalScreenResponse,
-} from "@bb/server-contract";
+import type { TerminalOutputResponse } from "@bb/server-contract";
 import { ApiError } from "../../errors.js";
 import { terminalScreenWorkerSource } from "../../generated/terminal-screen-worker.js";
 import type { ServerLogger } from "../../types.js";
-import type { renderTerminalScreenInline } from "./terminal-screen-render.js";
+import type {
+  RenderedTerminalScreen,
+  renderTerminalScreenInline,
+} from "./terminal-screen-render.js";
 
 export const TERMINAL_SCREEN_MAX_LINES = 500;
 export const TERMINAL_SCREEN_REPLAY_BYTES = 64 * 1024;
@@ -22,13 +22,13 @@ type ScreenReadArgs = {
 };
 type WorkerResult = {
   id: number;
-  result?: TerminalScreenResponse;
+  result?: RenderedTerminalScreen;
   error?: string;
 };
 type PendingRead = {
   id: number;
   args: ScreenReadArgs;
-  resolve: (value: TerminalScreenResponse) => void;
+  resolve: (value: RenderedTerminalScreen) => void;
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
   deadline: number;
@@ -37,9 +37,9 @@ type PendingRead = {
   workerFailures: number;
 };
 
-function isTerminalScreenResponse(
+function isRenderedTerminalScreen(
   value: unknown,
-): value is TerminalScreenResponse {
+): value is RenderedTerminalScreen {
   return (
     typeof value === "object" &&
     value !== null &&
@@ -60,7 +60,10 @@ function isTerminalScreenResponse(
     "truncated" in value &&
     typeof value.truncated === "boolean" &&
     "complete" in value &&
-    typeof value.complete === "boolean"
+    typeof value.complete === "boolean" &&
+    "solidRows" in value &&
+    Array.isArray(value.solidRows) &&
+    value.solidRows.every((row) => typeof row === "string")
   );
 }
 
@@ -71,7 +74,7 @@ function isWorkerResult(value: unknown): value is WorkerResult {
     "id" in value &&
     typeof value.id === "number" &&
     (("error" in value && typeof value.error === "string") ||
-      ("result" in value && isTerminalScreenResponse(value.result)))
+      ("result" in value && isRenderedTerminalScreen(value.result)))
   );
 }
 
@@ -245,7 +248,7 @@ export function renderTerminalScreen(args: {
   output: TerminalOutputResponse;
   rows: number;
   logger?: ServerLogger;
-}): Promise<TerminalScreenResponse> {
+}): Promise<RenderedTerminalScreen> {
   if (
     queued.length + (pending ? 1 : 0) >=
     TERMINAL_SCREEN_MAX_IN_FLIGHT_READS

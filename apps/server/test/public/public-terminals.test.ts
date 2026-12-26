@@ -1417,6 +1417,7 @@ describe("public terminal routes", () => {
         title: "Terminal 1",
       });
       const service = fixture.harness.deps.terminalSessions;
+      const screens = Reflect.get(service, "terminalScreenStates");
       const output = (seq: number, data: string) =>
         service.handleDaemonTerminalMessage({
           hostId: fixture.host.id,
@@ -1431,7 +1432,7 @@ describe("public terminal routes", () => {
       const liveFrom = truncated || singleAtLimit ? 1 : 2;
       if (liveFrom === 2) {
         await output(0, atLimit ? reset.repeat(8_192) : "   ");
-        await service.readTerminalPromptScreen(stored.id);
+        await screens.promptScreen(stored.id);
         expect(
           service.getTerminal({ terminalId: stored.id }).firstLiveFrame,
         ).toBeUndefined();
@@ -1493,7 +1494,7 @@ describe("public terminal routes", () => {
             chunks: [{ seq: 0, dataBase64: "eA==" }],
           });
         }
-        expect(await service.readTerminalPromptScreen(stored.id)).toBeNull();
+        expect(await screens.promptScreen(stored.id)).toBeNull();
       }
       const browserSocket = createFakeBrowserSocket();
 
@@ -1568,14 +1569,14 @@ describe("public terminal routes", () => {
           liveFrom,
           early ? "\x1b[31m" : "\x1b]10;#ff0000\x07\x1b]11;#0000ff\x07",
         );
-        await service.readTerminalPromptScreen(stored.id);
+        await screens.promptScreen(stored.id);
         expect(observed()).toEqual([]);
         const repaint = paintSpace ? "\x1b[44m " : "\r   \x1b[7mfirst";
         await output(liveFrom + 1, `\x1b[?2026h${repaint}`);
-        await service.readTerminalPromptScreen(stored.id);
+        await screens.promptScreen(stored.id);
         expect(observed()).toEqual([]);
         await output(liveFrom + 2, "\x1b[?2026l");
-        await service.readTerminalPromptScreen(stored.id);
+        await screens.promptScreen(stored.id);
       };
       if (early) {
         await renderBurst();
@@ -1610,7 +1611,7 @@ describe("public terminal routes", () => {
 
       if (!early) await renderBurst();
       await output(liveFrom + 3, "next");
-      await service.readTerminalPromptScreen(stored.id);
+      await screens.promptScreen(stored.id);
       expect(
         readBrowserMessages(detachedSocket).some(
           (message) =>

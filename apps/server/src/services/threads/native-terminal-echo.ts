@@ -338,8 +338,6 @@ export function terminalScreenAlreadyShowsText(args: {
   );
 }
 
-export const SOLID_WHITESPACE_CELL = "·";
-
 export function terminalScreenInputBoxIsEmpty(args: {
   cursor?: { col: number; row: number };
   rows: readonly string[];

@@ -30,7 +30,25 @@ import { validateOptionalUrl, validateRequiredUrl } from "./public-url.js";
 import { BB_LOOPBACK_HOST, parsePortValue } from "./runtime.js";
 import { toOptionalString } from "./strings.js";
 
+declare const __BB_BUILD_COMMIT__: string | undefined;
+
+const BUILD_COMMIT_HEX_PATTERN = /^[0-9a-f]{40}$/iu;
+
 export type ServerBindHost = "127.0.0.1" | "0.0.0.0";
+
+export function normalizeBuildCommit(value: string | undefined): string {
+  if (typeof value !== "string") {
+    return DEFAULTS.buildCommit;
+  }
+  const trimmed = value.trim();
+  return BUILD_COMMIT_HEX_PATTERN.test(trimmed)
+    ? trimmed.toLowerCase()
+    : DEFAULTS.buildCommit;
+}
+
+function parseBuildCommitEnvValue(args: EnvVarParseArgs): string {
+  return normalizeBuildCommit(args.value);
+}
 
 function parseBooleanEnvValue(args: EnvVarParseArgs): boolean {
   const normalizedValue = args.value.trim().toLowerCase();
@@ -203,6 +221,13 @@ export const BB_APP_VERSION_ENV = defineEnvVar<string>({
     "Version of the running bb-app package. The bb-app launcher sets this from packages/bb-app/package.json; defaults to a sentinel for dev/source runs.",
   name: "BB_APP_VERSION",
   parse: parseNonEmptyStringEnvValue,
+});
+
+export const BB_BUILD_COMMIT_ENV = defineEnvVar<string>({
+  description:
+    "Git commit SHA injected into the build (40 lowercase hex characters, or unknown when unavailable).",
+  name: "BB_BUILD_COMMIT",
+  parse: parseBuildCommitEnvValue,
 });
 
 export const BB_SERVER_LAUNCH_ID_ENV = defineEnvVar<string>({
@@ -417,6 +442,11 @@ export const BB_HOST_ID_ENV = defineEnvVar<string | undefined>({
 });
 
 export const DEFAULT_BB_APP_VERSION = DEFAULTS.appVersion;
+export const DEFAULT_BB_BUILD_COMMIT = normalizeBuildCommit(
+  typeof __BB_BUILD_COMMIT__ === "string"
+    ? __BB_BUILD_COMMIT__
+    : DEFAULTS.buildCommit,
+);
 export const DEFAULT_BB_APP_SURFACE = APP_SURFACE_WEB;
 export const DEFAULT_BB_APP_URL = "";
 export const DEFAULT_BB_SERVER_BIND_HOST: ServerBindHost = BB_LOOPBACK_HOST;

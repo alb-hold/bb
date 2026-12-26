@@ -674,6 +674,8 @@ export function createApp(
     });
     return context.json({
       ok: true,
+      version: deps.config.appVersion,
+      commit: deps.config.buildCommit,
       serverId: getOrCreateServerId(deps.db),
       ...(deps.config.launchId === undefined
         ? {}

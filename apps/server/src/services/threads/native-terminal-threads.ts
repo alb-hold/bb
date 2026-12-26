@@ -1443,6 +1443,7 @@ export function recordNativeTerminalSession(
 
 interface NativeTerminalSendArgs {
   requestText?: string;
+  mayStillSend?: () => boolean;
   requireEmptyInputBox?: boolean;
   threadId: string;
   pastes: readonly string[];
@@ -1548,11 +1549,8 @@ async function deliverNativeTerminalMessage(
   const provider = requireNativeTerminalProvider(deps, view.providerId);
   if (args.requireEmptyInputBox === true) {
     const screen =
-      (await deps.terminalSessions.readTerminalPromptScreen(terminalId)) ??
-      (await deps.terminalSessions.readTerminalScreen({
-        terminalId,
-        query: {},
-      }));
+      await deps.terminalSessions.readTerminalPromptScreen(terminalId);
+    if (screen === null) throw nativeTerminalNotRunning();
     if (!terminalScreenInputBoxIsEmpty(screen)) {
       throw nativeTerminalInputOccupied(provider);
     }
@@ -1591,14 +1589,20 @@ async function deliverNativeTerminalMessage(
     }
     return submitNativeTerminalInput(
       deps,
-      { inputSent: false },
+      {
+        inputSent: false,
+        mayStillSend: args.mayStillSend,
+      },
       {
         terminalId,
         threadId: args.threadId,
       },
     );
   }
-  const delivery: NativeTerminalDelivery = { inputSent: false };
+  const delivery: NativeTerminalDelivery = {
+    inputSent: false,
+    mayStillSend: args.mayStillSend,
+  };
   try {
     for (const [pastedBefore, text] of args.pastes.entries()) {
       await pasteIntoNativeTerminal(deps, {
@@ -1656,6 +1660,23 @@ export function isNativeTerminalInteractionOpenError(error: unknown): boolean {
   );
 }
 
+const NATIVE_TERMINAL_NOTICE_STALE = "native_terminal_notice_stale";
+
+export function nativeTerminalNoticeStaleError(): ApiError {
+  return new ApiError(
+    409,
+    NATIVE_TERMINAL_NOTICE_STALE,
+    "The notice no longer applies, so nothing was typed into the native session",
+  );
+}
+
+export function isNativeTerminalNoticeStaleError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.body.code === NATIVE_TERMINAL_NOTICE_STALE
+  );
+}
+
 function submitNativeTerminalInput(
   deps: NativeTerminalDeps,
   delivery: NativeTerminalDelivery,
@@ -1666,6 +1687,7 @@ function submitNativeTerminalInput(
 
 interface NativeTerminalDelivery {
   inputSent: boolean;
+  mayStillSend: (() => boolean) | undefined;
 }
 
 function writeNativeTerminalInput(
@@ -1681,6 +1703,9 @@ function writeNativeTerminalInput(
       NATIVE_TERMINAL_INTERACTION_OPEN,
       "The native session has an open question or approval, so nothing was typed into it. The message is delivered once that is answered.",
     );
+  }
+  if (!delivery.inputSent && delivery.mayStillSend?.() === false) {
+    throw nativeTerminalNoticeStaleError();
   }
   let written = false;
   try {
