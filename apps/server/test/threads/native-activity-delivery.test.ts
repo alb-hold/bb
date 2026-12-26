@@ -1050,10 +1050,15 @@ describe("overflow, answer, then no resumed activity through the real reader, re
     };
     const deliverHeld = (headers: Record<string, string> = {}) => {
       if (held === null) throw new Error("no close was held");
+      const requestHeaders = { ...held.headers, ...headers };
+      if (headers.authorization !== undefined) {
+        requestHeaders["x-bb-caller-authorization"] = headers.authorization;
+        delete requestHeaders.authorization;
+      }
       return harness.app.fetch(
         new Request(held.url, {
           body: held.body,
-          headers: { ...held.headers, ...headers },
+          headers: requestHeaders,
           method: "POST",
         }),
       );

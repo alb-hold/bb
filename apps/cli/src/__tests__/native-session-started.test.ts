@@ -258,6 +258,12 @@ async function startFakeSdkServer(args: {
           ? (JSON.parse(rawBody) as Record<string, unknown>)
           : {};
       const url = request.url ?? "";
+      const callerAuthorization =
+        request.headers["x-bb-caller-authorization"] ??
+        request.headers.authorization;
+      const authorization = Array.isArray(callerAuthorization)
+        ? callerAuthorization[0]
+        : callerAuthorization;
       response.setHeader("content-type", "application/json");
       if (
         request.method === "POST" &&
@@ -286,10 +292,10 @@ async function startFakeSdkServer(args: {
         url === `/api/v1/threads/${args.threadId}/native-terminal/session`
       ) {
         recordSessionCalls.push({
-          authorization: request.headers.authorization,
+          authorization,
           body: parsedBody,
         });
-        settleIfAwaiting(request.headers.authorization);
+        settleIfAwaiting(authorization);
         response.end(JSON.stringify(threadView));
         return;
       }
@@ -298,11 +304,11 @@ async function startFakeSdkServer(args: {
         url === `/api/v1/threads/${args.threadId}/native-terminal/activity`
       ) {
         activityCalls.push({
-          authorization: request.headers.authorization,
+          authorization,
           body: parsedBody,
         });
         if (parsedBody.confirms !== false) {
-          settleIfAwaiting(request.headers.authorization);
+          settleIfAwaiting(authorization);
         }
         response.end(JSON.stringify({ ok: true }));
         return;
@@ -784,7 +790,9 @@ describe("holdNativeHarness preassigned start ordering", () => {
       });
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
     const address = server.address();
     if (address === null || typeof address === "string") {
       throw new Error("expected a TCP address");

@@ -9,6 +9,7 @@ import type {
   NativeTerminalThread,
   OperationResponse,
 } from "@bb/server-contract";
+import { CALLER_AUTHORIZATION_HEADER_NAME } from "@bb/config/app-surface";
 import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
 
 export interface NativeTerminalThreadArgs {
@@ -18,12 +19,17 @@ export interface NativeTerminalThreadArgs {
 
 export interface NativeTerminalLaunchArgs extends NativeTerminalThreadArgs {
   imagesAsArgv?: boolean;
+  authorization?: string;
   reportsSessionStart?: boolean;
 }
 
 export interface NativeTerminalOpenArgs extends NativeTerminalThreadArgs {
   cols?: number;
   rows?: number;
+}
+
+export interface NativeTerminalAgentToolsArgs extends NativeTerminalThreadArgs {
+  authorization?: string;
 }
 
 export interface NativeTerminalRecordSessionArgs extends NativeTerminalThreadArgs {
@@ -51,6 +57,7 @@ type NativeTerminalIdleReapArgs = NativeTerminalThreadArgs &
 
 export interface NativeTerminalCallAgentToolArgs extends NativeTerminalThreadArgs {
   arguments: Record<string, unknown>;
+  authorization?: string;
   callId: string;
   tool: string;
 }
@@ -63,7 +70,9 @@ export interface NativeTerminalsArea {
     args: NativeTerminalThreadArgs,
   ): Promise<NativeTerminalThreadResult | null>;
   launch(args: NativeTerminalLaunchArgs): Promise<NativeTerminalLaunchResult>;
-  agentTools(args: NativeTerminalThreadArgs): Promise<NativeTerminalAgentTools>;
+  agentTools(
+    args: NativeTerminalAgentToolsArgs,
+  ): Promise<NativeTerminalAgentTools>;
   callAgentTool(
     args: NativeTerminalCallAgentToolArgs,
   ): Promise<NativeTerminalAgentToolResult>;
@@ -74,7 +83,9 @@ export interface NativeTerminalsArea {
   switchMode(
     args: NativeTerminalSwitchModeArgs,
   ): Promise<NativeTerminalThreadResult | null>;
-  reportActivity(args: NativeTerminalReportActivityArgs): Promise<OperationResponse>;
+  reportActivity(
+    args: NativeTerminalReportActivityArgs,
+  ): Promise<OperationResponse>;
   updateIdleReap(
     args: NativeTerminalIdleReapArgs,
   ): Promise<{ approved: boolean }>;
@@ -97,6 +108,7 @@ export function createNativeTerminalsArea(
       return view;
     },
     async launch(input) {
+      const signalOptions = signalRequestArgs(input.signal)[0];
       return transport.readJson(
         route().launch.$post(
           {
@@ -110,26 +122,61 @@ export function createNativeTerminalsArea(
                 : {}),
             },
           },
-          ...signalRequestArgs(input.signal),
+          {
+            init: {
+              ...signalOptions?.init,
+              ...(input.authorization === undefined
+                ? {}
+                : {
+                    headers: {
+                      [CALLER_AUTHORIZATION_HEADER_NAME]: input.authorization,
+                    },
+                  }),
+            },
+          },
         ),
       );
     },
     async agentTools(input) {
+      const signalOptions = signalRequestArgs(input.signal)[0];
       return transport.readJson(
         route()["agent-tools"].$get(
           { param: { id: input.threadId } },
-          ...signalRequestArgs(input.signal),
+          {
+            init: {
+              ...signalOptions?.init,
+              ...(input.authorization === undefined
+                ? {}
+                : {
+                    headers: {
+                      [CALLER_AUTHORIZATION_HEADER_NAME]: input.authorization,
+                    },
+                  }),
+            },
+          },
         ),
       );
     },
     async callAgentTool(input) {
+      const signalOptions = signalRequestArgs(input.signal)[0];
       return transport.readJson(
         route()["agent-tools"][":tool"].call.$post(
           {
             param: { id: input.threadId, tool: input.tool },
             json: { callId: input.callId, arguments: input.arguments },
           },
-          ...signalRequestArgs(input.signal),
+          {
+            init: {
+              ...signalOptions?.init,
+              ...(input.authorization === undefined
+                ? {}
+                : {
+                    headers: {
+                      [CALLER_AUTHORIZATION_HEADER_NAME]: input.authorization,
+                    },
+                  }),
+            },
+          },
         ),
       );
     },
@@ -164,7 +211,11 @@ export function createNativeTerminalsArea(
         ...signalOptions?.init,
         ...(input.authorization === undefined
           ? {}
-          : { headers: { authorization: input.authorization } }),
+          : {
+              headers: {
+                [CALLER_AUTHORIZATION_HEADER_NAME]: input.authorization,
+              },
+            }),
       };
       return transport.readJson(
         route().activity.$post(
@@ -193,7 +244,12 @@ export function createNativeTerminalsArea(
       return transport.readJson(
         route()["idle-reap"].$post(
           { param: { id: threadId }, json: request },
-          { init: { signal, headers: { authorization } } },
+          {
+            init: {
+              signal,
+              headers: { [CALLER_AUTHORIZATION_HEADER_NAME]: authorization },
+            },
+          },
         ),
       );
     },
@@ -203,7 +259,11 @@ export function createNativeTerminalsArea(
         ...signalOptions?.init,
         ...(input.authorization === undefined
           ? {}
-          : { headers: { authorization: input.authorization } }),
+          : {
+              headers: {
+                [CALLER_AUTHORIZATION_HEADER_NAME]: input.authorization,
+              },
+            }),
       };
       return transport.readJson(
         route().session.$post(
