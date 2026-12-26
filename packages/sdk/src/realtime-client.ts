@@ -126,16 +126,24 @@ function optionalTargetIdMatches(args: OptionalTargetIdMatchesArgs): boolean {
 }
 
 export function createRealtimeSocketAdapter(socket: {
+  readonly bufferedAmount?: number;
   close(): void;
+  readonly protocol?: string;
   readonly readyState: number;
   send(data: string): void;
 }): BbRealtimeSocket {
   return {
+    get bufferedAmount() {
+      return socket.bufferedAmount;
+    },
     close: () => socket.close(),
     onclose: null,
     onerror: null,
     onmessage: null,
     onopen: null,
+    get protocol() {
+      return socket.protocol;
+    },
     get readyState() {
       return socket.readyState;
     },

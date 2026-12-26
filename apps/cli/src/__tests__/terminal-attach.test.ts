@@ -1,3 +1,4 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import {
   terminalClientMessageSchema,
 } from "@bb/server-contract";
 
-const { socket } = vi.hoisted(() => {
+const { createAuthenticatedSocket, socket } = vi.hoisted(() => {
   const socket = {
     addEventListener: vi.fn<(type: string, listener: EventListener) => void>(),
     bufferedAmount: 0,
@@ -19,8 +20,12 @@ const { socket } = vi.hoisted(() => {
     readyState: 1,
     send: vi.fn(),
   };
-  return { socket };
+  return { createAuthenticatedSocket: vi.fn(), socket };
 });
+
+vi.mock("@bb/sdk/node-websocket", () => ({
+  createNodeWebsocketFactory: () => createAuthenticatedSocket,
+}));
 
 import { attachTerminal } from "../commands/terminal.js";
 
@@ -317,6 +322,37 @@ describe("terminal attach", () => {
     expect(socket.close).toHaveBeenCalledOnce();
     expect(process.stdin.setRawMode).toHaveBeenLastCalledWith(false);
     expect(process.stdin.pause).toHaveBeenCalledOnce();
+  });
+
+  it("negotiates protocols and reports input backpressure when signed in", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "bb-cli-attach-signed-in-"));
+    try {
+      writeFileSync(join(dataDir, "local-access-token"), "test-secret");
+      vi.stubEnv("BB_DATA_DIR", dataDir);
+      createAuthenticatedSocket.mockReturnValue(socket);
+      prepareInteractiveTerminal();
+      const attached = attachTerminal({
+        baseUrl: "http://localhost:3001",
+        terminalId: "term-signed-in-pressure",
+      });
+      const rejected = expect(attached).rejects.toThrow(
+        "Terminal input queue is full",
+      );
+      await vi.waitFor(() =>
+        expect(createAuthenticatedSocket).toHaveBeenCalledOnce(),
+      );
+      expect(createAuthenticatedSocket.mock.calls[0]?.[1]).toContain(
+        TERMINAL_RESIZE_ECHO_WEBSOCKET_PROTOCOL,
+      );
+      openSocket();
+      socket.bufferedAmount = 2 * 1024 * 1024;
+      process.stdin.emit("data", Buffer.alloc(2 * 1024 * 1024));
+      await rejected;
+      expect(socket.close).toHaveBeenCalledOnce();
+      expect(process.stdin.setRawMode).toHaveBeenLastCalledWith(false);
+    } finally {
+      rmSync(dataDir, { recursive: true });
+    }
   });
 
   it("detaches when Ctrl-B and d arrive in the same input chunk without forwarding them", async () => {
