@@ -21,8 +21,9 @@ function decodeWsMessageData(data: RawData): string {
 export function wrapNodeWsWebsocket(
   url: string,
   headers: Readonly<Record<string, string>> = {},
+  protocols: string[] = [],
 ): BbRealtimeSocket {
-  const socket = new NodeWsWebSocket(url, { headers });
+  const socket = new NodeWsWebSocket(url, protocols, { headers });
   const adapter = createRealtimeSocketAdapter(socket);
   socket.on("open", () => adapter.onopen?.());
   socket.on("message", (data) =>
@@ -45,10 +46,14 @@ const WEBSOCKET_CLOSED = 3;
 function deferredNodeWsWebsocket(
   url: string,
   headers: Promise<WebsocketHeaders>,
+  protocols: string[] | undefined,
 ): BbRealtimeSocket {
   let socket: BbRealtimeSocket | null = null;
   let closed = false;
   const adapter: BbRealtimeSocket = {
+    get bufferedAmount() {
+      return socket?.bufferedAmount;
+    },
     close: () => {
       closed = true;
       socket?.close();
@@ -57,6 +62,9 @@ function deferredNodeWsWebsocket(
     onerror: null,
     onmessage: null,
     onopen: null,
+    get protocol() {
+      return socket?.protocol;
+    },
     get readyState() {
       return (
         socket?.readyState ?? (closed ? WEBSOCKET_CLOSED : WEBSOCKET_CONNECTING)
@@ -70,7 +78,7 @@ function deferredNodeWsWebsocket(
   void headers.then(
     (resolved) => {
       if (closed) return;
-      const inner = wrapNodeWsWebsocket(url, resolved);
+      const inner = wrapNodeWsWebsocket(url, resolved, protocols);
       socket = inner;
       inner.onopen = () => adapter.onopen?.();
       inner.onmessage = (event) => adapter.onmessage?.(event);
@@ -89,16 +97,16 @@ function deferredNodeWsWebsocket(
 export function createNodeWebsocketFactory(
   args: CreateNodeWebsocketFactoryArgs = {},
 ): BbRealtimeSocketFactory {
-  return (url) => {
+  return (url, protocols) => {
     const headers = args.headers?.(url) ?? {};
     if (headers instanceof Promise)
-      return deferredNodeWsWebsocket(url, headers);
+      return deferredNodeWsWebsocket(url, headers, protocols);
     if (Object.keys(headers).length > 0) {
-      return wrapNodeWsWebsocket(url, headers);
+      return wrapNodeWsWebsocket(url, headers, protocols);
     }
     if (typeof WebSocket !== "undefined") {
-      return wrapStandardWebsocket(new WebSocket(url));
+      return wrapStandardWebsocket(new WebSocket(url, protocols));
     }
-    return wrapNodeWsWebsocket(url);
+    return wrapNodeWsWebsocket(url, {}, protocols);
   };
 }

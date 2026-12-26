@@ -729,20 +729,24 @@ describe("TerminalWebSocketTransport", () => {
     harness.transport.dispose();
   });
 
-  it("rejects batches when an old server selected a legacy protocol", () => {
+  it("delivers a batch when a proxy answered with another protocol than the server chose", () => {
     const invalid = vi.fn();
     const harness = createHarness({ onInvalidMessage: invalid });
     harness.transport.start();
     const socket = harness.sockets[0]!;
+    socket.protocol = "bb.terminal.v1";
     socket.open();
     socket.receive({
       type: "output-batch",
-      chunks: [{ seq: 0, dataBase64: "YQ==" }],
+      chunks: [0, 1].map((seq) => ({ seq, dataBase64: "YQ==" })),
     });
-    expect(invalid).toHaveBeenCalledOnce();
-    expect(harness.messages).toEqual([]);
-    socket.receive({ type: "output", chunk: { seq: 0, dataBase64: "YQ==" } });
-    expect(harness.messages).toHaveLength(1);
+    socket.receive({ type: "output", chunk: { seq: 2, dataBase64: "YQ==" } });
+    expect(invalid).not.toHaveBeenCalled();
+    expect(
+      harness.messages.map(
+        (message) => message.type === "output" && message.chunk.seq,
+      ),
+    ).toEqual([0, 1, 2]);
     harness.transport.dispose();
   });
 

@@ -804,10 +804,6 @@ export class TerminalWebSocketTransport {
     }
     const message = parsed.data;
     if (message.type === "output-batch") {
-      if (socket.protocol !== TERMINAL_REPLAY_BATCH_WEBSOCKET_PROTOCOL) {
-        this.options.onInvalidMessage?.();
-        return;
-      }
       let accepted: TerminalOutputChunk[] = [];
       const flush = () => {
         if (accepted.length === 0) return;
