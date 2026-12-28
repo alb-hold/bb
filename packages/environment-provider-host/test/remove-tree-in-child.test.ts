@@ -500,11 +500,20 @@ describe.runIf(fuseAvailable)(
 
       const removal = await removeDirectoryTreeInChild(root, {
         startedAt: Number.MAX_SAFE_INTEGER,
-        stallMs: 3_000,
+        // Above stopFuseMount's own 5 s limit: the walk is paused while it mounts.
+        stallMs: 10_000,
         onHeartbeat: (heartbeat) => {
-          mounting ??= stopFuseMount(mountPoint).then(() => {
-            stopped = true;
-          });
+          if (mounting === null) {
+            process.kill(heartbeat.pid, "SIGSTOP");
+            mounting = stopFuseMount(mountPoint)
+              .then(() => {
+                stopped = true;
+              })
+              .finally(() => {
+                if (alive(heartbeat.pid))
+                  process.kill(heartbeat.pid, "SIGCONT");
+              });
+          }
           if (!stopped && heartbeat.entry.startsWith(path.join(root, last)))
             reachedBeforeStop = true;
         },
