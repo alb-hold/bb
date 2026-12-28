@@ -2107,7 +2107,8 @@ thread follows it from its terminal's next start. When it is on, the terminal
 starts with `--permission-mode acceptEdits` in place of
 `--dangerously-skip-permissions`, because Claude Code refuses, without asking,
 what only the user may approve while that flag is present. Everyday tools stay
-allowed; tools of other MCP servers and edits to protected files can ask.
+allowed, bb's own bridge tools included; tools of other MCP servers and edits
+to protected files can ask.
 
 Two host-daemon environment variables reach the Claude Code bridge:
 `BB_CLAUDE_CODE_EXECUTABLE` picks the `claude` binary (otherwise bb uses
