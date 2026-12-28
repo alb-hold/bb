@@ -65,13 +65,15 @@ const {
     import.meta.url,
   ).href
 );
-const { default: claudeCodePlugin }: { default(bb: unknown): void } =
+const { default: claudeCodePlugin }: { default(bb: unknown): Promise<void> } =
   await import(
     new URL(
       "../../../../plugins/provider-claude-code/server.ts",
       import.meta.url,
     ).href
   );
+const claudeHost = createFakePluginHost({ pluginId: "provider-claude-code" });
+await claudeCodePlugin(claudeHost.bb);
 
 const SESSION_ID = "2e624c50-68af-4689-9410-06caa371eb8a";
 const spools: string[] = [];
@@ -96,9 +98,7 @@ function reusedRecordOf(pid: number): string {
 }
 
 function claudeDeclaration(): ProviderNativeTerminal {
-  const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-  claudeCodePlugin(host.bb);
-  const cli = host.harness.registrations.providerRegistrations.find(
+  const cli = claudeHost.harness.registrations.providerRegistrations.find(
     (entry) => entry.id === "claude-code",
   )?.experimental_nativeTerminal;
   if (cli === undefined) throw new Error("Claude declaration missing");
@@ -1677,10 +1677,8 @@ describe.skipIf(process.platform === "win32")(
       ).toBe(0);
       expect(readFileSync(path.join(lock, "pid"), "utf8")).toBe(reused);
       expect(
-        new HookAppendReader(
-          file,
-          undefined,
-          () => (reused.includes(":s") ? "p1" : "s1"),
+        new HookAppendReader(file, undefined, () =>
+          reused.includes(":s") ? "p1" : "s1",
         ).read().unreadable,
       ).toBe(0);
       expect(readFileSync(path.join(lock, "pid"), "utf8")).toBe(reused);

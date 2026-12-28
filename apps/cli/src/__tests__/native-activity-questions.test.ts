@@ -36,7 +36,7 @@ const {
     import.meta.url,
   ).href
 );
-const { default: claudeCodePlugin }: { default(bb: unknown): void } =
+const { default: claudeCodePlugin }: { default(bb: unknown): Promise<void> } =
   await import(
     new URL(
       "../../../../plugins/provider-claude-code/server.ts",
@@ -47,16 +47,16 @@ const { default: codexPlugin }: { default(bb: unknown): void } = await import(
   new URL("../../../../plugins/provider-codex/server.ts", import.meta.url).href
 );
 
-function declaredActivity(
+async function declaredActivity(
   providerId: "claude-code" | "codex",
-): ProviderNativeTerminalActivity {
+): Promise<ProviderNativeTerminalActivity> {
   const host = createFakePluginHost({
     pluginId: `provider-${providerId}`,
     ...(providerId === "codex"
       ? { experimental_declaredIconNames: ["ultrafast"] }
       : {}),
   });
-  (providerId === "codex" ? codexPlugin : claudeCodePlugin)(host.bb);
+  await (providerId === "codex" ? codexPlugin : claudeCodePlugin)(host.bb);
   const activity = host.harness.registrations.providerRegistrations.find(
     (entry) => entry.id === providerId,
   )?.experimental_nativeTerminal?.activity;
@@ -64,8 +64,8 @@ function declaredActivity(
   return activity;
 }
 
-const CLAUDE = declaredActivity("claude-code");
-const CODEX = declaredActivity("codex");
+const CLAUDE = await declaredActivity("claude-code");
+const CODEX = await declaredActivity("codex");
 
 function claudeTranscript(record: unknown) {
   return classifyTranscriptRecord(CLAUDE.transcript!, record);

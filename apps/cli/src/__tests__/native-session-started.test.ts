@@ -48,13 +48,15 @@ const {
     import.meta.url,
   ).href
 );
-const { default: claudeCodePlugin }: { default(bb: unknown): void } =
+const { default: claudeCodePlugin }: { default(bb: unknown): Promise<void> } =
   await import(
     new URL(
       "../../../../plugins/provider-claude-code/server.ts",
       import.meta.url,
     ).href
   );
+const claudeHost = createFakePluginHost({ pluginId: "provider-claude-code" });
+await claudeCodePlugin(claudeHost.bb);
 
 const SESSION_ID = "019a1f3e-0000-7000-8000-000000000042";
 
@@ -82,9 +84,7 @@ afterEach(async () => {
 });
 
 function claudeDeclaration(): ProviderNativeTerminal {
-  const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-  claudeCodePlugin(host.bb);
-  const cli = host.harness.registrations.providerRegistrations.find(
+  const cli = claudeHost.harness.registrations.providerRegistrations.find(
     (entry) => entry.id === "claude-code",
   )?.experimental_nativeTerminal;
   if (cli === undefined) throw new Error("Claude native declaration missing");
@@ -784,7 +784,9 @@ describe("holdNativeHarness preassigned start ordering", () => {
       });
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
     const address = server.address();
     if (address === null || typeof address === "string") {
       throw new Error("expected a TCP address");
