@@ -1,9 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+
+const execFileAsync = promisify(execFile);
 
 const reproduction = `
 import { existsSync, readFileSync } from "node:fs";
@@ -40,10 +43,11 @@ interface GuardRun {
 
 const QUEUED = "packages/db/src/data/queued-thread-messages.ts";
 
-function runGuard(mode: GuardMode): GuardRun {
+async function runGuard(mode: GuardMode): Promise<GuardRun> {
   const directory = mkdtempSync(join(tmpdir(), "bb-query-guard-"));
   try {
-    const result = spawnSync(
+    // Rejects, naming the command, on a non-zero exit status or the time limit.
+    const result = await execFileAsync(
       process.execPath,
       [
         "--conditions=source",
@@ -62,7 +66,6 @@ function runGuard(mode: GuardMode): GuardRun {
       },
     );
     expect(result.stderr).toBe("");
-    expect(result.status).toBe(0);
     return JSON.parse(result.stdout) as GuardRun;
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -70,10 +73,12 @@ function runGuard(mode: GuardMode): GuardRun {
 }
 
 describe.skipIf(process.platform === "win32")("test query plan guard", () => {
-  it("names the function that runs a cached statement in every mode", () => {
-    const lazy = runGuard("lazy");
-    const executed = runGuard("executed");
-    const report = runGuard("report");
+  it("names the function that runs a cached statement in every mode", async () => {
+    const [lazy, executed, report] = await Promise.all([
+      runGuard("lazy"),
+      runGuard("executed"),
+      runGuard("report"),
+    ]);
 
     expect(lazy.violations).toEqual([]);
     expect(executed.violations).toEqual([]);
@@ -92,5 +97,7 @@ describe.skipIf(process.platform === "win32")("test query plan guard", () => {
         `${QUEUED}#isThreadQueueAutoSendPaused`,
       ]),
     );
-  }, 60_000); // Three runs in a row, each with its own 15 s limit.
+    // Above the 15 s limit of each process, only so that a process that hits it is
+    // reported by name before the test itself stops.
+  }, 20_000);
 });
