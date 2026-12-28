@@ -52,13 +52,15 @@ const {
     import.meta.url,
   ).href
 );
-const { default: claudeCodePlugin }: { default(bb: unknown): void } =
+const { default: claudeCodePlugin }: { default(bb: unknown): Promise<void> } =
   await import(
     new URL(
       "../../../../plugins/provider-claude-code/server.ts",
       import.meta.url,
     ).href
   );
+const claudeHost = createFakePluginHost({ pluginId: "provider-claude-code" });
+await claudeCodePlugin(claudeHost.bb);
 
 const CODEX_CLI: ProviderNativeTerminal = {
   executable: "codex",
@@ -196,11 +198,10 @@ function claudeFixture(
   onSessionAdopted?: (sessionId: string, previousSessionId: string) => void,
   acceptRotationAtOnce: boolean = true,
 ) {
-  const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-  claudeCodePlugin(host.bb);
-  const declaration = host.harness.registrations.providerRegistrations.find(
-    (entry) => entry.id === "claude-code",
-  );
+  const declaration =
+    claudeHost.harness.registrations.providerRegistrations.find(
+      (entry) => entry.id === "claude-code",
+    );
   const cli = declaration?.experimental_nativeTerminal;
   if (cli === undefined) throw new Error("Claude native declaration missing");
   const activity = cli.activity;
@@ -834,12 +835,10 @@ describe("NativeActivityReader", () => {
       closeSync(fd);
     }
     expect(statSync(transcript).size).toBeGreaterThan(32 * 1024 * 1024);
-    const reader = new NativeActivityReader(
-      CLAUDE_CLI,
-      { HOME: home },
-      hooks,
-      { kind: "start", id: SESSION_ID },
-    );
+    const reader = new NativeActivityReader(CLAUDE_CLI, { HOME: home }, hooks, {
+      kind: "start",
+      id: SESSION_ID,
+    });
     reader.read();
     expect(reader.claudeIdleEvidence()?.nativeSessionId).toBe(SESSION_ID);
 
@@ -946,9 +945,7 @@ describe("NativeActivityReader", () => {
   });
 
   it("offers Claude idle evidence for a resumed quiescent session after SessionStart unless quarantined", () => {
-    const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-    claudeCodePlugin(host.bb);
-    const cli = host.harness.registrations.providerRegistrations.find(
+    const cli = claudeHost.harness.registrations.providerRegistrations.find(
       (entry) => entry.id === "claude-code",
     )?.experimental_nativeTerminal;
     if (cli === undefined) throw new Error("Claude native declaration missing");
@@ -1181,9 +1178,7 @@ describe("NativeActivityReader", () => {
 
   it("holds hooks before discovery and rejects those of another session, rejects stale transcript replay, then recovers on bound evidence", () => {
     const diagnostics: string[] = [];
-    const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-    claudeCodePlugin(host.bb);
-    const cli = host.harness.registrations.providerRegistrations.find(
+    const cli = claudeHost.harness.registrations.providerRegistrations.find(
       (entry) => entry.id === "claude-code",
     )?.experimental_nativeTerminal;
     if (cli === undefined) throw new Error("Claude native declaration missing");
@@ -3260,9 +3255,7 @@ describe("a rotated session is followed only after its binding is accepted", () 
 
 describe("NativeActivityReader without any hook capture", () => {
   function transcriptOnlyReader(source: string | { unavailable: true }) {
-    const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-    claudeCodePlugin(host.bb);
-    const cli = host.harness.registrations.providerRegistrations.find(
+    const cli = claudeHost.harness.registrations.providerRegistrations.find(
       (entry) => entry.id === "claude-code",
     )?.experimental_nativeTerminal;
     if (cli === undefined) throw new Error("Claude native declaration missing");
@@ -3363,7 +3356,8 @@ it("omits the previous reply when a new turn first opens a question", () => {
   tracker.apply({ state: "working", prompt: "first" });
   tracker.apply({ state: null, prompt: null, lastAssistantText: "ALPHA" });
   expect(tracker.apply({ state: "idle", prompt: null })).toHaveProperty(
-    "lastAssistantText", "ALPHA",
+    "lastAssistantText",
+    "ALPHA",
   );
   tracker.apply({
     state: null,

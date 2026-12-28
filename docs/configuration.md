@@ -2101,6 +2101,15 @@ noted, a change restarts the thread's Claude process before its next turn,
 keeping the conversation. Memory, native subagents, and the Workflow tool are toggled on
 the plugin's page in Settings → Plugins → Claude Code provider (see `bb guide providers`).
 
+Terminal threads follow `fullAccessApprovalsEnabled` too, read when the plugin
+loads: run `bb plugin reload provider-claude-code` after changing it, and each
+thread follows it from its terminal's next start. When it is on, the terminal
+starts with `--permission-mode acceptEdits` in place of
+`--dangerously-skip-permissions`, because Claude Code refuses, without asking,
+what only the user may approve while that flag is present. Everyday tools stay
+allowed, bb's own bridge tools included; tools of other MCP servers and edits
+to protected files can ask.
+
 Two host-daemon environment variables reach the Claude Code bridge:
 `BB_CLAUDE_CODE_EXECUTABLE` picks the `claude` binary (otherwise bb uses
 `claude` from the host's PATH) for Claude threads and the Claude writing

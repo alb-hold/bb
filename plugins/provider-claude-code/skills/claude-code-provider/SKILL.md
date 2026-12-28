@@ -51,7 +51,15 @@ with `bb plugin config provider-claude-code set <key> <value>`.
   rules, PreToolUse hooks that answer `ask`, and its built-in safety checks
   (such as `rm` on a possibly-empty variable). It applies from the thread's
   next turn without a restart. When bb runs as root, Full Access always
-  approves, because Claude Code refuses `bypassPermissions` there.
+  approves, because Claude Code refuses `bypassPermissions` there. Terminal
+  threads follow the same setting, read when the plugin loads: after changing
+  it, run `bb plugin reload provider-claude-code`, and each thread follows it
+  from the next start of its terminal. When it is off, Claude Code refuses
+  what only the user may approve, such as reading a shared page someone else
+  made. When it is on, those requests show in the terminal and mark the
+  thread as needing input. Everyday tools still run without asking, but tools
+  of other MCP servers and edits to protected files can ask, so an unattended
+  thread can wait.
 - `commandDescriptionsEnabled` defaults to `false`, so Bash command rows are
   titled with the command. Set it to `true` to title them with Claude's short
   description of the command instead; approval prompts and the expanded row

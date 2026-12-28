@@ -1,6 +1,7 @@
 import { registerUsageSource } from "./src/usage-source.js";
 import { registerClaudeAiService } from "./src/ai-service.js";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { claudeNativeLaunchArgs } from "./src/native-launch-args.js";
 import { CLAUDE_NATIVE_ROOTS_DECLARATION } from "./src/native-roots.js";
 import {
   CLAUDE_CODE_ACTIVE_CATALOG_DATA,
@@ -8,10 +9,10 @@ import {
   DEFAULT_CLAUDE_CODE_MODEL,
 } from "./src/model-catalog-data.js";
 
-export default function plugin(bb: BbPluginApi) {
+export default async function plugin(bb: BbPluginApi) {
   registerUsageSource(bb);
   registerClaudeAiService(bb);
-  bb.settings.define({
+  const settings = bb.settings.define({
     memoryEnabled: {
       type: "boolean",
       label: "Claude Code memory",
@@ -64,7 +65,7 @@ export default function plugin(bb: BbPluginApi) {
       type: "boolean",
       label: "Approvals in Full Access",
       description:
-        "Show Claude Code's own approval prompts in Full Access: permissions.ask rules, PreToolUse hooks that answer ask, and Claude Code's built-in safety checks. Off approves every request, so unattended threads never wait. Applies on the next turn.",
+        "Show Claude Code's own approval prompts in Full Access: permissions.ask rules, PreToolUse hooks that answer ask, and Claude Code's built-in safety checks. Off approves every request, so unattended threads never wait. Applies on the next turn. Terminal threads follow it from their next start after the plugin reloads.",
       default: false,
     },
     commandDescriptionsEnabled: {
@@ -92,7 +93,7 @@ export default function plugin(bb: BbPluginApi) {
     ...CLAUDE_NATIVE_ROOTS_DECLARATION,
     experimental_nativeTerminal: {
       executable: "claude",
-      launchArgs: ["--dangerously-skip-permissions"],
+      launchArgs: claudeNativeLaunchArgs(await settings.get()),
       modelArgs: ["--model", "{model}"],
       mcp: [
         "--mcp-config",

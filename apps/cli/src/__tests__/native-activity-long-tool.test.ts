@@ -35,13 +35,15 @@ const {
     import.meta.url,
   ).href
 );
-const { default: claudeCodePlugin }: { default(bb: unknown): void } =
+const { default: claudeCodePlugin }: { default(bb: unknown): Promise<void> } =
   await import(
     new URL(
       "../../../../plugins/provider-claude-code/server.ts",
       import.meta.url,
     ).href
   );
+const claudeHost = createFakePluginHost({ pluginId: "provider-claude-code" });
+await claudeCodePlugin(claudeHost.bb);
 
 const SESSION_ID = "11111111-2222-4333-8444-555555555555";
 const roots: string[] = [];
@@ -64,9 +66,7 @@ function jsonl(records: unknown[]): string {
 }
 
 function claudeDeclaration(): ProviderNativeTerminal {
-  const host = createFakePluginHost({ pluginId: "provider-claude-code" });
-  claudeCodePlugin(host.bb);
-  const cli = host.harness.registrations.providerRegistrations.find(
+  const cli = claudeHost.harness.registrations.providerRegistrations.find(
     (entry) => entry.id === "claude-code",
   )?.experimental_nativeTerminal;
   if (cli === undefined) throw new Error("Claude native declaration missing");
