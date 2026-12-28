@@ -92,5 +92,5 @@ describe.skipIf(process.platform === "win32")("test query plan guard", () => {
         `${QUEUED}#isThreadQueueAutoSendPaused`,
       ]),
     );
-  });
+  }, 60_000); // Three runs in a row, each with its own 15 s limit.
 });
