@@ -981,7 +981,7 @@ export function GeneralSettingsSection({
           {desktopQuitConfirmationAvailable ? (
             <SettingsWithControl
               label="Ask before quitting"
-              description="Ask first when quitting the desktop app would stop agents working on this computer's bb server. Shown only while this window uses that server."
+              description="Ask first when agents are working on this computer's bb server. They keep working while bb is closed for a short time. Shown only while this window uses that server."
             >
               <Switch
                 checked={confirmDesktopQuit}
@@ -1153,8 +1153,18 @@ export function PrivacySettingsSection({
           <div className="font-medium">First screen latency</div>
           {firstScreenMetrics.map(([label, name]) => {
             const entry = performance.getEntriesByName?.(name).at(-1);
-            const value = entry?.entryType === "measure" ? entry.duration : entry?.startTime;
-            return <div key={name}>{label}: {value === undefined ? "No sample yet" : `${value.toFixed(1)} ms`}</div>;
+            const value =
+              entry?.entryType === "measure"
+                ? entry.duration
+                : entry?.startTime;
+            return (
+              <div key={name}>
+                {label}:{" "}
+                {value === undefined
+                  ? "No sample yet"
+                  : `${value.toFixed(1)} ms`}
+              </div>
+            );
           })}
         </div>
         <div>

@@ -1335,7 +1335,9 @@ export class RuntimeManager {
               ? "incompatible-registry-format"
               : entry.capabilities === null
                 ? "handshake-not-recorded"
-                : "incompatible-protocol-or-framing",
+                : hasCompatibleBridgeVersions(entry)
+                  ? "no-threads"
+                  : "incompatible-protocol-or-framing",
         }));
     const newestByProcess = new Map<string, BridgeWorkerRegistryEntry>();
     for (const entry of adoptable) {
@@ -1889,12 +1891,20 @@ function migrateLegacyBridgeWorkerEntry(
   return migrated;
 }
 
+function hasCompatibleBridgeVersions(
+  entry: BridgeWorkerRegistryEntry,
+): boolean {
+  return (
+    entry.bridgeProtocolVersion === PROVIDER_BRIDGE_PROTOCOL_VERSION &&
+    entry.transportVersion >= BRIDGE_SOCKET_MIN_ADOPTABLE_TRANSPORT_VERSION &&
+    entry.transportVersion <= BRIDGE_SOCKET_TRANSPORT_VERSION
+  );
+}
+
 function isAdoptableBridgeWorker(entry: BridgeWorkerRegistryEntry): boolean {
   return (
     entry.formatVersion === BRIDGE_WORKER_REGISTRY_FORMAT_VERSION &&
-    entry.bridgeProtocolVersion === PROVIDER_BRIDGE_PROTOCOL_VERSION &&
-    entry.transportVersion >= BRIDGE_SOCKET_MIN_ADOPTABLE_TRANSPORT_VERSION &&
-    entry.transportVersion <= BRIDGE_SOCKET_TRANSPORT_VERSION &&
+    hasCompatibleBridgeVersions(entry) &&
     entry.capabilities !== null &&
     Object.keys(entry.threads).length > 0
   );
