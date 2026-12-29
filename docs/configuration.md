@@ -1306,7 +1306,7 @@ list|get|set|reset` or `sdk.system.uiPreferences` (see
 | `sidebar.updates.skipped`             | Updates hidden by Skip on the sidebar update card; the button stays hidden until an update outside this list arrives, and `[]` (default) shows it again (Settings → Updates and `bb updates` still list them) |
 | `threadContextCard.pinned`            | `true` (default) keeps a thread pane's thread context card open beside the transcript when the pane is wide enough; `false` opens it only from the header                                                     |
 | `threadContextCard.collapsedSections` | Folded thread context card sections (`<pluginId>/<sectionId>`, or `bb--core/<sectionId>` for bb's own); sections start open and the list is shared by every thread                                            |
-| `infoPanel.collapsedSections`         | Collapsed thread Info panel sections as `<pluginId>/<sectionId>`, such as `bb--core/forks` or `bb--git/commits`; legacy bare ids still resolve                                                               |
+| `infoPanel.collapsedSections`         | Collapsed thread Info panel sections as `<pluginId>/<sectionId>`, such as `bb--core/forks` or `bb--git/commits`; legacy bare ids still resolve                                                                |
 
 A legacy `__builtin__` thread list selection resolves to the bundled plugin.
 
@@ -2632,16 +2632,19 @@ switch appears only in the desktop app while the window shows that server
 (This Mac or This Computer). Web clients, and desktop windows showing another
 server, do not show it.
 
-When quitting would stop the bundled runtime and agents are working on it, a
-native dialog says how many agents are working on this computer's bb server and
-offers Quit anyway, Cancel, and Don't ask again. This still applies after
-Choose server… switches the window to another server, because the bundled
-runtime keeps running. Quitting covers ⌘Q, the app menu, and Dock → Quit on
-macOS, and closing the last window on Windows and Linux. Cancel keeps the
-window and runtime open. Don't ask again saves `false` on the bundled server
-only when Quit anyway is chosen. Logout, system shutdown, and updater restarts
-bypass this dialog. Attached servers are not stopped by desktop quit and do not
-trigger the warning.
+When agents are working on the bundled runtime, a native dialog says how many
+are working on this computer's bb server and offers Quit anyway, Cancel, and
+Don't ask again. On macOS and Linux those agents run outside the app and keep
+working while bb is closed. bb reconnects to them when it opens again. An agent
+that bb does not reach for 30 minutes stops, and so does an attached native
+terminal after 6 hours. An agent that is still starting when bb quits may stop.
+This still applies after Choose server… switches the window to another server,
+because the bundled runtime keeps running. Quitting covers ⌘Q, the app menu,
+and Dock → Quit on macOS, and closing the last window on Windows and Linux.
+Cancel keeps the window and runtime open. Don't ask again saves `false` on the
+bundled server only when Quit anyway is chosen. Logout, system shutdown,
+updater restarts, and a SIGTERM to the app bypass this dialog. Attached servers
+are not stopped by desktop quit and do not trigger the warning.
 
 Set it with `bb settings general confirmDesktopQuit false` (or `true` to
 restore) against the desktop's bundled server, or pass the current general

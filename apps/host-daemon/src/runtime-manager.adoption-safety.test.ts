@@ -653,7 +653,38 @@ describe("bridge worker adoption safety", () => {
     expect(shutdowns).toEqual(["requested"]);
     expect(await registryFileNames(dir)).toEqual([]);
     expect(logger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ adopted: [] }),
+      expect.objectContaining({
+        adopted: [],
+        retired: [expect.objectContaining({ reason: "no-threads" })],
+      }),
+      "Reconciled provider bridge workers left by a previous host daemon",
+    );
+  });
+
+  it("names the incompatible version when the worker also has no threads", async () => {
+    const { logger, manager, worker } = await plantEntryWithListener(
+      "transport-version-no-threads",
+      (entry) => ({
+        ...entry,
+        threads: {},
+        transportVersion: BRIDGE_SOCKET_TRANSPORT_VERSION + 1,
+      }),
+    );
+    try {
+      await manager.reconcileBridgeWorkers();
+    } finally {
+      worker.close();
+      await manager.shutdownAll("detach");
+    }
+
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        retired: [
+          expect.objectContaining({
+            reason: "incompatible-protocol-or-framing",
+          }),
+        ],
+      }),
       "Reconciled provider bridge workers left by a previous host daemon",
     );
   });

@@ -193,6 +193,7 @@ import {
   createConnectSessionRenewal,
   type ConnectSessionRenewal,
 } from "./connect-session-renewal.js";
+import { describeQuitPrompt } from "./desktop-quit-prompt.js";
 import { registerDesktopShutdownSignalHandlers } from "./desktop-shutdown.js";
 import {
   queryQuitActivity,
@@ -2514,32 +2515,16 @@ const quitController = createDesktopQuitController({
     return status;
   },
   async confirm(count) {
-    const localServerLabel =
-      process.platform === "darwin"
-        ? "this Mac's bb server"
-        : "this computer's bb server";
-    const nativeTerminals = lastQuitNativeTerminalCount;
-    const runningAgents =
-      count === null ? null : Math.max(0, count - nativeTerminals);
-    let message: string;
-    if (count === null) {
-      message = `Agents may be working on ${localServerLabel}`;
-    } else if (
-      runningAgents !== null &&
-      runningAgents > 0 &&
-      nativeTerminals > 0
-    ) {
-      message = `${runningAgents} agent${runningAgents === 1 ? "" : "s"} and ${nativeTerminals} attached native terminal${nativeTerminals === 1 ? "" : "s"} are active on ${localServerLabel}`;
-    } else if (nativeTerminals > 0) {
-      message = `${nativeTerminals} attached native terminal${nativeTerminals === 1 ? " is" : "s are"} active on ${localServerLabel}`;
-    } else {
-      message = `${count} agent${count === 1 ? " is" : "s are"} working on ${localServerLabel}`;
-    }
+    const { message, detail } = describeQuitPrompt({
+      platform: process.platform,
+      count,
+      nativeTerminals: lastQuitNativeTerminalCount,
+    });
     const options: MessageBoxOptions = {
       type: "warning",
       title: "Quit bb?",
       message,
-      detail: `Quitting bb stops ${count === 1 ? "it" : "them"}.`,
+      detail,
       buttons: ["Quit anyway", "Cancel"],
       defaultId: 1,
       cancelId: 1,
