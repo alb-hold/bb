@@ -3914,7 +3914,7 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
       vi.spyOn(FitAddon.prototype, "proposeDimensions").mockImplementation(
         () => ({
           cols: 40,
-          rows: mounted.current?.options.lineHeight === 1.22 ? 10 : 12,
+          rows: mounted.current?.options.lineHeight === 1 ? 12 : 10,
         }),
       );
       const resizes = () =>
@@ -3952,10 +3952,11 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
           }),
       );
       expect(resizes()).toHaveLength(1);
-      expect(mounted.current?.options.lineHeight).toBe(1.22);
+      expect(resizes()[0]).toMatchObject({ cols: 40, rows: 12 });
+      expect(mounted.current?.options.lineHeight).toBe(1);
       if (outcome === "ready") {
         act(() => loseContext());
-        expect(mounted.current?.options.lineHeight).toBe(1.22);
+        expect(mounted.current?.options.lineHeight).toBe(1);
       }
     },
   );
@@ -4000,7 +4001,7 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
     );
     const terminal = mountedTerminal.current;
     if (!terminal) throw new Error("terminal did not mount");
-    expect(terminal.options.lineHeight).toBe(1.22);
+    expect(terminal.options.lineHeight).toBe(1);
     await waitForReadinessCondition(
       () =>
         expect(
@@ -4048,7 +4049,7 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
         ).toBe("dom"),
       "late WebGL import changed the settled DOM renderer",
     );
-    expect(terminal.options.lineHeight).toBe(1.22);
+    expect(terminal.options.lineHeight).toBe(1);
     expect({
       cols: terminal.cols,
       rows: terminal.rows,

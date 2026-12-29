@@ -177,7 +177,7 @@ it("uses stable readable cells and a steady block cursor across renderer handoff
     4.5,
   );
   expect(TERMINAL_CELL_OPTIONS).toEqual({
-    lineHeight: 1.22,
+    lineHeight: 1,
     cursorBlink: false,
     cursorStyle: "block",
     cursorInactiveStyle: "outline",
