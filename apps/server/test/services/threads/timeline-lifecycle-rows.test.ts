@@ -1,13 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { turnScope } from "@bb/domain";
 import type { Thread } from "@bb/domain";
+import * as database from "@bb/db";
 import {
   createProject,
   createThread,
   getLatestThreadSequence,
   getOwnerUserId,
   insertEvents,
-  listStoredItemLifecycleRowsByItems,
   noopNotifier,
   upsertHost,
 } from "@bb/db";
@@ -18,16 +18,6 @@ import type {
   TimelineRow,
 } from "@bb/server-contract";
 import { buildThreadTimelineWithProfile } from "../../../src/services/threads/timeline.js";
-
-vi.mock("@bb/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@bb/db")>();
-  return {
-    ...actual,
-    listStoredItemLifecycleRowsByItems: vi.fn(
-      actual.listStoredItemLifecycleRowsByItems,
-    ),
-  };
-});
 
 const providerThreadId = "provider-root";
 const TURN_ID = "turn-1";
@@ -175,10 +165,6 @@ function commandRow(
 }
 
 describe("timeline item lifecycle row hydration", () => {
-  beforeEach(() => {
-    vi.mocked(listStoredItemLifecycleRowsByItems).mockClear();
-  });
-
   it("keeps an item completion after the older page anchor", () => {
     const { db, thread } = setup();
     seedTurn(
@@ -259,10 +245,15 @@ describe("timeline item lifecycle row hydration", () => {
       5,
     );
 
-    const latest = buildPage(db, thread, UNBOUNDED_EVENT_BUDGET, null);
+    const query = vi.spyOn(database, "listStoredItemLifecycleRowsByItems");
+    try {
+      const latest = buildPage(db, thread, UNBOUNDED_EVENT_BUDGET, null);
 
-    expect(commandRow(latest.rows, "first").status).toBe("completed");
-    expect(commandRow(latest.rows, "second").status).toBe("completed");
-    expect(listStoredItemLifecycleRowsByItems).not.toHaveBeenCalled();
+      expect(commandRow(latest.rows, "first").status).toBe("completed");
+      expect(commandRow(latest.rows, "second").status).toBe("completed");
+      expect(query).not.toHaveBeenCalled();
+    } finally {
+      query.mockRestore();
+    }
   });
 });
