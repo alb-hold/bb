@@ -2,6 +2,7 @@
 import { applyAppThemeCss } from "@/lib/app-theme-css";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  TERMINAL_LINE_HEIGHT,
   readTerminalFontMetrics,
   resolveTerminalFontFamily,
 } from "./terminal-font";
@@ -11,6 +12,10 @@ afterEach(() => {
   document.documentElement.classList.remove("p85-metrics");
   document.documentElement.style.removeProperty("--font-terminal");
   vi.restoreAllMocks();
+});
+
+it("keeps terminal cell rows single-spaced for continuous box drawing", () => {
+  expect(TERMINAL_LINE_HEIGHT).toBe(1);
 });
 
 it.each([360, 390, 1280])(

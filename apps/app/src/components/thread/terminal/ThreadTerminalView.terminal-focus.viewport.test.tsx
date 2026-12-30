@@ -820,14 +820,15 @@ describe("ThreadTerminalView terminal viewport and focus", () => {
     });
     let terminal: Terminal | null = null;
     const open = Terminal.prototype.open;
-    vi.spyOn(Terminal.prototype, "open").mockImplementation(
-      function (this: Terminal, element) {
-        terminal = this;
-        open.call(this, element);
-      },
-    );
+    vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
+      this: Terminal,
+      element,
+    ) {
+      terminal = this;
+      open.call(this, element);
+    });
     renderMobileTerminal();
-    await waitFor(() => expect(terminal?.options.lineHeight).toBe(1.22));
+    await waitFor(() => expect(terminal?.options.lineHeight).toBe(1));
     await waitFor(() => {
       expect(terminal?.options.cursorInactiveStyle).toBe("outline");
       expect(terminal?.options.cursorStyle).toBe("block");

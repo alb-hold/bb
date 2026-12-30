@@ -16,7 +16,7 @@ export function readTerminalFontFamily(): string {
   );
 }
 
-export const TERMINAL_LINE_HEIGHT = 1.22;
+export const TERMINAL_LINE_HEIGHT = 1;
 
 let cachedMetrics: {
   key: string;

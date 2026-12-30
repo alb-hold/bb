@@ -24,3 +24,19 @@ it("refuses missing and ambiguous source matches", () => {
     rewriteXtermFaint(source + source, "xterm.js", "6.1.0-beta.292"),
   ).toThrow("matches=2");
 });
+
+it.each([
+  ["xterm.js", "6.1.0-beta.292"],
+  ["xterm.mjs", "6.1.0-beta.292"],
+  ["addon-webgl.js", "0.20.0-beta.291"],
+  ["addon-webgl.mjs", "0.20.0-beta.291"],
+] as const)("keeps only block fills exempt in %s", (file, version) => {
+  const entry = require.resolve(`@xterm/${file.split(".")[0]}`);
+  const input = readFileSync(entry.replace(/[^/]+$/, file), "utf8");
+  const output = rewriteXtermFaint(input, file, version);
+  expect(output).toMatch(/9600<=\w&&\w<=9631/);
+  expect(output).not.toContain("9472<=");
+  expect(() =>
+    rewriteXtermFaint(input.replace("9472<=", "9473<="), file, version),
+  ).toThrow("glyph range");
+});

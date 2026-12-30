@@ -538,7 +538,7 @@
   --popover: var(--canvas);
   --popover-foreground: var(--ink);
   --primary: oklch(0.27 0 0);
-  --primary-foreground: oklch(1 0 0);
+  --primary-foreground: var(--canvas);
   /* Subtle fill. secondary and accent share one low-emphasis step a touch more
    * prominent than the card; they stay separate tokens for their distinct
    * component slots (secondary surfaces vs. highlight/hover), not for a look. */
@@ -551,7 +551,11 @@
    * while keeping muted darker than subtle so the hierarchy survives. */
   --muted-foreground: oklch(0.44 0 0);
   --subtle-foreground: oklch(0.5 0 0);
-  --sidebar-metadata-foreground: color-mix(in oklch, var(--ink) 67%, var(--canvas));
+  --sidebar-metadata-foreground: color-mix(
+    in oklch,
+    var(--ink) 67%,
+    var(--canvas)
+  );
   /* Recede tier between muted (7.77:1) and subtle (6.00:1); ~6.83:1 on white. */
   --readback-foreground: oklch(0.47 0 0);
   /* The version an update would move you to. Its own role rather than plain
@@ -782,11 +786,7 @@
    * follows by an imperceptible amount. */
   --ink: oklch(0.81 0 0);
   --background: var(--canvas);
-  --foreground: color-mix(
-    in oklch,
-    var(--ink) 42%,
-    oklch(1 0 0)
-  );
+  --foreground: color-mix(in oklch, var(--ink) 42%, oklch(1 0 0));
   /* Card and popover stay flush with the canvas here too — elevation comes from
    * border + shadow. The lift ramp below uses larger steps than light so the
    * neutral surfaces still read against the darker canvas. */
@@ -805,7 +805,11 @@
   --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas));
   --muted-foreground: oklch(0.78 0 0);
   --subtle-foreground: oklch(0.68 0 0);
-  --sidebar-metadata-foreground: color-mix(in oklch, var(--ink) 72%, var(--canvas));
+  --sidebar-metadata-foreground: color-mix(
+    in oklch,
+    var(--ink) 72%,
+    var(--canvas)
+  );
   /* Recede tier between muted (9.14:1) and subtle (6.35:1); ~7.24:1 on canvas. */
   --readback-foreground: oklch(0.715 0 0);
   /* See the light block: the version an update would move you to. */

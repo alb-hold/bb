@@ -20,7 +20,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { waitForReadiness, waitForReadinessCondition, deferResizeDelivery } from "./ThreadTerminalView.terminal-focus-test-utils";
+import {
+  waitForReadiness,
+  waitForReadinessCondition,
+  deferResizeDelivery,
+} from "./ThreadTerminalView.terminal-focus-test-utils";
 import {
   REPAINT_RESTORE_DELAY_MS,
   TerminalWebSocketTransport,
@@ -3904,17 +3908,18 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
       const opened = new Promise<void>((resolve) => {
         resolveOpened = resolve;
       });
-      vi.spyOn(Terminal.prototype, "open").mockImplementation(
-        function (this: Terminal, element) {
-          mounted.current = this;
-          open.call(this, element);
-          resolveOpened();
-        },
-      );
+      vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
+        this: Terminal,
+        element,
+      ) {
+        mounted.current = this;
+        open.call(this, element);
+        resolveOpened();
+      });
       vi.spyOn(FitAddon.prototype, "proposeDimensions").mockImplementation(
         () => ({
           cols: 40,
-          rows: mounted.current?.options.lineHeight === 1.22 ? 10 : 12,
+          rows: mounted.current?.options.lineHeight === 1 ? 12 : 10,
         }),
       );
       const resizes = () =>
@@ -3952,10 +3957,11 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
           }),
       );
       expect(resizes()).toHaveLength(1);
-      expect(mounted.current?.options.lineHeight).toBe(1.22);
+      expect(resizes()[0]).toMatchObject({ cols: 40, rows: 12 });
+      expect(mounted.current?.options.lineHeight).toBe(1);
       if (outcome === "ready") {
         act(() => loseContext());
-        expect(mounted.current?.options.lineHeight).toBe(1.22);
+        expect(mounted.current?.options.lineHeight).toBe(1);
       }
     },
   );
@@ -4000,7 +4006,7 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
     );
     const terminal = mountedTerminal.current;
     if (!terminal) throw new Error("terminal did not mount");
-    expect(terminal.options.lineHeight).toBe(1.22);
+    expect(terminal.options.lineHeight).toBe(1);
     await waitForReadinessCondition(
       () =>
         expect(
@@ -4011,6 +4017,11 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
         ).toBe(true),
       "terminal did not fit before WebGL resolution",
     );
+    await writeReplay(terminal, "abc\nx");
+    expect(terminal.buffer.active.cursorX).toBe(4);
+    await writeReplay(terminal, "\r\ny");
+    expect(terminal.buffer.active.cursorX).toBe(1);
+    await writeReplay(terminal, "\r\n");
     const history = Array.from(
       { length: 160 },
       (_, index) => `history ${String(index + 1).padStart(3, "0")}`,
@@ -4048,7 +4059,7 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
         ).toBe("dom"),
       "late WebGL import changed the settled DOM renderer",
     );
-    expect(terminal.options.lineHeight).toBe(1.22);
+    expect(terminal.options.lineHeight).toBe(1);
     expect({
       cols: terminal.cols,
       rows: terminal.rows,
@@ -4208,16 +4219,17 @@ describe("terminal first paint", () => {
       });
       let terminal: Terminal | undefined;
       const open = Terminal.prototype.open;
-      vi.spyOn(Terminal.prototype, "open").mockImplementation(
-        function (this: Terminal, element) {
-          if (element.matches("[data-terminal-renderer]")) terminal = this;
-          open.call(this, element);
-          if (element.matches("[data-terminal-renderer]")) {
-            this.element!.style.paddingLeft = "8px";
-            this.element!.style.paddingRight = "8px";
-          }
-        },
-      );
+      vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
+        this: Terminal,
+        element,
+      ) {
+        if (element.matches("[data-terminal-renderer]")) terminal = this;
+        open.call(this, element);
+        if (element.matches("[data-terminal-renderer]")) {
+          this.element!.style.paddingLeft = "8px";
+          this.element!.style.paddingRight = "8px";
+        }
+      });
       try {
         const session = renderMobileTerminal({ cols: 80, rows: 24 });
         await waitForReadinessCondition(
@@ -4549,9 +4561,7 @@ describe("terminal first paint", () => {
       expect(
         document.querySelector("[data-terminal-mobile-controls]"),
       ).not.toBeNull();
-      expect(
-        screen.queryByRole("button", { name: "Escape" }),
-      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "Escape" })).toBeNull();
       expect(
         screen.getByRole<HTMLButtonElement>("button", {
           name: "Previous prompt",
@@ -4668,16 +4678,18 @@ describe("terminal first paint", () => {
     vi.stubGlobal("innerWidth", 390);
     const paintOpacities: string[] = [];
     const write = Terminal.prototype.write;
-    vi.spyOn(Terminal.prototype, "write").mockImplementation(
-      function (this: Terminal, data, callback) {
-        expect(this.options.disableStdin).toBe(true);
-        paintOpacities.push(
-          document.querySelector<HTMLElement>("[data-terminal-renderer]")!.style
-            .opacity,
-        );
-        write.call(this, data, callback);
-      },
-    );
+    vi.spyOn(Terminal.prototype, "write").mockImplementation(function (
+      this: Terminal,
+      data,
+      callback,
+    ) {
+      expect(this.options.disableStdin).toBe(true);
+      paintOpacities.push(
+        document.querySelector<HTMLElement>("[data-terminal-renderer]")!.style
+          .opacity,
+      );
+      write.call(this, data, callback);
+    });
     let finishOutput!: (value: {
       chunks: { seq: number; dataBase64: string }[];
       truncated: boolean;
@@ -4719,7 +4731,9 @@ describe("terminal first paint", () => {
       expect(surface.dataset.renderGridCols).toBe(surface.dataset.fitGridCols);
       expect(surface.style.opacity).toBe("");
     }, "fitted retained output was not revealed");
-    expect(document.body.textContent).toContain("Earlier output was truncated.");
+    expect(document.body.textContent).toContain(
+      "Earlier output was truncated.",
+    );
     expect(paintOpacities.length).toBeGreaterThan(0);
     expect(paintOpacities.every((opacity) => opacity === "0")).toBe(true);
   });
@@ -4752,8 +4766,11 @@ describe("terminal first paint", () => {
       if (!socket || !activeTerminal) throw new Error("terminal did not mount");
       const terminal: Terminal = activeTerminal;
       const readBuffer = () =>
-        Array.from({ length: terminal.buffer.active.length }, (_, index) =>
-          terminal.buffer.active.getLine(index)?.translateToString(true) ?? "",
+        Array.from(
+          { length: terminal.buffer.active.length },
+          (_, index) =>
+            terminal.buffer.active.getLine(index)?.translateToString(true) ??
+            "",
         ).join("\n");
       await waitForReadiness(socket.opened, "terminal socket did not open");
       const onDataSpy = vi.fn();
@@ -4767,7 +4784,10 @@ describe("terminal first paint", () => {
         });
         socket.receive({
           type: "output",
-          chunk: { seq: 0, dataBase64: btoa("retained output before exit\r\n") },
+          chunk: {
+            seq: 0,
+            dataBase64: btoa("retained output before exit\r\n"),
+          },
         });
         await waitForReadinessCondition(
           () => expect(readBuffer()).toContain("retained output before exit"),
@@ -4933,14 +4953,16 @@ describe("terminal first paint recovery", () => {
       let parsed: (() => void) | undefined;
       if (settlement === "write") {
         const write = Terminal.prototype.write;
-        vi.spyOn(Terminal.prototype, "write").mockImplementation(
-          function (this: Terminal, data, callback) {
-            write.call(this, data, () => {
-              if (data === "" && callback) parsed = callback;
-              else callback?.();
-            });
-          },
-        );
+        vi.spyOn(Terminal.prototype, "write").mockImplementation(function (
+          this: Terminal,
+          data,
+          callback,
+        ) {
+          write.call(this, data, () => {
+            if (data === "" && callback) parsed = callback;
+            else callback?.();
+          });
+        });
       }
       for (let navigation = 0; navigation < 4; navigation++) {
         let resolveOutput!: (value: { chunks: []; nextSeq: number }) => void;
@@ -4994,12 +5016,13 @@ describe("terminal first paint recovery", () => {
     );
     const mounted: { current: Terminal | null } = { current: null };
     const open = Terminal.prototype.open;
-    vi.spyOn(Terminal.prototype, "open").mockImplementation(
-      function (this: Terminal, container) {
-        mounted.current ??= this;
-        open.call(this, container);
-      },
-    );
+    vi.spyOn(Terminal.prototype, "open").mockImplementation(function (
+      this: Terminal,
+      container,
+    ) {
+      mounted.current ??= this;
+      open.call(this, container);
+    });
     let resolveOutput!: (output: {
       chunks: { seq: number; dataBase64: string }[];
       nextSeq: number;

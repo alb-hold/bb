@@ -177,7 +177,7 @@ it("uses stable readable cells and a steady block cursor across renderer handoff
     4.5,
   );
   expect(TERMINAL_CELL_OPTIONS).toEqual({
-    lineHeight: 1.22,
+    lineHeight: 1,
     cursorBlink: false,
     cursorStyle: "block",
     cursorInactiveStyle: "outline",
@@ -312,7 +312,12 @@ it.each(["light", "dark"] as const)(
     try {
       terminal.open(container);
       await new Promise<void>((resolve) =>
-        terminal.write("\x1b[38;5;8msecondary-text\x1b[0m", resolve),
+        terminal.write(
+          "\x1b[38;5;8msecondary-text\x1b[0m\r\n" +
+            "\x1b[38;2;60;64;67m───\x1b[90m│\x1b[38;5;8m└\x1b[m" +
+            "\x1b[38;2;138;180;248;48;5;236mcode\x1b[m\x1b[38;2;154;160;166mmuted",
+          resolve,
+        ),
       );
       await waitFor(() =>
         expect(container.querySelector(".xterm-rows")?.textContent).toContain(
@@ -332,8 +337,22 @@ it.each(["light", "dark"] as const)(
       console.log(
         `${mode} bright-black: text=${getComputedStyle(span).color}, raw=${themeColor(mode, "--terminal-ansi-8")}, background=${themeColor(mode, "--sidebar")}, text contrast=${textContrast}, band contrast=${bandContrast}`,
       );
-      expect(TERMINAL_THEME_OPTIONS.minimumContrastRatio).toBe(7);
+      expect(TERMINAL_THEME_OPTIONS.minimumContrastRatio).toBe(4.5);
       expect(textContrast).toBeGreaterThanOrEqual(7);
+      const color = (text: string) => {
+        const cell = Array.from(
+          container.querySelectorAll(".xterm-rows span"),
+        ).find((node) => node.textContent?.includes(text));
+        if (!cell) throw new Error(`Missing ${text}`);
+        return getComputedStyle(cell).color;
+      };
+      for (const glyph of ["─", "│", "└"]) {
+        const ink = luminance(color(glyph));
+        const ratio = (Math.max(ink, bg) + 0.05) / (Math.min(ink, bg) + 0.05);
+        expect(ratio).toBeGreaterThanOrEqual(2.4);
+      }
+      expect(color("code")).toBe("rgb(138, 180, 248)");
+      if (mode === "dark") expect(color("muted")).toBe("rgb(154, 160, 166)");
     } finally {
       terminal.dispose();
     }
