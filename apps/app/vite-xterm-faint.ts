@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 
-// Bright-black foreground retains 7:1 without changing turn backgrounds.
 const replacements = {
   "xterm.js": {
     glyph: "9472<=e&&e<=9631",
@@ -48,8 +47,6 @@ export function rewriteXtermFaint(
       `xterm faint rewrite must be re-derived or dropped: ${file} version=${version} expected=${rule.version}, matches=${matches}`,
     );
   }
-  // Keep block fills U+2580..259F exempt, but require contrast for box
-  // strokes U+2500..257F. Powerline uses a separate predicate.
   if (source.split(rule.glyph).length !== 2) {
     throw new Error(`xterm glyph range must be re-derived: ${file}`);
   }
