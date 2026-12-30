@@ -4,7 +4,10 @@ import {
   markTerminalPerformance,
   measureTerminalPerformance,
 } from "@/lib/terminal-performance";
-import { readCachedTerminalGrid, rememberTerminalGrid } from "./terminal-grid-cache";
+import {
+  readCachedTerminalGrid,
+  rememberTerminalGrid,
+} from "./terminal-grid-cache";
 import { createTerminalFitWork } from "./terminal-fit-work";
 import { createTerminalHiddenOutput } from "./terminal-hidden-output";
 import {
@@ -976,9 +979,7 @@ function bytesToLatin1(chunks: readonly { data: Uint8Array }[]): string {
   const parts: string[] = [];
   for (const { data } of chunks)
     for (let start = 0; start < data.length; start += 0x4000)
-      parts.push(
-        String.fromCharCode(...data.subarray(start, start + 0x4000)),
-      );
+      parts.push(String.fromCharCode(...data.subarray(start, start + 0x4000)));
   return parts.join("");
 }
 
@@ -1186,10 +1187,7 @@ export async function writeRetainedTerminalOutput({
     const primaryFrame = readBuffer(terminal.buffer.normal);
     terminal.reset();
     await new Promise<void>((resolve) =>
-      terminal.write(
-        `${exitedFrame}\r\n${primaryFrame}\r\n`,
-        resolve,
-      ),
+      terminal.write(`${exitedFrame}\r\n${primaryFrame}\r\n`, resolve),
     );
   }
   writeTerminalSessionStatusNotice({ lastNotice, session, terminal });
@@ -1625,7 +1623,9 @@ export function ThreadTerminalView({
   const [showFitControl, setShowFitControl] = useState(false);
   const [retainedOutputHorizontalScroll, setRetainedOutputHorizontalScroll] =
     useState(false);
-  const [truncatedSessionId, setTruncatedSessionId] = useState<string | null>(null);
+  const [truncatedSessionId, setTruncatedSessionId] = useState<string | null>(
+    null,
+  );
   const [terminalReady, setTerminalReady] = useState(false);
   const [scrolledAboveBottom, setScrolledAboveBottom] = useState(false);
   const [promptTrackerState, setPromptTrackerState] = useState(
@@ -1713,9 +1713,9 @@ export function ThreadTerminalView({
     return handlers;
   }, []);
   const lastPointerReleaseAnchorRef = useRef<SelectionAnchor | null>(null);
-  const handleFileDropRef = useRef<
-    ((files: ArrayLike<File>) => void) | null
-  >(null);
+  const handleFileDropRef = useRef<((files: ArrayLike<File>) => void) | null>(
+    null,
+  );
   const onSessionChangeRef = useRef<
     ((session: TerminalSession) => void) | undefined
   >(onSessionChange);
@@ -2122,8 +2122,7 @@ export function ThreadTerminalView({
 
     const earlySocketUrl = buildTerminalWebSocketUrl({
       handoffOwnerToken:
-        wsManager.getDeviceHandoffClientToken() ??
-        handoffOwnerTokenRef.current,
+        wsManager.getDeviceHandoffClientToken() ?? handoffOwnerTokenRef.current,
       terminalId: session.id,
     });
     if (sessionStatusRef.current === "running")
@@ -2140,7 +2139,9 @@ export function ThreadTerminalView({
       fittedGridFallback: false,
       replayPreviewExitApplied: false,
       lastParsedOutputNextSeq: 0,
-      replayPreview: null as ReturnType<typeof mountTerminalReplayPreview> | null,
+      replayPreview: null as ReturnType<
+        typeof mountTerminalReplayPreview
+      > | null,
       replayCompleted: false,
       localFitGrid: null as TerminalGridSize | null,
       replayRevealTimeout: null as ReturnType<typeof setTimeout> | null,
@@ -2181,7 +2182,9 @@ export function ThreadTerminalView({
       fittedGridRevealed: false,
       initialFitComplete: false,
       replayNextSequence: 0,
-      webglRenderer: null as ReturnType<typeof loadTerminalWebglRenderer> | null,
+      webglRenderer: null as ReturnType<
+        typeof loadTerminalWebglRenderer
+      > | null,
       sizeClaims: null as ReturnType<typeof listenForTerminalSizeClaims> | null,
       replayStartSequence: 0,
       replayTimingFirstFrame: false,
@@ -2200,7 +2203,9 @@ export function ThreadTerminalView({
       terminalProgressDisposable: null as { dispose: () => void } | null,
       shellOscDisposable: null as { dispose: () => void } | null,
       osc52Disposable: null as { dispose: () => void } | null,
-      outputPipeline: null as ReturnType<typeof createTerminalOutputPipeline> | null,
+      outputPipeline: null as ReturnType<
+        typeof createTerminalOutputPipeline
+      > | null,
       fitAddon: null as FitAddon | null,
       outputBoundaryDisposable: null as { dispose: () => void } | null,
       detachViewportListeners: null as (() => void) | null,
@@ -2212,7 +2217,9 @@ export function ThreadTerminalView({
       anchoredOutputSequence: 0,
       detachGridVisibilityListeners: null as (() => void) | null,
       lateImeInputDisposable: null as { dispose: () => void } | null,
-      savedViewportAnchor: null as ReturnType<typeof readTerminalViewportAnchor>,
+      savedViewportAnchor: null as ReturnType<
+        typeof readTerminalViewportAnchor
+      >,
       hasManualScrollIntent: false,
       selectionChangeDisposable: null as { dispose: () => void } | null,
       unobserveContainerResize: null as (() => void) | null,
@@ -2256,11 +2263,12 @@ export function ThreadTerminalView({
     const updateSavedOutputLineAnchor = (
       anchor: TerminalOutputLineAnchor | null,
     ) => {
-      lifecycle.savedOutputLineAnchor = outputLineAnchorTracker.updatePinnedAnchor(
-        lifecycle.savedOutputLineAnchor,
-        anchor,
-        outputLineAnchors,
-      );
+      lifecycle.savedOutputLineAnchor =
+        outputLineAnchorTracker.updatePinnedAnchor(
+          lifecycle.savedOutputLineAnchor,
+          anchor,
+          outputLineAnchors,
+        );
     };
     const updateViewportLineAnchor = (line: number) => {
       const activeBuffer = lifecycle.terminal?.buffer.active;
@@ -2281,7 +2289,8 @@ export function ThreadTerminalView({
       storage: viewportStorage,
     });
     const viewportReplaySaveGate = createTerminalViewportReplaySaveGate();
-    lifecycle.anchoredOutputSequence = lifecycle.savedViewportAnchor?.outputSequence ?? 0;
+    lifecycle.anchoredOutputSequence =
+      lifecycle.savedViewportAnchor?.outputSequence ?? 0;
     const noteManualScrollIntent = () => {
       lifecycle.hasManualScrollIntent = true;
       lifecycle.viewportLineAnchor?.clear();
@@ -2309,7 +2318,8 @@ export function ThreadTerminalView({
     });
     if (lifecycle.initialRendererSettled) resolveRendererSettled();
     const flushPendingExitNotices = () => {
-      if (lifecycle.terminal === null || pendingExitNotices.length === 0) return;
+      if (lifecycle.terminal === null || pendingExitNotices.length === 0)
+        return;
       for (const text of pendingExitNotices.splice(0)) {
         writeTerminalStatus({ terminal: lifecycle.terminal, text });
       }
@@ -2349,7 +2359,8 @@ export function ThreadTerminalView({
         releaseReplayPreview();
         return;
       }
-      if (lifecycle.replayPreview.fallback) lifecycle.replayPreview.hold({ countdown: false });
+      if (lifecycle.replayPreview.fallback)
+        lifecycle.replayPreview.hold({ countdown: false });
       lifecycle.replayPreview.showFallback();
       paintedScreenKept = true;
       setReplayNotice("unavailable");
@@ -2450,11 +2461,17 @@ export function ThreadTerminalView({
         containerElement.dataset.replayHeld = "true";
         containerElement.style.opacity = "0";
         setRestoringSession(true);
-        if (lifecycle.replayCompleted) lifecycle.replayPreview?.hold({ countdown: false });
+        if (lifecycle.replayCompleted)
+          lifecycle.replayPreview?.hold({ countdown: false });
         const release = () => {
-          if (lifecycle.disposed || generation !== lifecycle.replayRevealGeneration) return;
+          if (
+            lifecycle.disposed ||
+            generation !== lifecycle.replayRevealGeneration
+          )
+            return;
           lifecycle.checkReplayReveal = null;
-          if (lifecycle.replayRevealTimeout !== null) clearTimeout(lifecycle.replayRevealTimeout);
+          if (lifecycle.replayRevealTimeout !== null)
+            clearTimeout(lifecycle.replayRevealTimeout);
           lifecycle.replayRevealTimeout = null;
           lifecycle.fittedGridHeld = false;
           lifecycle.fittedGridRevealed = true;
@@ -2481,7 +2498,11 @@ export function ThreadTerminalView({
           release();
         };
         lifecycle.replayRevealTimeout = setTimeout(() => {
-          if (lifecycle.disposed || generation !== lifecycle.replayRevealGeneration) return;
+          if (
+            lifecycle.disposed ||
+            generation !== lifecycle.replayRevealGeneration
+          )
+            return;
           lifecycle.fittedGridFallback = true;
           release();
         }, 15_000);
@@ -2491,13 +2512,18 @@ export function ThreadTerminalView({
         if (lifecycle.terminal === null) {
           return;
         }
-        containerElement.dataset.renderGridCols = String(lifecycle.terminal.cols);
-        containerElement.dataset.renderGridRows = String(lifecycle.terminal.rows);
+        containerElement.dataset.renderGridCols = String(
+          lifecycle.terminal.cols,
+        );
+        containerElement.dataset.renderGridRows = String(
+          lifecycle.terminal.rows,
+        );
         const ownsTerminal =
           lifecycle.terminalInputClaimed &&
           document.hasFocus() &&
           lifecycle.terminal.element?.contains(document.activeElement) === true;
-        const displayGrid = lifecycle.retainedOutputGrid ?? lifecycle.latestPtyGrid;
+        const displayGrid =
+          lifecycle.retainedOutputGrid ?? lifecycle.latestPtyGrid;
         const canReveal =
           lifecycle.localFitGrid !== null &&
           (sessionStatusRef.current === "exited" ||
@@ -2511,7 +2537,10 @@ export function ThreadTerminalView({
             fitGrid: lifecycle.localFitGrid,
             isOwner: ownsTerminal && !retainNativeOutput,
             ptyGrid: displayGrid,
-            rendererGrid: { cols: lifecycle.terminal.cols, rows: lifecycle.terminal.rows },
+            rendererGrid: {
+              cols: lifecycle.terminal.cols,
+              rows: lifecycle.terminal.rows,
+            },
           });
         const presentation = terminalSurfacePresentation({
           grid: displayGrid,
@@ -2522,13 +2551,25 @@ export function ThreadTerminalView({
           running: sessionStatusRef.current === "running",
         });
         setShowFitControl(presentation.showFitControl);
-        containerElement.dataset.ptyGridCols = String(lifecycle.latestPtyGrid.cols);
-        containerElement.dataset.ptyGridRows = String(lifecycle.latestPtyGrid.rows);
+        containerElement.dataset.ptyGridCols = String(
+          lifecycle.latestPtyGrid.cols,
+        );
+        containerElement.dataset.ptyGridRows = String(
+          lifecycle.latestPtyGrid.rows,
+        );
         if (lifecycle.terminal.element) {
-          lifecycle.terminal.element.style.maxWidth = needsFittedGrid() ? "100%" : "";
-          lifecycle.terminal.element.style.overflow = needsFittedGrid() ? "hidden" : "";
+          lifecycle.terminal.element.style.maxWidth = needsFittedGrid()
+            ? "100%"
+            : "";
+          lifecycle.terminal.element.style.overflow = needsFittedGrid()
+            ? "hidden"
+            : "";
         }
-        if (needsFittedGrid() && lifecycle.fittedGridRevealed && !fittedGridReady())
+        if (
+          needsFittedGrid() &&
+          lifecycle.fittedGridRevealed &&
+          !fittedGridReady()
+        )
           return;
         if (needsFittedGrid() && !fittedGridReady()) holdFittedGrid();
         lifecycle.checkReplayReveal?.();
@@ -2549,7 +2590,8 @@ export function ThreadTerminalView({
         containerElement.style.touchAction = scrollRetainedOutput
           ? "pan-x pan-y"
           : "";
-        const scale = lifecycle.retainedOutputGrid !== null ? 1 : presentation.scale;
+        const scale =
+          lifecycle.retainedOutputGrid !== null ? 1 : presentation.scale;
         if (lifecycle.terminal.element) {
           applyTerminalSurfaceScale(
             lifecycle.terminal.element,
@@ -2632,9 +2674,8 @@ export function ThreadTerminalView({
         scrollback: TERMINAL_SCROLLBACK,
         theme: buildTerminalTheme(),
       });
-      lifecycle.terminalProgressDisposable = lifecycle.terminal.parser.registerOscHandler(
-        9,
-        (payload) => {
+      lifecycle.terminalProgressDisposable =
+        lifecycle.terminal.parser.registerOscHandler(9, (payload) => {
           const progress = parseTerminalProgressOsc(payload);
           if (progress === undefined) return false;
           onProgressChangeRef.current?.(
@@ -2643,8 +2684,7 @@ export function ThreadTerminalView({
             session.id,
           );
           return true;
-        },
-      );
+        });
       lifecycle.terminalRenderSubscription = lifecycle.terminal.onRender(() => {
         if (containerElement.style.opacity === "0") {
           updateGridVisibility();
@@ -2759,12 +2799,14 @@ export function ThreadTerminalView({
             clearLiveViewportBeforeGridResize();
           },
           flushReplay: () => {
-            if (lifecycle.terminal) flushTerminalReplay(lifecycle.terminal, "primary");
+            if (lifecycle.terminal)
+              flushTerminalReplay(lifecycle.terminal, "primary");
           },
         },
       );
       lifecycle.terminal.parser.registerOscHandler(7, (data) => {
-        lifecycle.reportedCwd = parseTerminalReportedCwd(data) ?? lifecycle.reportedCwd;
+        lifecycle.reportedCwd =
+          parseTerminalReportedCwd(data) ?? lifecycle.reportedCwd;
         return false;
       });
       lifecycle.terminal.registerLinkProvider(
@@ -2783,7 +2825,9 @@ export function ThreadTerminalView({
       lifecycle.terminal.unicode.activeVersion = TERMINAL_UNICODE_VERSION;
       markTerminalPerformance("terminal-xterm-open-start");
       lifecycle.terminal.open(containerElement);
-      lifecycle.lateImeInputDisposable = forwardLateImeInput(lifecycle.terminal);
+      lifecycle.lateImeInputDisposable = forwardLateImeInput(
+        lifecycle.terminal,
+      );
       lifecycle.terminal.element?.classList.add("bg-sidebar");
       const rendererStyle = getComputedStyle(
         lifecycle.terminal.element ?? containerElement,
@@ -2797,13 +2841,19 @@ export function ThreadTerminalView({
         markTerminalPerformance("terminal-initial-renderer-settled");
       trackTerminalScrollability(lifecycle.terminal);
       const viewport =
-        lifecycle.terminal.element?.querySelector<HTMLElement>(".xterm-viewport");
+        lifecycle.terminal.element?.querySelector<HTMLElement>(
+          ".xterm-viewport",
+        );
       if (viewport) {
         viewport.style.backgroundColor = "inherit";
       }
       void loadOptionalTerminalSearchAddon(importTerminalSearchAddon)
         .then((searchAddonModule) => {
-          if (lifecycle.disposed || searchAddonModule === null || lifecycle.terminal === null) {
+          if (
+            lifecycle.disposed ||
+            searchAddonModule === null ||
+            lifecycle.terminal === null
+          ) {
             return;
           }
           try {
@@ -2881,16 +2931,19 @@ export function ThreadTerminalView({
           });
         })
         .catch(() => undefined);
-      lifecycle.viewportLineAnchor = createTerminalViewportLineAnchor(lifecycle.terminal);
+      lifecycle.viewportLineAnchor = createTerminalViewportLineAnchor(
+        lifecycle.terminal,
+      );
       outputLineAnchorTracker.reset();
       const outputBoundaryToken = randomUuid();
       const outputBoundaries =
         createTerminalOutputBoundaries(outputBoundaryToken);
-      lifecycle.outputBoundaryDisposable = registerTerminalOutputBoundaryHandler(
-        lifecycle.terminal.parser,
-        outputBoundaryToken,
-        recordOutputStart,
-      );
+      lifecycle.outputBoundaryDisposable =
+        registerTerminalOutputBoundaryHandler(
+          lifecycle.terminal.parser,
+          outputBoundaryToken,
+          recordOutputStart,
+        );
       const restoreViewport = (afterGridResize = false) => {
         const activeBuffer = lifecycle.terminal?.buffer.active;
         if (!lifecycle.terminal || !activeBuffer) {
@@ -2953,7 +3006,8 @@ export function ThreadTerminalView({
       };
       lifecycle.terminalResizeSubscription = restoreTerminalViewportOnResize({
         terminal: lifecycle.terminal,
-        canRestore: () => lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent,
+        canRestore: () =>
+          lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent,
         restoreViewport: () => restoreViewport(true),
       });
       const flushViewportOnPageHide = () => viewportPersistence.flush();
@@ -3013,7 +3067,8 @@ export function ThreadTerminalView({
       const updateScrollPosition = () => {
         if (lifecycle.terminal === null) return;
         setScrolledAboveBottom(
-          lifecycle.terminal.buffer.active.viewportY < lifecycle.terminal.buffer.active.baseY,
+          lifecycle.terminal.buffer.active.viewportY <
+            lifecycle.terminal.buffer.active.baseY,
         );
       };
       const clearViewportAnchorAtTail = () => {
@@ -3043,7 +3098,8 @@ export function ThreadTerminalView({
         saveViewportAnchor();
         clearViewportAnchorAtTail();
       });
-      const parsedWriteDisposable = lifecycle.terminal.onWriteParsed(updateScrollPosition);
+      const parsedWriteDisposable =
+        lifecycle.terminal.onWriteParsed(updateScrollPosition);
       lifecycle.detachViewportListeners = () => {
         viewportScrollDisposable.dispose();
         parsedWriteDisposable.dispose();
@@ -3069,15 +3125,20 @@ export function ThreadTerminalView({
         window.removeEventListener("resize", updateGridVisibility);
       };
       if (lifecycle.terminal.element) {
-        lifecycle.detachPointerCoordinates = attachTerminalScalePointerCoordinates(
-          lifecycle.terminal.element,
-          () =>
-            lifecycle.terminal?.element ? readTerminalSurfaceScale(lifecycle.terminal.element) : 1,
-        );
+        lifecycle.detachPointerCoordinates =
+          attachTerminalScalePointerCoordinates(
+            lifecycle.terminal.element,
+            () =>
+              lifecycle.terminal?.element
+                ? readTerminalSurfaceScale(lifecycle.terminal.element)
+                : 1,
+          );
       }
       containerElement.dataset.renderGridCols = String(lifecycle.terminal.cols);
       containerElement.dataset.renderGridRows = String(lifecycle.terminal.rows);
-      containerElement.dataset.replayHeld = lifecycle.fittedGridHeld ? "true" : "false";
+      containerElement.dataset.replayHeld = lifecycle.fittedGridHeld
+        ? "true"
+        : "false";
       attachTerminalWheelLines(lifecycle.terminal);
       if (sessionRef.current.status !== "exited") {
         writeTerminalSessionStatusNotice({
@@ -3094,7 +3155,8 @@ export function ThreadTerminalView({
           grid !== null &&
           lifecycle.terminal !== null &&
           lifecycle.outputPipeline !== null &&
-          (lifecycle.terminal.cols !== grid.cols || lifecycle.terminal.rows !== grid.rows)
+          (lifecycle.terminal.cols !== grid.cols ||
+            lifecycle.terminal.rows !== grid.rows)
         ) {
           applyTerminalGridAndKeepViewport({
             pipeline: lifecycle.outputPipeline,
@@ -3102,7 +3164,10 @@ export function ThreadTerminalView({
             rows: grid.rows,
             onGridApplied: updateGridVisibility,
             restoreViewport: () => {
-              if (lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent) {
+              if (
+                lifecycle.hasRestoredViewport &&
+                !lifecycle.hasManualScrollIntent
+              ) {
                 restoreViewport(true);
               }
             },
@@ -3164,10 +3229,15 @@ export function ThreadTerminalView({
               document.fonts?.status !== "loading" &&
               !hasRunningLayoutAnimation(containerElement)
             ) {
-              const cached = readCachedTerminalGrid(session.id, activeTerminal.options.fontSize);
+              const cached = readCachedTerminalGrid(
+                session.id,
+                activeTerminal.options.fontSize,
+              );
               if (
-                cached?.cols === fitted.cols && cached.rows === fitted.rows &&
-                lifecycle.latestPtyGrid.cols === fitted.cols && lifecycle.latestPtyGrid.rows === fitted.rows
+                cached?.cols === fitted.cols &&
+                cached.rows === fitted.rows &&
+                lifecycle.latestPtyGrid.cols === fitted.cols &&
+                lifecycle.latestPtyGrid.rows === fitted.rows
               ) {
                 lifecycle.initialLayoutSettled = true;
                 markTerminalPerformance("terminal-initial-layout-settled");
@@ -3175,7 +3245,8 @@ export function ThreadTerminalView({
                 lifecycle.transport?.markLayoutSettled();
               }
             }
-            if (lifecycle.initialLayoutSettled) lifecycle.initialFitComplete = true;
+            if (lifecycle.initialLayoutSettled)
+              lifecycle.initialFitComplete = true;
             containerElement.dataset.fitGridCols = String(fitted.cols);
             containerElement.dataset.fitGridRows = String(fitted.rows);
             if (lifecycle.replayPreview)
@@ -3213,7 +3284,10 @@ export function ThreadTerminalView({
               return true;
             }
             updateGridVisibility();
-            if (lifecycle.initialLayoutSettled && lifecycle.initialRendererSettled) {
+            if (
+              lifecycle.initialLayoutSettled &&
+              lifecycle.initialRendererSettled
+            ) {
               if (holdForFittedGrid && sessionStatusRef.current === "running") {
                 rememberTerminalGrid(
                   session.id,
@@ -3234,7 +3308,11 @@ export function ThreadTerminalView({
                   lifecycle.claimedFitGrid.rows !== fitted.rows);
               if (lifecycle.transport)
                 reconcilePrefetchedTerminalGrid(earlySocketUrl, fitted);
-              lifecycle.transport?.sendResize(fitted.cols, fitted.rows, claimFit);
+              lifecycle.transport?.sendResize(
+                fitted.cols,
+                fitted.rows,
+                claimFit,
+              );
               if (claimFit) {
                 if (lifecycle.claimedFitGrid === null)
                   markTerminalPerformance("terminal-first-fitted-grid-claimed");
@@ -3258,7 +3336,12 @@ export function ThreadTerminalView({
         });
       };
       function settleInitialRenderer() {
-        if (lifecycle.disposed || lifecycle.terminal === null || lifecycle.initialRendererSettled) return;
+        if (
+          lifecycle.disposed ||
+          lifecycle.terminal === null ||
+          lifecycle.initialRendererSettled
+        )
+          return;
         clearTimeout(lifecycle.rendererDeadline);
         lifecycle.initialRendererSettled = true;
         if (lifecycle.webglRenderer?.renderer === "dom") {
@@ -3300,35 +3383,41 @@ export function ThreadTerminalView({
           if (!lifecycle.disposed)
             markTerminalPerformance("terminal-initial-fonts-ready");
         });
-        lifecycle.stopObservingFonts = observeTerminalFontLoading(fontSet, () => {
-          if (lifecycle.terminal === null) {
-            return;
-          }
-          fitWork.invalidate();
-          forceTerminalFontMeasurement(lifecycle.terminal);
-          lifecycle.replayPreview?.refreshFonts();
-          scheduleFit();
-        });
+        lifecycle.stopObservingFonts = observeTerminalFontLoading(
+          fontSet,
+          () => {
+            if (lifecycle.terminal === null) {
+              return;
+            }
+            fitWork.invalidate();
+            forceTerminalFontMeasurement(lifecycle.terminal);
+            lifecycle.replayPreview?.refreshFonts();
+            scheduleFit();
+          },
+        );
       }
       scheduleFitRef.current = scheduleFit;
       invalidateFitRef.current = () => fitWork.invalidate();
-      lifecycle.unobserveContainerResize = observeSharedResize(containerElement, {
-        read: (entry) => {
-          const entries = entry === undefined ? [] : [entry];
-          return hasVisibleTerminalSize({ containerElement, entries });
+      lifecycle.unobserveContainerResize = observeSharedResize(
+        containerElement,
+        {
+          read: (entry) => {
+            const entries = entry === undefined ? [] : [entry];
+            return hasVisibleTerminalSize({ containerElement, entries });
+          },
+          write: (hasSize) => {
+            updateGridVisibility();
+            if (hasSize !== lifecycle.containerHasSize) {
+              lifecycle.containerHasSize = hasSize;
+              reportDocumentVisibility();
+            }
+            if (!hasSize) {
+              return;
+            }
+            scheduleFit();
+          },
         },
-        write: (hasSize) => {
-        updateGridVisibility();
-        if (hasSize !== lifecycle.containerHasSize) {
-          lifecycle.containerHasSize = hasSize;
-          reportDocumentVisibility();
-        }
-        if (!hasSize) {
-          return;
-        }
-        scheduleFit();
-        },
-      });
+      );
       const currentActiveElement = document.activeElement;
       if (
         !terminalSearchOpenRef.current &&
@@ -3363,7 +3452,8 @@ export function ThreadTerminalView({
           isReplayComplete: () => state.replayCompleted,
           needsHistoryRestore: () => state.needsHistoryRestore,
           restoreTerminalHistory,
-          pushReplay: (bytes) => lifecycle.replayPreview?.push(bytes, () => undefined),
+          pushReplay: (bytes) =>
+            lifecycle.replayPreview?.push(bytes, () => undefined),
           queueNotice: (notice) => pendingExitNotices.push(notice),
           text,
           writeTerminal: (notice) =>
@@ -3379,7 +3469,8 @@ export function ThreadTerminalView({
           if (lifecycle.disposed) return;
           await new Promise<void>((resolve) => {
             const bytes = decodeBase64Bytes(chunk.dataBase64);
-            if (lifecycle.outputPipeline) lifecycle.outputPipeline.push(bytes, resolve);
+            if (lifecycle.outputPipeline)
+              lifecycle.outputPipeline.push(bytes, resolve);
             else activeTerminal.write(bytes, resolve);
           });
           lifecycle.lastParsedOutputNextSeq = Math.max(
@@ -3399,7 +3490,8 @@ export function ThreadTerminalView({
           replayCompleted: lifecycle.replayCompleted,
           needsHistoryRestore: lifecycle.lastParsedOutputNextSeq === 0,
         }),
-        pushReplay: (bytes) => lifecycle.replayPreview?.push(bytes, () => undefined),
+        pushReplay: (bytes) =>
+          lifecycle.replayPreview?.push(bytes, () => undefined),
         queueNotice: (notice) => pendingExitNotices.push(notice),
         restoreTerminalHistory,
         writeTerminal: (text) =>
@@ -3450,9 +3542,11 @@ export function ThreadTerminalView({
           lifecycle.fittedGridRevealed = false;
           lifecycle.fittedGridFallback = false;
           lifecycle.completeReplayReveal = null;
-          if (lifecycle.hasReceivedInitialAttach) lifecycle.claimedFitGrid = null;
+          if (lifecycle.hasReceivedInitialAttach)
+            lifecycle.claimedFitGrid = null;
           lifecycle.checkReplayReveal = null;
-          if (lifecycle.replayRevealTimeout !== null) clearTimeout(lifecycle.replayRevealTimeout);
+          if (lifecycle.replayRevealTimeout !== null)
+            clearTimeout(lifecycle.replayRevealTimeout);
           lifecycle.replayRevealTimeout = null;
           scheduleFit();
           lifecycle.replayTimingNextSeq = message.nextSeq;
@@ -3516,7 +3610,8 @@ export function ThreadTerminalView({
           message.type === "output" ? lifecycle.outputFrameId : null;
         if (message.type === "output") {
           lifecycle.outputFrameId = null;
-          if (!lifecycle.replayCompleted) lifecycle.replayPreview?.noteProgress();
+          if (!lifecycle.replayCompleted)
+            lifecycle.replayPreview?.noteProgress();
         }
         if (message.type === "attached" || message.type === "session-updated") {
           if (message.type === "attached") {
@@ -3566,7 +3661,10 @@ export function ThreadTerminalView({
               rows,
               onGridApplied: updateGridVisibility,
               restoreViewport: () => {
-                if (lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent) {
+                if (
+                  lifecycle.hasRestoredViewport &&
+                  !lifecycle.hasManualScrollIntent
+                ) {
                   restoreViewport(true);
                 }
               },
@@ -3606,7 +3704,10 @@ export function ThreadTerminalView({
                 rows: lifecycle.latestPtyGrid.rows,
                 onGridApplied: updateGridVisibility,
                 restoreViewport: () => {
-                  if (lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent) {
+                  if (
+                    lifecycle.hasRestoredViewport &&
+                    !lifecycle.hasManualScrollIntent
+                  ) {
                     restoreViewport(true);
                   }
                 },
@@ -3711,7 +3812,10 @@ export function ThreadTerminalView({
             lifecycle.replayCompleted = false;
             lifecycle.replayPreviewExitApplied = false;
             setReplayNotice(paintedScreenKept ? "reconnecting" : null);
-            if (lifecycle.replayPreview === null || lifecycle.replayPreview.fallback) {
+            if (
+              lifecycle.replayPreview === null ||
+              lifecycle.replayPreview.fallback
+            ) {
               lifecycle.replayPreview?.dispose();
               lifecycle.replayCheckpointSequence = null;
               const replayGrid = lifecycle.latestPtyGrid;
@@ -3743,7 +3847,10 @@ export function ThreadTerminalView({
                   document.fonts?.status !== "loading",
                 terminal: previewTerminal,
               });
-              lifecycle.replayPreview.setPtyGrid(replayGrid.cols, replayGrid.rows);
+              lifecycle.replayPreview.setPtyGrid(
+                replayGrid.cols,
+                replayGrid.rows,
+              );
               markTerminalPerformance("terminal-replay-preview-create-end");
               if (paintedScreenKept) keepPaintedScreen();
             }
@@ -3754,7 +3861,10 @@ export function ThreadTerminalView({
           },
           setReplayStartSequence: (sequence) => {
             lifecycle.replayStartSequence = sequence;
-            lifecycle.latestOutputSequence = Math.max(lifecycle.latestOutputSequence, sequence);
+            lifecycle.latestOutputSequence = Math.max(
+              lifecycle.latestOutputSequence,
+              sequence,
+            );
             startTerminalOutputReplay({
               outputLineAnchors,
               sequence,
@@ -3788,7 +3898,10 @@ export function ThreadTerminalView({
         onInputAccepted: recordTerminalInputAccepted,
         onInputSent: recordTerminalInputWebSocketSent,
         onOutputFrameReceived: (terminalId, timestamp) => {
-          lifecycle.outputFrameId = recordTerminalOutputReceived(terminalId, timestamp);
+          lifecycle.outputFrameId = recordTerminalOutputReceived(
+            terminalId,
+            timestamp,
+          );
         },
         onMessageEvent: (timestamp) => {
           const now = performance.now();
@@ -3796,7 +3909,11 @@ export function ThreadTerminalView({
             timestamp >= 0 && timestamp <= now ? timestamp : now;
         },
         onRepaintNudgeSizeReleased: (size) => {
-          const nextSize = nextSharedTerminalSize(lifecycle.sharedSize, size, false);
+          const nextSize = nextSharedTerminalSize(
+            lifecycle.sharedSize,
+            size,
+            false,
+          );
           if (nextSize !== null) {
             lifecycle.sharedSize = nextSize;
             if (!lifecycle.markerGridActive) {
@@ -3808,7 +3925,10 @@ export function ThreadTerminalView({
                   rows: nextSize.rows,
                   onGridApplied: updateGridVisibility,
                   restoreViewport: () => {
-                    if (lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent) {
+                    if (
+                      lifecycle.hasRestoredViewport &&
+                      !lifecycle.hasManualScrollIntent
+                    ) {
                       restoreViewport(true);
                     }
                   },
@@ -3919,37 +4039,45 @@ export function ThreadTerminalView({
       activeTransportRef.current = activeTransport;
       const drainParkedOutput = async () => {
         lifecycle.parkedOutputTimer = null;
-        if (lifecycle.disposed || !parkedRef.current || !lifecycle.replayCompleted) return;
+        if (
+          lifecycle.disposed ||
+          !parkedRef.current ||
+          !lifecycle.replayCompleted
+        )
+          return;
         lifecycle.parkedOutputDraining = true;
         const started = performance.now();
-        await withAsyncFinally(async () => {
-          do {
-            const chunks = hiddenOutput.takeBatch(8 * 1024);
-            if (chunks.length === 0) break;
-            for (const write of terminalReplayWrites(
-              chunks,
-              outputBoundaries,
-              lifecycle.replayCheckpointSequence,
-            )) {
-              handleMessage(
-                { type: "output", chunk: write.chunk },
-                write,
-                true,
-              );
-            }
-            if (lifecycle.outputPipeline)
-              await new Promise<void>((resolve) =>
-                lifecycle.outputPipeline!.whenParsed(resolve),
-              );
-          } while (
-            !lifecycle.disposed &&
-            parkedRef.current &&
-            performance.now() - started < 4
-          );
-        }, () => {
-          lifecycle.parkedOutputDraining = false;
-          scheduleParkedOutput(0);
-        });
+        await withAsyncFinally(
+          async () => {
+            do {
+              const chunks = hiddenOutput.takeBatch(8 * 1024);
+              if (chunks.length === 0) break;
+              for (const write of terminalReplayWrites(
+                chunks,
+                outputBoundaries,
+                lifecycle.replayCheckpointSequence,
+              )) {
+                handleMessage(
+                  { type: "output", chunk: write.chunk },
+                  write,
+                  true,
+                );
+              }
+              if (lifecycle.outputPipeline)
+                await new Promise<void>((resolve) =>
+                  lifecycle.outputPipeline!.whenParsed(resolve),
+                );
+            } while (
+              !lifecycle.disposed &&
+              parkedRef.current &&
+              performance.now() - started < 4
+            );
+          },
+          () => {
+            lifecycle.parkedOutputDraining = false;
+            scheduleParkedOutput(0);
+          },
+        );
       };
       const scheduleParkedOutput = (delay = 250) => {
         if (
@@ -4040,7 +4168,10 @@ export function ThreadTerminalView({
         fitTerminal();
       };
       lifecycle.retryStalledReplay = () => {
-        if (lifecycle.processExitedSeen || lifecycle.exitedBeforeReplayCompleted) {
+        if (
+          lifecycle.processExitedSeen ||
+          lifecycle.exitedBeforeReplayCompleted
+        ) {
           abandonReplayPreview();
           return;
         }
@@ -4064,66 +4195,70 @@ export function ThreadTerminalView({
         activeTransport.start();
       }
       if (lifecycle.initialLayoutSettled) activeTransport.markLayoutSettled();
-      else lifecycle.stopWatchingLayout = watchTerminalLayoutSettled({
-        graceFrames: holdForFittedGrid ? 0 : 8,
-        stableFramesRequired: holdForFittedGrid ? 1 : 2,
-        cancelFrame: (handle) => window.cancelAnimationFrame(handle),
-        measure: () => {
-          const rect = containerElement.getBoundingClientRect();
-          if (
-            rect.width <= 0 ||
-            rect.height <= 0 ||
-            hasRunningLayoutAnimation(containerElement) ||
-            document.fonts?.status === "loading"
-          ) {
-            return null;
-          }
-          if (holdForFittedGrid) return `${rect.width}x${rect.height}`;
-          if (
-            !lifecycle.initialRendererSettled ||
-            !isPanelOpenRef.current ||
-            document.visibilityState !== "visible"
-          )
-            return null;
-          const fitted = lifecycle.fitAddon?.proposeDimensions();
-          if (
-            fitted === undefined ||
-            !Number.isFinite(fitted.cols) ||
-            !Number.isFinite(fitted.rows)
-          ) {
-            return null;
-          }
-          return `${rect.width}x${rect.height}:${fitted?.cols}x${fitted?.rows}`;
-        },
-        onSettled: () => {
-          if (lifecycle.disposed) {
-            return;
-          }
-          captureLiveViewportBeforeGridResize();
-          lifecycle.initialLayoutSettled = true;
-          markTerminalPerformance("terminal-initial-layout-settled");
-          measureTerminalPerformance(
-            "terminal-initial-layout-fit",
-            fitTerminal,
-          );
-          activeTransport.markLayoutSettled();
-          if (lifecycle.hasRestoredViewport && !lifecycle.hasManualScrollIntent) {
-            restoreViewport(true);
-          }
-          clearLiveViewportBeforeGridResize();
-        },
-        ready: document.fonts?.ready,
-        settleReady: holdForFittedGrid ? rendererSettled : undefined,
-        subscribe: (onSignal) =>
-          observeLayoutSignals({
-            affectsContainer: (target) =>
-              target instanceof Node && target.contains(containerElement),
-            document,
-            fontSet: document.fonts,
-            onSignal,
-          }),
-        requestFrame: (callback) => window.requestAnimationFrame(callback),
-      });
+      else
+        lifecycle.stopWatchingLayout = watchTerminalLayoutSettled({
+          graceFrames: holdForFittedGrid ? 0 : 8,
+          stableFramesRequired: holdForFittedGrid ? 1 : 2,
+          cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+          measure: () => {
+            const rect = containerElement.getBoundingClientRect();
+            if (
+              rect.width <= 0 ||
+              rect.height <= 0 ||
+              hasRunningLayoutAnimation(containerElement) ||
+              document.fonts?.status === "loading"
+            ) {
+              return null;
+            }
+            if (holdForFittedGrid) return `${rect.width}x${rect.height}`;
+            if (
+              !lifecycle.initialRendererSettled ||
+              !isPanelOpenRef.current ||
+              document.visibilityState !== "visible"
+            )
+              return null;
+            const fitted = lifecycle.fitAddon?.proposeDimensions();
+            if (
+              fitted === undefined ||
+              !Number.isFinite(fitted.cols) ||
+              !Number.isFinite(fitted.rows)
+            ) {
+              return null;
+            }
+            return `${rect.width}x${rect.height}:${fitted?.cols}x${fitted?.rows}`;
+          },
+          onSettled: () => {
+            if (lifecycle.disposed) {
+              return;
+            }
+            captureLiveViewportBeforeGridResize();
+            lifecycle.initialLayoutSettled = true;
+            markTerminalPerformance("terminal-initial-layout-settled");
+            measureTerminalPerformance(
+              "terminal-initial-layout-fit",
+              fitTerminal,
+            );
+            activeTransport.markLayoutSettled();
+            if (
+              lifecycle.hasRestoredViewport &&
+              !lifecycle.hasManualScrollIntent
+            ) {
+              restoreViewport(true);
+            }
+            clearLiveViewportBeforeGridResize();
+          },
+          ready: document.fonts?.ready,
+          settleReady: holdForFittedGrid ? rendererSettled : undefined,
+          subscribe: (onSignal) =>
+            observeLayoutSignals({
+              affectsContainer: (target) =>
+                target instanceof Node && target.contains(containerElement),
+              document,
+              fontSet: document.fonts,
+              onSignal,
+            }),
+          requestFrame: (callback) => window.requestAnimationFrame(callback),
+        });
       if (
         sessionRef.current.status === "exited" ||
         pendingExitNotices.length > 0
@@ -4143,75 +4278,89 @@ export function ThreadTerminalView({
             terminal: activeTerminal,
           });
         };
-        await withAsyncCatchAndFinally(async () => {
-          const outputPromise = sdk.terminals.output({
-            terminalId: sessionRef.current.id,
-            tailBytes: 64 * 1024,
-          });
-          lifecycle.retainedReplayTimeout = setTimeout(() => {
-            lifecycle.retainedReplayTimeout = null;
-            revealRetainedFallback();
-          }, TERMINAL_REPLAY_PREVIEW_HOLD_TIMEOUT_MS);
-          const output = await outputPromise;
-          if (!lifecycle.disposed) {
-            setTruncatedSessionId(retainNativeOutput && output.truncated ? sessionRef.current.id : null);
-            if (lifecycle.retainedReplayFailed) {
-              resetTerminalOutput();
-              lastStatusNoticeRef.current = null;
-              pendingExitNotices.length = 0;
-              lifecycle.retainedReplayFailed = false;
-            }
-            if (
-              retainNativeOutput &&
-              lifecycle.latestPtyGrid.cols > 0 &&
-              lifecycle.latestPtyGrid.rows > 0 &&
-              (activeTerminal.cols !== lifecycle.latestPtyGrid.cols ||
-                activeTerminal.rows !== lifecycle.latestPtyGrid.rows)
-            ) {
-              activeTerminal.resize(
-                lifecycle.latestPtyGrid.cols,
-                lifecycle.latestPtyGrid.rows,
-              );
-            }
-            lifecycle.retainedOutputKeepsPtyWidth = await writeRetainedTerminalOutput({
-              chunks: output.chunks.map((chunk) => ({
-                seq: chunk.seq,
-                data: decodeBase64Bytes(chunk.dataBase64),
-              })),
-              retainNativeOutput,
-              lastNotice: lastStatusNoticeRef,
-              session: sessionRef.current,
-              terminal: activeTerminal,
-              pipeline: lifecycle.outputPipeline ?? undefined,
-              onOutputStart: recordOutputStart,
-              onOutputParsed: (sequence) => {
-                const outputAnchor = outputLineAnchors.find(
-                  (candidate) => candidate.sequence === sequence,
-                );
-                if (sequence === lifecycle.savedViewportAnchor?.outputSequence) {
-                  updateSavedOutputLineAnchor(outputAnchor ?? null);
-                }
-              },
+        await withAsyncCatchAndFinally(
+          async () => {
+            const outputPromise = sdk.terminals.output({
+              terminalId: sessionRef.current.id,
+              tailBytes: 64 * 1024,
             });
-            if (lifecycle.disposed) return;
-            if (retainNativeOutput) {
-              lifecycle.retainedOutputReplayed = true;
-              fitTerminal();
+            lifecycle.retainedReplayTimeout = setTimeout(() => {
+              lifecycle.retainedReplayTimeout = null;
+              revealRetainedFallback();
+            }, TERMINAL_REPLAY_PREVIEW_HOLD_TIMEOUT_MS);
+            const output = await outputPromise;
+            if (!lifecycle.disposed) {
+              setTruncatedSessionId(
+                retainNativeOutput && output.truncated
+                  ? sessionRef.current.id
+                  : null,
+              );
+              if (lifecycle.retainedReplayFailed) {
+                resetTerminalOutput();
+                lastStatusNoticeRef.current = null;
+                pendingExitNotices.length = 0;
+                lifecycle.retainedReplayFailed = false;
+              }
+              if (
+                retainNativeOutput &&
+                lifecycle.latestPtyGrid.cols > 0 &&
+                lifecycle.latestPtyGrid.rows > 0 &&
+                (activeTerminal.cols !== lifecycle.latestPtyGrid.cols ||
+                  activeTerminal.rows !== lifecycle.latestPtyGrid.rows)
+              ) {
+                activeTerminal.resize(
+                  lifecycle.latestPtyGrid.cols,
+                  lifecycle.latestPtyGrid.rows,
+                );
+              }
+              lifecycle.retainedOutputKeepsPtyWidth =
+                await writeRetainedTerminalOutput({
+                  chunks: output.chunks.map((chunk) => ({
+                    seq: chunk.seq,
+                    data: decodeBase64Bytes(chunk.dataBase64),
+                  })),
+                  retainNativeOutput,
+                  lastNotice: lastStatusNoticeRef,
+                  session: sessionRef.current,
+                  terminal: activeTerminal,
+                  pipeline: lifecycle.outputPipeline ?? undefined,
+                  onOutputStart: recordOutputStart,
+                  onOutputParsed: (sequence) => {
+                    const outputAnchor = outputLineAnchors.find(
+                      (candidate) => candidate.sequence === sequence,
+                    );
+                    if (
+                      sequence === lifecycle.savedViewportAnchor?.outputSequence
+                    ) {
+                      updateSavedOutputLineAnchor(outputAnchor ?? null);
+                    }
+                  },
+                });
+              if (lifecycle.disposed) return;
+              if (retainNativeOutput) {
+                lifecycle.retainedOutputReplayed = true;
+                fitTerminal();
+              }
+              flushPendingExitNotices();
+              lifecycle.replayStartSequence =
+                output.chunks[0]?.seq ?? output.nextSeq;
+              lifecycle.latestOutputSequence =
+                output.chunks.at(-1)?.seq ?? output.nextSeq;
+              lifecycle.replayNextSequence = output.nextSeq;
+              restoreViewport();
             }
-            flushPendingExitNotices();
-            lifecycle.replayStartSequence = output.chunks[0]?.seq ?? output.nextSeq;
-            lifecycle.latestOutputSequence = output.chunks.at(-1)?.seq ?? output.nextSeq;
-            lifecycle.replayNextSequence = output.nextSeq;
-            restoreViewport();
-          }
-        }, revealRetainedFallback, () => {
-          if (lifecycle.retainedReplayTimeout !== null) {
-            clearTimeout(lifecycle.retainedReplayTimeout);
-            lifecycle.retainedReplayTimeout = null;
-          }
-        });
+          },
+          revealRetainedFallback,
+          () => {
+            if (lifecycle.retainedReplayTimeout !== null) {
+              clearTimeout(lifecycle.retainedReplayTimeout);
+              lifecycle.retainedReplayTimeout = null;
+            }
+          },
+        );
       } else if (!holdForFittedGrid) {
-        void withAsyncCatch(async () => {
+        void withAsyncCatch(
+          async () => {
             const snapshot = await screenPromise;
             if (
               !lifecycle.disposed &&
@@ -4256,13 +4405,15 @@ export function ThreadTerminalView({
                 lifecycle.replayPreview?.push(snapshotFrame, resolve),
               );
             }
-          }, () => {
+          },
+          () => {
             if (!lifecycle.replayStarted) {
               lifecycle.replayCheckpointSequence = null;
               lifecycle.replayPreview?.dispose();
               lifecycle.replayPreview = null;
             }
-          });
+          },
+        );
         activeTransport.start();
       }
       if (lifecycle.disposed) return;
@@ -4395,7 +4546,8 @@ export function ThreadTerminalView({
 
     return () => {
       lifecycle.disposed = true;
-      if (lifecycle.parkedOutputTimer !== null) clearTimeout(lifecycle.parkedOutputTimer);
+      if (lifecycle.parkedOutputTimer !== null)
+        clearTimeout(lifecycle.parkedOutputTimer);
       lifecycle.restoreParkedRendering = null;
       lifecycle.paintReveal?.dispose();
       lifecycle.paintReveal = null;
@@ -4412,11 +4564,12 @@ export function ThreadTerminalView({
       setTerminalSearchAddon(null);
       setTerminalSearchOpen(false);
       lifecycle.stopObservingFonts?.();
-        lifecycle.stopWatchingLayout?.();
+      lifecycle.stopWatchingLayout?.();
       lifecycle.detachViewportListeners?.();
       lifecycle.sizeClaims?.dispose();
       lifecycle.checkReplayReveal = null;
-      if (lifecycle.replayRevealTimeout !== null) clearTimeout(lifecycle.replayRevealTimeout);
+      if (lifecycle.replayRevealTimeout !== null)
+        clearTimeout(lifecycle.replayRevealTimeout);
       lifecycle.sizeClaims = null;
       if (lifecycle.resizeAnimationFrame !== null) {
         window.cancelAnimationFrame(lifecycle.resizeAnimationFrame);
@@ -4784,7 +4937,10 @@ export function ThreadTerminalView({
       onKeyDownCapture={handleTerminalCommandKeyDown}
     >
       {session.status === "exited" && truncatedSessionId === session.id ? (
-        <div role="status" className="shrink-0 px-3 py-1 text-xs text-muted-foreground">
+        <div
+          role="status"
+          className="shrink-0 px-3 py-1 text-xs text-muted-foreground"
+        >
           Showing retained output (up to 64 KiB). Earlier output was truncated.
         </div>
       ) : null}
@@ -4801,22 +4957,27 @@ export function ThreadTerminalView({
         </div>
       ) : null}
       {terminalReady && !restoringSession && showFitControl ? (
-        <TerminalSizeClaimControl terminalId={session.id} touch={isTouchDevice} notice={connectionNoticeText !== null} onClaim={() => claimSizeRef.current?.()} />
+        <TerminalSizeClaimControl
+          terminalId={session.id}
+          touch={isTouchDevice}
+          notice={connectionNoticeText !== null}
+          onClaim={() => claimSizeRef.current?.()}
+        />
       ) : null}
-            <TerminalSearch
-              terminalId={session.id}
-              addon={terminalSearchAddon}
-              terminalRef={terminalRef}
-              hasTerminal={terminalReady}
-              touch={isTouchDevice}
-              hideTrigger={attentionShownAsBanner}
-              open={terminalSearchOpen}
-              focusRequest={findFocusRequest}
-              onOpenChange={(open) => {
-                setTerminalSearchOpen(open);
-                if (open) setFindFocusRequest((request) => (request ?? 0) + 1);
-              }}
-            />
+      <TerminalSearch
+        terminalId={session.id}
+        addon={terminalSearchAddon}
+        terminalRef={terminalRef}
+        hasTerminal={terminalReady}
+        touch={isTouchDevice}
+        hideTrigger={attentionShownAsBanner}
+        open={terminalSearchOpen}
+        focusRequest={findFocusRequest}
+        onOpenChange={(open) => {
+          setTerminalSearchOpen(open);
+          if (open) setFindFocusRequest((request) => (request ?? 0) + 1);
+        }}
+      />
       <ContextMenu
         open={!parked && contextMenuOpen}
         onOpenChange={(open) => {
@@ -4891,7 +5052,6 @@ export function ThreadTerminalView({
                 <Icon name="ArrowDown" className="size-4" />
               </Button>
             ) : null}
-
           </TerminalAttentionPane>
         </ContextMenuTrigger>
         <ContextMenuContent
