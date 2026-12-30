@@ -32,7 +32,6 @@ import type {
 import { requirePublicThread } from "../lib/entity-lookup.js";
 import { applyLoggedThreadLifecycleEvent } from "./lifecycle-outcome.js";
 import {
-  describeRefusedNativeTerminalCredential,
   isNativeTerminalRebindInFlight,
   nativeTerminalAwaitsReattach,
   readRecordTerminal,
@@ -151,7 +150,6 @@ function handleRefusedHolderReport(
   ) {
     deps.logger.warn(
       {
-        ...describeRefusedNativeTerminalCredential(deps, args),
         refusedSinceLastLog: state.refusedSinceLog,
         threadId: args.threadId,
       },

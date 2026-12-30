@@ -10,6 +10,7 @@ Generated from the SDK's types by `scripts/generate-sdk-catalog.mjs`; do not edi
 
 ```ts
 {
+  authorization?: string;
   threadId: string;
 }
 ```
@@ -23,6 +24,7 @@ Returns: `{ tools: { name: string; description: string; inputSchema: unknown; pr
 ```ts
 {
   arguments: { [key: string]: unknown };
+  authorization?: string;
   callId: string;
   threadId: string;
   tool: string;
@@ -49,6 +51,7 @@ Returns: `{ threadId: string; providerId: string; displayName: string; model: st
 
 ```ts
 {
+  authorization?: string;
   imagesAsArgv?: boolean;
   reportsSessionStart?: boolean;
   threadId: string;
@@ -152,11 +155,21 @@ Returns: `{ approved: boolean; }`
 
 ## Types named above
 
+### NativeTerminalAgentToolsArgs
+
+```ts
+{
+  authorization?: string;
+  threadId: string;
+}
+```
+
 ### NativeTerminalCallAgentToolArgs
 
 ```ts
 {
   arguments: { [key: string]: unknown };
+  authorization?: string;
   callId: string;
   threadId: string;
   tool: string;
@@ -167,6 +180,7 @@ Returns: `{ approved: boolean; }`
 
 ```ts
 {
+  authorization?: string;
   imagesAsArgv?: boolean;
   reportsSessionStart?: boolean;
   threadId: string;

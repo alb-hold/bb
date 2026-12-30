@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import {
   createTerminalSession,
+  environments,
   getEnvironment,
   getNativeTerminalThread,
   getThread,
+  setRequireSignIn,
   setNativeTerminalThreadTerminal,
   setNativeTerminalToolCredential,
   threads,
@@ -39,6 +41,8 @@ import {
 } from "../helpers/seed.js";
 import {
   createTestAppHarness,
+  createTestDaemonHostKey,
+  startTestServer,
   type TestAppHarness,
 } from "../helpers/test-app.js";
 
@@ -857,6 +861,97 @@ describe("native terminal agent tools", () => {
       (await post(first, { authorization: `Bearer ${reopen.credential}` }))
         .status,
     ).toBe(200);
+  });
+
+  it("requires the current terminal credential to read a launch spec", async () => {
+    const fixture = await createFixture();
+    const threadId = await createNativeThread(fixture);
+    setRequireSignIn(fixture.harness.db, true);
+    const server = await startTestServer(fixture.harness);
+    const path = `/api/v1/threads/${threadId}/native-terminal/launch`;
+    const hostHeaders = {
+      authorization: `Bearer ${createTestDaemonHostKey({ hostId: fixture.hostId })}`,
+    };
+    const request = (authorization?: string) =>
+      fetch(`${server.baseUrl}${path}`, {
+        method: "POST",
+        headers: {
+          ...hostHeaders,
+          ...(authorization === undefined
+            ? {}
+            : { "x-bb-caller-authorization": authorization }),
+        },
+      });
+    try {
+      expect((await request()).status).toBe(401);
+      expect(
+        (await request(authHeaders(fixture, threadId).authorization ?? ""))
+          .status,
+      ).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps a machine host key within its thread host", async () => {
+    const fixture = await createFixture();
+    const threadId = await createNativeThread(fixture);
+    const foreign = seedHostSession(fixture.harness.deps, {
+      id: "native-tools-foreign-host",
+    });
+    fixture.harness.db
+      .update(environments)
+      .set({ hostId: foreign.host.id })
+      .where(eq(environments.id, fixture.environmentId))
+      .run();
+    setRequireSignIn(fixture.harness.db, true);
+    const server = await startTestServer(fixture.harness);
+    try {
+      const response = await fetch(
+        `${server.baseUrl}/api/v1/threads/${threadId}/native-terminal/agent-tools`,
+        {
+          headers: {
+            authorization: `Bearer ${createTestDaemonHostKey({ hostId: fixture.hostId })}`,
+            "x-bb-caller-authorization":
+              authHeaders(fixture, threadId).authorization ?? "",
+          },
+        },
+      );
+      expect(response.status).toBe(403);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("requires a valid caller thread token for machine open and mode routes", async () => {
+    const fixture = await createFixture();
+    const threadId = await createNativeThread(fixture);
+    setRequireSignIn(fixture.harness.db, true);
+    const server = await startTestServer(fixture.harness);
+    const headers = {
+      authorization: `Bearer ${createTestDaemonHostKey({ hostId: fixture.hostId })}`,
+      "content-type": "application/json",
+      "x-bb-cli": "1",
+      "x-bb-caller-thread": threadId,
+    };
+    try {
+      const open = await fetch(
+        `${server.baseUrl}/api/v1/threads/${threadId}/native-terminal/open`,
+        { method: "POST", headers, body: JSON.stringify({}) },
+      );
+      const mode = await fetch(
+        `${server.baseUrl}/api/v1/threads/${threadId}/native-terminal/mode`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ mode: "chat" }),
+        },
+      );
+      expect(open.status).toBe(401);
+      expect(mode.status).toBe(401);
+    } finally {
+      await server.close();
+    }
   });
 
   it.each([

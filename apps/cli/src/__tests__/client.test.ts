@@ -65,6 +65,47 @@ describe("createCliBbSdk", () => {
     expect(new Headers(request?.headers).get("x-bb-app-surface")).toBe("cli");
   });
 
+  it("keeps native terminal credentials separate and refuses redirects", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({ ok: true }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await cliFetch("http://server/api/v1/native-terminal", {
+      headers: { "x-bb-caller-authorization": "Bearer terminal-test" },
+    });
+
+    const request = fetchMock.mock.calls[0]?.[1];
+    const headers = new Headers(request?.headers);
+    expect(headers.get("x-bb-caller-authorization")).toBe(
+      "Bearer terminal-test",
+    );
+    expect(headers.get("authorization")).toBeNull();
+    expect(request?.redirect).toBe("error");
+  });
+
+  it("moves socket supplied holder credentials off Authorization", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({ ok: true }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await cliFetch(
+      "http://server/api/v1/threads/thr_test/native-terminal/agent-tools",
+      { headers: { authorization: "Bearer terminal-test" } },
+    );
+
+    const request = fetchMock.mock.calls[0]?.[1];
+    const headers = new Headers(request?.headers);
+    expect(headers.get("x-bb-caller-authorization")).toBe(
+      "Bearer terminal-test",
+    );
+    expect(headers.get("authorization")).not.toBe("Bearer terminal-test");
+    expect(request?.redirect).toBe("error");
+  });
+
   it.each([
     {
       name: "SDK requests",

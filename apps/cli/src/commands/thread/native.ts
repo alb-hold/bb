@@ -66,7 +66,11 @@ import {
   startNativeHolderAsApp,
   type NativeHolderAppDeps,
 } from "../../native-holder-app.js";
-import { outputJson, passThroughExitCode, printJsonLine } from "../../command-result.js";
+import {
+  outputJson,
+  passThroughExitCode,
+  printJsonLine,
+} from "../../command-result.js";
 import { attachTerminal } from "../terminal.js";
 
 const SESSION_DISCOVERY_INTERVAL_MS = 2_000;
@@ -342,10 +346,7 @@ export async function holdNativeHarness(
   const markerGeneration = parseValidMarkerGeneration(
     options?.markerGeneration,
   );
-  if (
-    markerGeneration === null ||
-    !isValidMarkerToken(options?.markerToken)
-  ) {
+  if (markerGeneration === null || !isValidMarkerToken(options?.markerToken)) {
     return 1;
   }
   const holderMarkerGeneration = writeNativeHolderPidMarker(
@@ -554,6 +555,7 @@ export async function holdNativeHarness(
       }) => {
         currentCredential = readCredential;
         const spec = await sdk.nativeTerminals.launch({
+          authorization: `Bearer ${credential}`,
           imagesAsArgv: true,
           reportsSessionStart: true,
           threadId,

@@ -17,6 +17,7 @@ import type { FetchImplementation } from "../src/response.js";
 
 interface CapturedRequest {
   authorization?: string;
+  callerAuthorization?: string;
   bodyText: string | undefined;
   method: string;
   url: string;
@@ -105,9 +106,12 @@ function createFetchQueue(
   const requests: CapturedRequest[] = [];
   const remaining = [...responses];
   const fetchMock: FetchImplementation = async (input, init) => {
-    const authorization = new Headers(init?.headers).get("authorization");
+    const headers = new Headers(init?.headers);
+    const authorization = headers.get("authorization");
+    const callerAuthorization = headers.get("x-bb-caller-authorization");
     requests.push({
       ...(authorization === null ? {} : { authorization }),
+      ...(callerAuthorization === null ? {} : { callerAuthorization }),
       bodyText: bodyText(init),
       method: init?.method ?? "GET",
       url: String(input),
@@ -507,7 +511,7 @@ describe("@bb/sdk", () => {
     expect(foreignQueue.requests).toHaveLength(2);
   });
 
-  it("passes an optional native activity report credential as a header", async () => {
+  it("passes a native activity report credential in its caller header", async () => {
     const queue = createFetchQueue([
       { body: { ok: true, progress: "complete" } },
     ]);
@@ -528,7 +532,7 @@ describe("@bb/sdk", () => {
     ).resolves.toEqual({ ok: true, progress: "complete" });
     expect(queue.requests).toEqual([
       {
-        authorization: "Bearer synthetic-sdk-test-credential",
+        callerAuthorization: "Bearer synthetic-sdk-test-credential",
         bodyText: JSON.stringify({ state: "working" }),
         method: "POST",
         url: "http://bb.test/api/v1/threads/thr_test/native-terminal/activity",
@@ -594,7 +598,7 @@ describe("@bb/sdk", () => {
     ]);
   });
 
-  it("passes an optional credential when recording a native session", async () => {
+  it("passes the native session credential in its caller header", async () => {
     const queue = createFetchQueue([
       {
         body: {
@@ -623,7 +627,7 @@ describe("@bb/sdk", () => {
     });
     expect(queue.requests).toEqual([
       {
-        authorization: "Bearer synthetic-sdk-test-credential",
+        callerAuthorization: "Bearer synthetic-sdk-test-credential",
         bodyText: JSON.stringify({
           nativeSessionId: "11111111-2222-3333-4444-555555555555",
           replacesNativeSessionId: "22222222-2222-3333-4444-555555555555",

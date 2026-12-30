@@ -4977,7 +4977,7 @@ describe("a native holder that still reports with a credential bb has since repl
     expect(transcriptTailRequests(fixture)).toHaveLength(requestsBefore);
   });
 
-  it("logs a refused holder once per window with fingerprints, never the credential", async () => {
+  it("logs a refused holder once per window without credential material", async () => {
     const fixture = await createFixture();
     const { current, stale, thread } =
       await holderKeepingTheFirstCredential(fixture);
@@ -4988,7 +4988,7 @@ describe("a native holder that still reports with a credential bb has since repl
         await staleReport(fixture, thread.id, stale, "working");
       }
       const refusals = warn.mock.calls.filter(([fields]) =>
-        JSON.stringify(fields).includes("suppliedFingerprint"),
+        JSON.stringify(fields).includes("refusedSinceLastLog"),
       );
       expect(refusals).toHaveLength(1);
       const logged = JSON.stringify(warn.mock.calls);
@@ -4996,22 +4996,17 @@ describe("a native holder that still reports with a credential bb has since repl
       expect(logged).not.toContain(current);
       const [fields] = refusals[0] ?? [];
       expect(fields).toMatchObject({
-        currentFingerprint: createHash("sha256")
-          .update(current)
-          .digest("hex")
-          .slice(0, 8),
-        suppliedFingerprint: createHash("sha256")
-          .update(stale)
-          .digest("hex")
-          .slice(0, 8),
+        refusedSinceLastLog: 1,
         threadId: thread.id,
       });
+      expect(fields).not.toHaveProperty("currentFingerprint");
+      expect(fields).not.toHaveProperty("suppliedFingerprint");
 
       clock.mockReturnValue(7_000_000 + 11 * 60_000);
       await staleReport(fixture, thread.id, stale, "working");
       expect(
         warn.mock.calls.filter(([logged]) =>
-          JSON.stringify(logged).includes("suppliedFingerprint"),
+          JSON.stringify(logged).includes("refusedSinceLastLog"),
         ),
       ).toHaveLength(2);
     } finally {

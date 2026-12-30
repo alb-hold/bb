@@ -4,6 +4,7 @@ import {
   type BbSdk,
 } from "@bb/sdk/node";
 import {
+  CALLER_AUTHORIZATION_HEADER_NAME,
   CALLER_THREAD_HEADER_NAME,
   CALLER_THREAD_TOKEN_HEADER_NAME,
   CLI_REQUEST_HEADER_NAME,
@@ -33,6 +34,18 @@ function requestMethod(input: RequestInfo | URL, init?: RequestInit): string {
   ).toUpperCase();
 }
 
+function isNativeTerminalCredentialRoute(url: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(url, "http://localhost").pathname;
+  } catch {
+    return false;
+  }
+  return /\/native-terminal\/(?:agent-tools(?:\/[^/]+\/call)?|activity|idle-reap|launch|session)(?:\/|$)/u.test(
+    pathname,
+  );
+}
+
 function isReplayableBody(body: RequestInit["body"]): boolean {
   return (
     body === undefined ||
@@ -58,16 +71,33 @@ export async function cliFetch(
   new Headers(init?.headers).forEach((value, name) => {
     headers.set(name, value);
   });
-  headers.set("x-bb-app-surface", "cli");
   const url = requestUrl(input);
+  if (
+    !headers.has(CALLER_AUTHORIZATION_HEADER_NAME) &&
+    isNativeTerminalCredentialRoute(url)
+  ) {
+    const terminalCredential = headers.get("authorization");
+    if (terminalCredential !== null) {
+      headers.set(CALLER_AUTHORIZATION_HEADER_NAME, terminalCredential);
+      headers.delete("authorization");
+    }
+  }
+  headers.set("x-bb-app-surface", "cli");
+  const fetchInit: CliRequestInit = {
+    ...init,
+    headers,
+    ...(headers.has(CALLER_AUTHORIZATION_HEADER_NAME)
+      ? { redirect: "error" }
+      : {}),
+  };
   const auth: ServerAuthorization = headers.has("authorization")
     ? { kind: "none" }
     : resolveServerAuthorization(url);
   if (auth.kind === "local") {
     headers.set("authorization", auth.authorization);
-    return fetch(input, { ...init, headers });
+    return fetch(input, fetchInit);
   }
-  if (auth.kind === "none") return fetch(input, { ...init, headers });
+  if (auth.kind === "none") return fetch(input, fetchInit);
   const method = requestMethod(input, init);
   const send = async (forceRenew: boolean): Promise<Response> => {
     const credential = await freshDeviceCredential(auth, { forceRenew });
@@ -77,7 +107,7 @@ export async function cliFetch(
     )) {
       signed.set(name, value);
     }
-    return fetch(input, { ...init, headers: signed });
+    return fetch(input, { ...fetchInit, headers: signed });
   };
   const response = await send(false);
   if (
