@@ -16,9 +16,6 @@ export function readTerminalFontFamily(): string {
   );
 }
 
-// xterm's DOM renderer paints each line as a separate line box. Extra line
-// height leaves visible gaps in continuous box-drawing glyphs (for example,
-// vertical borders in full-screen TUIs), so terminal cells stay single-spaced.
 export const TERMINAL_LINE_HEIGHT = 1;
 
 let cachedMetrics: {
