@@ -507,7 +507,7 @@ function readResolvedCssColor(
 
 type TerminalCssVariableReader = (name: string) => string | undefined;
 
-export const TERMINAL_THEME_OPTIONS = { minimumContrastRatio: 7 };
+export const TERMINAL_THEME_OPTIONS = { minimumContrastRatio: 4.5 };
 
 export const TERMINAL_CELL_OPTIONS = {
   lineHeight: TERMINAL_LINE_HEIGHT,
@@ -2625,7 +2625,7 @@ export function ThreadTerminalView({
       lifecycle.terminal = new Terminal({
         ...TERMINAL_THEME_OPTIONS,
         allowProposedApi: TERMINAL_ALLOW_PROPOSED_API,
-        convertEol: true,
+        convertEol: false,
         disableStdin: sessionRef.current.status === "exited",
         ...terminalFontOptions,
         linkHandler: osc8LinkHandler,

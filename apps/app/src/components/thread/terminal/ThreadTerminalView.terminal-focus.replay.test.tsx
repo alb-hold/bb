@@ -4012,6 +4012,11 @@ describe("ThreadTerminalView terminal replay and reconnect", () => {
         ).toBe(true),
       "terminal did not fit before WebGL resolution",
     );
+    await writeReplay(terminal, "abc\nx");
+    expect(terminal.buffer.active.cursorX).toBe(4);
+    await writeReplay(terminal, "\r\ny");
+    expect(terminal.buffer.active.cursorX).toBe(1);
+    await writeReplay(terminal, "\r\n");
     const history = Array.from(
       { length: 160 },
       (_, index) => `history ${String(index + 1).padStart(3, "0")}`,
