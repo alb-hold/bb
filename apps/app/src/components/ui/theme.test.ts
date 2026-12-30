@@ -19,7 +19,7 @@ function modeBlock(scheme: "light" | "dark", source = css): string {
 
 function rampSteps(block: string): Map<string, number> {
   const re =
-    /--([a-z-]+):\s*color-mix\(in okl(?:ch|ab), var\(--ink\) ([\d.]+)%, (?:var\(--canvas\)|transparent)\);/g;
+    /--([a-z-]+):\s*color-mix\(\s*in okl(?:ch|ab),\s*var\(--ink\) ([\d.]+)%,\s*(?:var\(--canvas\)|transparent)\s*\);/g;
   const steps = new Map<string, number>();
   for (const match of block.matchAll(re)) {
     steps.set(match[1], Number(match[2]));
@@ -597,8 +597,12 @@ for (const scheme of MODES) {
     const ink = parseOklch(variableValue(block, "ink"));
     const share = rampSteps(css).get("color-settings-help");
     expect(share).toBeDefined();
-    const lightness = canvas.lightness + (ink.lightness - canvas.lightness) * (share ?? 0) / 100;
-    expect(contrastRatio({ ...canvas, lightness }, canvas)).toBeGreaterThanOrEqual(4.5);
+    const lightness =
+      canvas.lightness +
+      ((ink.lightness - canvas.lightness) * (share ?? 0)) / 100;
+    expect(
+      contrastRatio({ ...canvas, lightness }, canvas),
+    ).toBeGreaterThanOrEqual(4.5);
   });
 
   it(`keeps ${scheme} sidebar metadata legible below the subtle text tier`, () => {
@@ -609,12 +613,24 @@ for (const scheme of MODES) {
     const mixed = (token: string) => {
       const share = steps.get(token);
       if (share === undefined) throw new Error(`Missing ramp token ${token}`);
-      return { ...canvas, lightness: canvas.lightness + (ink.lightness - canvas.lightness) * share / 100 };
+      return {
+        ...canvas,
+        lightness:
+          canvas.lightness + ((ink.lightness - canvas.lightness) * share) / 100,
+      };
     };
     const sidebar = mixed("sidebar");
-    const metadata = contrastRatio(mixed("sidebar-metadata-foreground"), sidebar);
+    const metadata = contrastRatio(
+      mixed("sidebar-metadata-foreground"),
+      sidebar,
+    );
     expect(metadata).toBeGreaterThanOrEqual(4.5);
-    expect(metadata).toBeLessThan(contrastRatio(parseOklch(variableValue(block, "subtle-foreground")), sidebar));
+    expect(metadata).toBeLessThan(
+      contrastRatio(
+        parseOklch(variableValue(block, "subtle-foreground")),
+        sidebar,
+      ),
+    );
   });
 }
 
@@ -623,7 +639,10 @@ it("gives dark structural borders a visible step without changing light or text"
   const ink = parseOklch(variableValue(block, "ink"));
   const canvas = parseOklch(variableValue(block, "canvas"));
   const share = rampSteps(block).get("border")! / 100;
-  const border = { ...canvas, lightness: canvas.lightness + (ink.lightness - canvas.lightness) * share };
+  const border = {
+    ...canvas,
+    lightness: canvas.lightness + (ink.lightness - canvas.lightness) * share,
+  };
   expect(contrastRatio(border, canvas)).toBeGreaterThanOrEqual(1.55);
   expect(rampSteps(modeBlock("light")).get("border")).toBe(14);
   expect(variableValue(block, "subtle-foreground")).toBe("oklch(0.68 0 0)");
@@ -649,11 +668,14 @@ it("keeps thread-list empty state on a derived sidebar token above 4.5:1 in both
       if (share === undefined) throw new Error(`Missing ramp token ${token}`);
       return {
         ...canvas,
-        lightness: canvas.lightness + ((ink.lightness - canvas.lightness) * share) / 100,
+        lightness:
+          canvas.lightness + ((ink.lightness - canvas.lightness) * share) / 100,
       };
     };
     const emptyText = mixed("sidebar-metadata-foreground");
-    expect(contrastRatio(emptyText, mixed("sidebar"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(emptyText, mixed("sidebar"))).toBeGreaterThanOrEqual(
+      4.5,
+    );
     expect(contrastRatio(emptyText, canvas)).toBeGreaterThanOrEqual(4.5);
   }
 });
